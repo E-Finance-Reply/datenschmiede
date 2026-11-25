@@ -175,7 +175,10 @@ class DuckStore(TableStore):
         # to save. Anything above the cap spills to the temporary database file;
         # the generation itself (pandas) works outside this budget.
         self._con.execute("SET memory_limit = '256MB'")
-        self._con.execute(f"SET temp_directory = '{tempdir.name.replace(chr(92), '/')}'")
+        # The path is spliced into the statement, so its own quotes are doubled:
+        # a profile folder like "O'Brien" would otherwise end the string early.
+        temp_path = tempdir.name.replace(chr(92), "/").replace("'", "''")
+        self._con.execute(f"SET temp_directory = '{temp_path}'")
         # Generated identifiers rather than the labels themselves: a label like
         # "shop.core.customers" would otherwise have to be quoted everywhere and
         # still risks colliding with DuckDB's schema.table syntax.
