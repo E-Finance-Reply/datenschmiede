@@ -73,10 +73,10 @@ test('without a seed and a reference date the plan names neither: the runner tak
 	assert.equal('reference_date' in plan, false);
 });
 
-test('a foreign key to a table outside the project does not decide the count', () => {
-	const plan = planOf(buildPlan('/work', project([{ path: 'orders.td', records: '10' }]), sources(BOTH)));
-	assert.equal(plan.tables[0].records, 10);
-	assert.equal(plan.tables[0].driving_fk, null);
+test('a foreign key to a table outside the project stops the run instead of failing in Python', () => {
+	const [error, ...rest] = errorsOf(buildPlan('/work', project([{ path: 'orders.td', records: '10' }]), sources(BOTH)));
+	assert.match(error, /^Table "shop\.orders" needs table "shop\.customers" /);
+	assert.deepEqual(rest, []);
 });
 
 test('what keeps a project from running is listed instead of a plan', () => {

@@ -8,7 +8,7 @@ import { KnownLookupRef, KnownTableRef } from '../generator/types';
 import { findLookupLineInfo } from '../lookup/csv';
 import { parseWeight } from '../lookup/model';
 import { findProjectKeyLine, findTableLineInfo } from '../project/toml';
-import { buildTableRows, validateProjectRecords, validateProjectSettings } from '../project/validation';
+import { buildTableRows, validateProjectRecords, validateProjectSettings, validateRequiredTables } from '../project/validation';
 import { logicalTableName } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
 import { findColumnLineInfo, findOutputLine, findTableNameLine } from '../table/toml';
@@ -111,7 +111,7 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 	);
 
 	for (const entry of items.projects) {
-		findings.set(entry, checkProject(entry, items.tables));
+		findings.set(entry, checkProject(entry, items.tables, generators));
 	}
 	return findings;
 }
@@ -290,8 +290,8 @@ function checkFileGenerator(entry: FileGeneratorItem): Finding[] {
 	});
 }
 
-/** Validates one project file (settings, record counts, missing table files). */
-function checkProject(entry: ProjectItem, tableEntries: TableItem[]): Finding[] {
+/** Validates one project file (settings, record counts, missing table files, tables it needs but does not list). */
+function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators: GeneratorBase[]): Finding[] {
 	const lines = entry.text.split('\n');
 	if (entry.error) {
 		return parseErrorFindings(entry.error, lines);
@@ -301,7 +301,11 @@ function checkProject(entry: ProjectItem, tableEntries: TableItem[]): Finding[] 
 	}
 
 	const rows = buildTableRows(entry.project, tableEntries);
-	const issues = [...validateProjectSettings(entry.project), ...validateProjectRecords(rows)];
+	const issues = [
+		...validateProjectSettings(entry.project),
+		...validateProjectRecords(rows),
+		...validateRequiredTables(entry.project, tableEntries, generators),
+	];
 	const lineInfoByPath = findTableLineInfo(entry.text);
 
 	return issues.map((issue) => {

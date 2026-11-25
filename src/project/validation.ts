@@ -2,7 +2,8 @@
  * Semantic checks for a test data project — the counterpart to
  * table/validation.ts for .tdproject files: every selected table needs a valid
  * record count (a fixed number for primary tables, a number or a range "1..3"
- * for referenced ones), and its `.td` file must still exist.
+ * for referenced ones), its `.td` file must still exist, and so must every
+ * table it needs be part of the project.
  *
  * Deliberately free of any vscode dependency (easy to test); the caller
  * (src/diagnostics.ts) translates the messages for the Problems view via
@@ -11,8 +12,10 @@
  */
 
 import { Project, parseReferenceDate, parseSeed } from './model';
+import { GeneratorBase } from '../generator/base';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, logicalTableName, outgoingFkColumn, uniqueColumns } from '../table/model';
+import { buildRequiredEdges } from '../table/references';
 
 export type ProjectIssueKind =
 	| 'missing-records'
@@ -22,6 +25,8 @@ export type ProjectIssueKind =
 	| 'table-missing'
 	/** More than one record per parent, although the foreign key that decides the records must be unique. */
 	| 'unique-fk-cardinality'
+	/** A table the selected one needs (`detail`: its label) is not part of the project, so a run would not generate it. */
+	| 'required-table-missing'
 	| ProjectSettingIssueKind;
 
 /** Problems of the project's own settings rather than of one of its tables. */
@@ -126,6 +131,40 @@ export function validateProjectRecords(rows: ProjectRecordsRow[]): ProjectIssue[
 interface ProjectTableSource {
 	relativePath: string;
 	table: Table | null;
+}
+
+/** What validateRequiredTables needs of a table file: its logical identity as well (see TableItem). */
+export interface RequiredTableSource extends ProjectTableSource {
+	label: string;
+}
+
+/**
+ * Tables a selected table needs — for a foreign key, for a generator
+ * parameter, or because its file nests their records — but the project does
+ * not list. Selecting a table in the project editor adds everything it needs;
+ * a table goes missing when a table of the project gains such a reference
+ * later, or when the file is edited by hand. A run generates only what the
+ * project lists, so the table that needs the missing one would fail. Reported
+ * once per missing table, on the table that needs it.
+ */
+export function validateRequiredTables(project: Project, entries: RequiredTableSource[], generators: GeneratorBase[]): ProjectIssue[] {
+	const listed = new Set(project.tables.map((table) => table.path));
+	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+	const edges = buildRequiredEdges(entries, generators);
+	const issues: ProjectIssue[] = [];
+	for (const path of listed) {
+		const entry = byPath.get(path);
+		if (!entry?.table) {
+			// A file that is gone is reported as such (table-missing).
+			continue;
+		}
+		for (const target of edges.get(path) ?? []) {
+			if (!listed.has(target)) {
+				issues.push({ path, label: entry.label, kind: 'required-table-missing', detail: byPath.get(target)?.label ?? target });
+			}
+		}
+	}
+	return issues;
 }
 
 /**

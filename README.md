@@ -689,7 +689,8 @@ Eine Workspace-weite Hintergrund-Prüfung validiert **alle** Datenschmiede-
 Dateien — auch die, die in keinem Editor geöffnet sind — und trägt Probleme
 mit Sprungziel in VS Codes **Problems-Ansicht** ein; die Editoren markieren
 dieselben Probleme zusätzlich direkt am Feld. Gemeldet werden u. a.
-fehlende oder nicht (mehr) existierende FK-Ziele, fehlende/ungültige
+fehlende oder nicht (mehr) existierende FK-Ziele, Tabellen, die eine
+Tabelle eines Projekts braucht, die aber nicht zum Projekt gehören, fehlende/ungültige
 Generator-Parameter, Referenzen auf umbenannte oder gelöschte
 Tabellen/Spalten/Nachschlagelisten/Generatoren, zyklische Referenzen,
 fehlende Gewichte, unbenannte oder nicht zugeordnete Knoten der
@@ -972,7 +973,10 @@ und „Alle auf-/zuklappen“ für seinen Teilbaum. Jede Tabellenzeile hat:
   Generator-Referenzen (rekursiv) benötigten Tabellen automatisch mit auf;
   benötigte Tabellen lassen sich nicht abwählen, solange eine andere
   ausgewählte sie noch referenziert — so bleibt jede FK-Spalte im Projekt
-  auflösbar
+  auflösbar. Bekommt eine Tabelle des Projekts später einen Verweis auf eine
+  Tabelle, die nicht dazugehört, steht diese ohne Häkchen da, die
+  Problems-Ansicht meldet es, und ein Lauf startet erst, wenn sie
+  ausgewählt ist
 - ein **Datensätze**-Feld, sobald sie ausgewählt ist: **primäre** Tabellen
   (ohne ausgehenden Fremdschlüssel) bekommen eine feste Gesamtanzahl
   (mit Tausendertrennzeichen angezeigt), **referenzierte** Tabellen die

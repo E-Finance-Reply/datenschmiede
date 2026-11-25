@@ -27,9 +27,13 @@ export interface ProjectPickerTableNode {
 	label: string;
 	/** `false` if the file is not valid TOML — it then cannot be selected. */
 	found: boolean;
-	/** Part of the project (selected explicitly, or pulled in automatically via an FK chain). */
+	/**
+	 * Listed in the project file — what a run generates. Selecting a table lists
+	 * everything it needs as well; a table needed but not listed (a reference
+	 * added later) stays unchecked, so a click adds it.
+	 */
 	checked: boolean;
-	/** `true` if `checked` came about only automatically, so the table cannot be deselected. */
+	/** `true` if another listed table needs this one, so it cannot be deselected. */
 	locked: boolean;
 	/**
 	 * `true` for a referenced (secondary) table — it has a valid outgoing
@@ -67,7 +71,6 @@ export function buildPickerTree(project: Project, entries: TableItem[], generato
 	// closure computations (one per selected table, see isLockedSelection) is
 	// then pure graph traversal.
 	const edges = buildRequiredEdges(entries, generators);
-	const required = closureOf(explicit, edges);
 
 	/**
 	 * A table is locked (cannot be deselected) when the *remaining* selected
@@ -79,9 +82,6 @@ export function buildPickerTree(project: Project, entries: TableItem[], generato
 	 * checkbox enabled.
 	 */
 	function isLockedSelection(path: string): boolean {
-		if (!explicit.has(path)) {
-			return required.has(path);
-		}
 		const others = new Set(explicit);
 		others.delete(path);
 		return closureOf(others, edges).has(path);
@@ -100,7 +100,7 @@ export function buildPickerTree(project: Project, entries: TableItem[], generato
 			};
 		}
 
-		const checked = explicit.has(entry.relativePath) || required.has(entry.relativePath);
+		const checked = explicit.has(entry.relativePath);
 		const label = logicalTableName(entry.table) || entry.relativePath;
 		const outgoing = outgoingFkColumn(entry.table, label);
 		// A leading lookup list wins over an outgoing FK: the list length is the

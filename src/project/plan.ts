@@ -1,9 +1,9 @@
 import { Project, parseReferenceDate, parseSeed } from './model';
-import { validateProjectSettings } from './validation';
+import { validateProjectSettings, validateRequiredTables } from './validation';
 import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { parseCardinality, parseCount } from '../table/cardinality';
-import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions, parseNullPercent } from '../table/model';
+import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions, outgoingFkColumn, parseNullPercent } from '../table/model';
 import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { CustomGenerator } from '../generator/custom';
@@ -430,16 +430,14 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 	// message the Problems view shows for it — silently generating with another
 	// one would defeat what they are for.
 	const errors: string[] = validateProjectSettings(project).map(formatProjectIssueMessage);
+	// A table that a selected one needs but the project does not list would
+	// not be generated, and the run would fail on the reference — said here
+	// in the words of the Problems view instead.
+	const labelled = entries.map((entry) => ({ ...entry, label: entry.table ? tableLabel(entry.table, entry.relativePath) : entry.relativePath }));
+	errors.push(...validateRequiredTables(project, labelled, generators).map(formatProjectIssueMessage));
 	const seed = parseSeed(project.seed);
 	const referenceDate = parseReferenceDate(project.referenceDate);
 	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
-	const selectedLabels = new Set<string>();
-	for (const projectTable of project.tables) {
-		const entry = byPath.get(projectTable.path);
-		if (entry?.table) {
-			selectedLabels.add(tableLabel(entry.table, entry.relativePath));
-		}
-	}
 
 	const usedCustomGenerators = new Map<string, CustomGenerator>();
 	const tables: PlanTable[] = [];
@@ -453,16 +451,12 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 		const table = entry.table;
 		const label = tableLabel(table, entry.relativePath);
 
-		// Driving FK column: the first FK column with a valid target — together
-		// with the cardinality it determines the row count (see
-		// python/generate.py#run_table).
-		const driving = table.columns.find(
-			(column) =>
-				column.fk &&
-				column.fkTable.trim() !== '' &&
-				column.fkTable.trim() !== label &&
-				selectedLabels.has(column.fkTable.trim()),
-		);
+		// Driving FK column: the first FK column pointing at another table —
+		// together with the cardinality it determines the row count (see
+		// python/generate.py#run_table). The same rule as in the project editor
+		// and the Problems view (outgoingFkColumn); that its table is part of
+		// the project is checked above.
+		const driving = outgoingFkColumn(table, label);
 
 		// A leading lookup list determines the record count entirely (one per
 		// list row), so neither a fixed count nor a cardinality is read.

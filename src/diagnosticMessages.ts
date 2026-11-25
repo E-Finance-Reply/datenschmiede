@@ -209,6 +209,12 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 			);
 		case 'table-missing':
 			return l10n.t('Table file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
+		case 'required-table-missing':
+			return l10n.t(
+				'Table "{0}" needs table "{1}" for a foreign key, a generator or the records nested in its file, but "{1}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
+				issue.label,
+				issue.detail ?? '',
+			);
 		case 'unique-fk-cardinality':
 			return l10n.t(
 				'Table "{0}": the foreign key that decides its records must be unique, so every referenced record can have one record here at most — use "1" or "0..1" instead of "{1}".',
