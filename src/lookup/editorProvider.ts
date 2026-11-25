@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
+import { detectLookupRenames } from '../refs/detect';
+import { offerReferenceUpdates } from '../refs/follow';
 import { LookupList } from './model';
 import { parseLookupText, serializeLookup } from './csv';
 import { openRelativeLink } from '../util';
@@ -9,7 +12,8 @@ import { getLookupWebviewStrings } from './webviewStrings';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }
-	| { type: 'edit'; lookup: LookupList }
+	// `typing`: sent in a pause while a field is being typed in, not when it was left (see postEdit in media/lookup.js).
+	| { type: 'edit'; lookup: LookupList; typing?: boolean }
 	// A relative file link in the description (see openRelativeLink in util.ts).
 	| { type: 'openRelative'; target: string }
 	| { type: 'columnWidths'; columnWidths: Record<string, number> }
@@ -68,9 +72,17 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 		// update: rebuilding the grid would cost cursor and focus (see SelfEdits).
 		const selfEdits = new SelfEdits(document);
 
+		// The list as of the last finished input — what a changed name is
+		// compared with to tell a rename (see refs/detect.ts); changes from
+		// outside move it along.
+		let settled: LookupList | null = null;
+		/** The name others refer to the list by: its own, or the file's where it has none (see buildLookupEntry). */
+		const referenceName = (list: LookupList) => list.name.trim() || path.posix.basename(document.uri.path).replace(/\.lkp$/, '');
+
 		const postState = () => {
 			selfEdits.showsDocument();
 			const state = this.readState(document);
+			settled = 'lookup' in state ? state.lookup : null;
 			if ('lookup' in state) {
 				void webviewPanel.webview.postMessage({ type: 'update', lookup: state.lookup });
 			} else {
@@ -96,12 +108,20 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 			switch (message.type) {
 				case 'ready': {
 					const state = this.readState(document);
+					settled = 'lookup' in state ? state.lookup : null;
 					const columnWidths = this.context.globalState.get<Record<string, number>>(COLUMN_WIDTHS_STATE_KEY, {});
 					void webviewPanel.webview.postMessage({ type: 'init', strings, columnWidths, ...state });
 					break;
 				}
 				case 'edit': {
 					await selfEdits.write(serializeLookup(message.lookup));
+					if (!message.typing) {
+						const state = this.readState(document);
+						const now = 'lookup' in state ? state.lookup : null;
+						const renames = settled && now ? detectLookupRenames(referenceName(settled), settled, referenceName(now), now) : [];
+						settled = now;
+						offerReferenceUpdates(renames);
+					}
 					break;
 				}
 				case 'openRelative': {

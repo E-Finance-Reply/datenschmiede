@@ -26,9 +26,10 @@ Generatoren als Python.
 **Referenzen über logische Namen**: Tabellen werden als `schema.name`
 referenziert, Nachschlagelisten über ihren Namen, Generatoren als
 `custom:<name>` — nie über Dateipfade. Dateien dürfen also umbenannt und
-verschoben werden, ohne Referenzen zu brechen; wird dagegen ein *Name*
-geändert oder eine Datei gelöscht, melden alle betroffenen Stellen das als
-Problem (siehe unten).
+verschoben werden, ohne Referenzen zu brechen; wird ein *Name* geändert,
+lassen sich die Verweise darauf nachziehen (siehe
+[Umbenennen und Verwendungen](#umbenennen-und-verwendungen)), und was sich
+nicht mehr auflösen lässt, melden alle betroffenen Stellen als Problem.
 
 Die Befehle zum Anlegen stehen in der Befehlspalette, im Kontextmenü des
 Explorers unter **Datenschmiede** und als **+** in der Titelzeile jeder
@@ -937,6 +938,52 @@ Interpretern zu suchen:
 - Beim Aktivieren prüft die Extension einmal pro Sitzung, ob überhaupt
   eine Python-3.10+-Installation vorhanden ist, und verweist andernfalls
   auf [python.org](https://www.python.org/downloads/)
+
+## Umbenennen und Verwendungen
+
+Weil alles über Namen verknüpft ist, zieht eine Umbenennung Kreise: der
+Fremdschlüssel einer anderen Tabelle, der Parameter eines Generators, ein
+`{spalte}`-Platzhalter, ein Knoten der Zielstruktur. Die Erweiterung kennt
+diese Stellen und folgt dem neuen Namen dorthin.
+
+| Was | Wo der Name verwendet wird |
+| :--- | :--- |
+| **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle |
+| **Spalte** | Fremdschlüssel, die auf sie zeigen; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
+| **Nachschlageliste** | Generator-Parameter vom Typ Liste (auch die eigener Generatoren), führende Nachschlageliste |
+| **Spalte einer Liste** | die Spaltenauswahl der Generatoren, die aus der Liste lesen |
+| **Generator / Dateigenerator** | `custom:<name>` als Generator einer Spalte bzw. als Dateityp einer Tabelle |
+
+- **Im Editor umbenannt**: wird der Name einer Tabelle, einer Spalte, einer
+  Liste oder einer Listenspalte geändert und das Feld verlassen, bietet eine
+  Meldung an, die Verweise nachzuziehen („… heißt jetzt …, N Stellen in M
+  Dateien“). Dasselbe geschieht, wenn ein Generator in seinem Notebook einen
+  neuen Namen bekommt und gespeichert wird. Die Einstellung
+  **`datenschmiede.updateReferencesOnRename`** legt fest, ob gefragt
+  (`prompt`, Standard), immer (`always`) oder nie (`never`) nachgezogen wird.
+- **„Umbenennen…“** (Kontextmenü der Seitenleiste, Explorer →
+  Datenschmiede, Befehlspalette für den Editor im Vordergrund) benennt
+  ausdrücklich um: die Tabelle bzw. Liste selbst oder eine ihrer Spalten,
+  samt aller Verweise in einem Schritt, den ein **Rückgängig** vollständig
+  zurücknimmt. Ein Name, den es schon gibt, wird abgelehnt.
+- **„Verwendungen anzeigen“** listet die Stellen auf; `Enter` öffnet die
+  Datei im Editor, der Knopf der Zeile ihren Text an der Stelle. Namen, die
+  nur im Python-Code eines Generators stehen (`ctx.table("…")`), erscheinen
+  getrennt als *im Code genannt* — sie werden angezeigt, aber nie geändert.
+- **„Löschen…“** in der Seitenleiste verschiebt eine Datei in den Papierkorb
+  und sagt vorher, was sie noch verwendet — auch die Projekte, die eine
+  Tabelle auflisten.
+- **Dateien verschieben**: Projekte führen ihre Tabellen über den Pfad. Wird
+  eine `.td`-Datei (oder ein Ordner darüber) im Explorer umbenannt oder
+  verschoben, werden die Pfade in den `.tdproject`-Dateien mitgeführt; VS
+  Code fragt dabei selbst nach, ob die Erweiterung das tun darf.
+
+Geändert werden nur Dateien, die so auf der Platte stehen, wie die Editoren
+sie schreiben. Eine Datei mit handgeschriebenen Teilen (Kommentare, eigene
+Anordnung) oder mit Syntaxfehlern bleibt unangetastet und wird in der Meldung
+genannt; die Problems-Ansicht zeigt dann, was in ihr nicht mehr passt. Wird
+im Editor umbenannt, sind die Namensänderung und das Nachziehen zwei
+Rückgängig-Schritte.
 
 ## Generator-Lauf
 

@@ -359,6 +359,22 @@
 				"command": "datenschmiede.copyBigQuerySchemaQuery",
 				"title": "%command.copyBigQuerySchemaQuery.title%",
 				"category": "Datenschmiede"
+			},
+			{
+				"command": "datenschmiede.renameSymbol",
+				"title": "%command.renameSymbol.title%",
+				"category": "Datenschmiede"
+			},
+			{
+				"command": "datenschmiede.findUsages",
+				"title": "%command.findUsages.title%",
+				"category": "Datenschmiede",
+				"icon": "$(references)"
+			},
+			{
+				"command": "datenschmiede.deleteFile",
+				"title": "%command.deleteFile.title%",
+				"category": "Datenschmiede"
 			}
 		],
 		"taskDefinitions": [
@@ -430,6 +446,16 @@
 				{
 					"command": "datenschmiede.importTables",
 					"group": "2_import@1"
+				},
+				{
+					"command": "datenschmiede.findUsages",
+					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen)$/",
+					"group": "3_refs@1"
+				},
+				{
+					"command": "datenschmiede.renameSymbol",
+					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen)$/",
+					"group": "3_refs@2"
 				}
 			],
 			"editor/title/run": [
@@ -488,6 +514,10 @@
 				},
 				{
 					"command": "datenschmiede.revealInExplorer",
+					"when": "false"
+				},
+				{
+					"command": "datenschmiede.deleteFile",
 					"when": "false"
 				}
 			],
@@ -573,6 +603,26 @@
 					"command": "datenschmiede.revealInExplorer",
 					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator)(\\.invalid)?$/",
 					"group": "9_reveal@2"
+				},
+				{
+					"command": "datenschmiede.findUsages",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"group": "inline@2"
+				},
+				{
+					"command": "datenschmiede.findUsages",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"group": "3_refs@1"
+				},
+				{
+					"command": "datenschmiede.renameSymbol",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"group": "7_modification@1"
+				},
+				{
+					"command": "datenschmiede.deleteFile",
+					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator)(\\.invalid)?$/",
+					"group": "7_modification@2"
 				}
 			]
 		},
@@ -594,7 +644,27 @@
 				"view": "datenschmiede.generatorsView",
 				"contents": "%viewsWelcome.generators%"
 			}
-		]
+		],
+		"configuration": {
+			"title": "Datenschmiede",
+			"properties": {
+				"datenschmiede.updateReferencesOnRename": {
+					"type": "string",
+					"enum": [
+						"prompt",
+						"always",
+						"never"
+					],
+					"default": "prompt",
+					"description": "%config.updateReferencesOnRename.description%",
+					"enumDescriptions": [
+						"%config.updateReferencesOnRename.prompt%",
+						"%config.updateReferencesOnRename.always%",
+						"%config.updateReferencesOnRename.never%"
+					]
+				}
+			}
+		}
 	},
 	"scripts": {
 		"vscode:prepublish": "npm run check-types && node esbuild.js --production",

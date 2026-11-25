@@ -20,6 +20,7 @@ import {
 	GeneratorContext,
 	GeneratorIssue,
 	GeneratorParameter,
+	ReferenceSlot,
 	RequiredRefs,
 	emptyRequiredRefs,
 	fillDisplayTemplate,
@@ -275,29 +276,64 @@ export class GeneratorBase {
 				refs.ownColumns.push(column);
 			}
 		};
+		for (const slot of this.referenceSlots(config, ctx)) {
+			switch (slot.kind) {
+				case 'table':
+					refs.tables.push(slot.value);
+					break;
+				case 'lookup':
+					refs.lookups.push(slot.value);
+					break;
+				case 'column':
+					refs.columns.push({ table: slot.owner, column: slot.value });
+					break;
+				case 'ownColumn':
+				case 'placeholder':
+					requireOwnColumn(slot.value);
+					break;
+				default:
+					// A column of a lookup list: the list is required, not the column.
+					break;
+			}
+		}
+		return refs;
+	}
+
+	/**
+	 * Every place of a configuration that names something else: a table, a
+	 * lookup list, a column of either, a column of the own table — as a
+	 * parameter value or as a `{column}` placeholder inside one. One entry per
+	 * place, in parameter order.
+	 *
+	 * This is the one traversal of a generator's references: what a run
+	 * requires (requiredRefs) and what a rename has to follow (see
+	 * refs/sites.ts) are both read off it, so they cannot disagree.
+	 */
+	public referenceSlots(config: GeneratorConfig, ctx: GeneratorContext): ReferenceSlot[] {
+		const slots: ReferenceSlot[] = [];
 		for (const parameter of this.parameters) {
 			const value = (config.params[parameter.name] ?? '').trim();
 			if (value === '') {
 				continue;
 			}
 			if (parameter.type === 'table') {
-				refs.tables.push(value);
+				slots.push({ param: parameter.name, kind: 'table', value });
 			} else if (parameter.type === 'lookup') {
-				refs.lookups.push(value);
+				slots.push({ param: parameter.name, kind: 'lookup', value });
 			} else if (parameter.type === 'column') {
 				const target = this.boundReferenceValue(parameter, config, ctx);
-				if (target?.kind === 'table') {
-					refs.columns.push({ table: target.value, column: value });
+				if (target) {
+					slots.push({ param: parameter.name, kind: target.kind === 'table' ? 'column' : 'lookupColumn', value, owner: target.value });
 				}
 			} else if (parameter.type === 'own_column') {
-				requireOwnColumn(value);
+				slots.push({ param: parameter.name, kind: 'ownColumn', value });
 			} else if (isTemplatableParameterType(parameter.type)) {
 				for (const column of paramTemplateColumns(value)) {
-					requireOwnColumn(column);
+					slots.push({ param: parameter.name, kind: 'placeholder', value: column });
 				}
 			}
 		}
-		return refs;
+		return slots;
 	}
 
 	/**

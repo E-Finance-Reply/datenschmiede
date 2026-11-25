@@ -60,11 +60,17 @@
 
 	const app = document.getElementById('app');
 
-	function postEdit() {
-		vscode.postMessage({ type: 'edit', lookup: state });
+	/**
+	 * Sends the list to the extension host, which writes it into the document.
+	 * @param {boolean} [typing] The change is a pause in typing, not a finished
+	 *   input (see postEdit in table.js): the extension host waits for the field
+	 *   to be left before it takes a changed name for a rename.
+	 */
+	function postEdit(typing) {
+		vscode.postMessage({ type: 'edit', lookup: state, typing: typing === true });
 	}
 
-	const postEditDebounced = debounce(postEdit, 250);
+	const postEditDebounced = debounce(() => postEdit(true), 250);
 
 	// Weights: a copy of the vscode-free helpers from src/lookup/model.ts — the
 	// webview works without module bundling and cannot import them.

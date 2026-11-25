@@ -36,5 +36,12 @@
 	"viewsWelcome.generators": "Eigene Generatoren in Python: für die Werte einer Spalte oder für eine ganze Datei.\n[Neuer Generator](command:datenschmiede.newGenerator)\n[Neuer Dateigenerator](command:datenschmiede.newFileGenerator)",
 	"command.importTables.title": "Tabellen importieren…",
 	"command.importLookupCsv.title": "Neue Nachschlageliste aus CSV…",
-	"command.copyBigQuerySchemaQuery.title": "BigQuery-Schemaabfrage kopieren"
+	"command.copyBigQuerySchemaQuery.title": "BigQuery-Schemaabfrage kopieren",
+	"command.renameSymbol.title": "Umbenennen…",
+	"command.findUsages.title": "Verwendungen anzeigen",
+	"command.deleteFile.title": "Löschen…",
+	"config.updateReferencesOnRename.description": "Was mit den Verweisen geschieht, wenn eine Tabelle, eine Spalte, eine Nachschlageliste oder ein Generator im Editor umbenannt oder eine Tabellendatei verschoben wird.",
+	"config.updateReferencesOnRename.prompt": "Jedes Mal fragen, ob die Verweise nachgezogen werden sollen.",
+	"config.updateReferencesOnRename.always": "Die Verweise ohne Rückfrage nachziehen.",
+	"config.updateReferencesOnRename.never": "Die Verweise lassen, wie sie sind; die Problems-Ansicht meldet, was sich nicht mehr auflösen lässt."
 }

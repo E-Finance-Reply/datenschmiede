@@ -180,6 +180,18 @@ export interface RequiredRefs {
 	lookups: string[];
 }
 
+/**
+ * One place of a generator configuration that names something else (see
+ * GeneratorBase.referenceSlots).
+ */
+export type ReferenceSlot =
+	/** A `table` or `lookup` parameter: `value` is the table's logical name or the list's name. */
+	| { param: string; kind: 'table' | 'lookup'; value: string }
+	/** A `column` parameter: `value` is a column of the table (`column`) or of the lookup list (`lookupColumn`) named by `owner`. */
+	| { param: string; kind: 'column' | 'lookupColumn'; value: string; owner: string }
+	/** A column of the own table: an `own_column` parameter, or one `{column}` placeholder inside a free-text parameter. */
+	| { param: string; kind: 'ownColumn' | 'placeholder'; value: string };
+
 /** An empty {@link RequiredRefs} set — the default for generators without references. */
 export function emptyRequiredRefs(): RequiredRefs {
 	return { tables: [], columns: [], ownColumns: [], lookups: [] };

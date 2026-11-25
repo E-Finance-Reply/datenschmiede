@@ -333,11 +333,19 @@
 		return structureFormat() === 'xml' ? state.output.xml : state.output.json;
 	}
 
-	function postEdit() {
-		vscode.postMessage({ type: 'edit', table: state });
+	/**
+	 * Sends the table to the extension host, which writes it into the document.
+	 * @param {boolean} [typing] The change is a pause in typing, not a finished
+	 *   input: a field that is left sends once more, without this mark. The
+	 *   extension host waits for that before it takes a changed name for a
+	 *   rename (see detectTableRenames in src/refs/detect.ts) — "kund" on the
+	 *   way to "kunden" is none.
+	 */
+	function postEdit(typing) {
+		vscode.postMessage({ type: 'edit', table: state, typing: typing === true });
 	}
 
-	const postEditDebounced = debounce(postEdit, 250);
+	const postEditDebounced = debounce(() => postEdit(true), 250);
 
 	/**
 	 * Logical identity of the table currently being edited (`schema.name`, or

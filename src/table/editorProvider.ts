@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { detectTableRenames } from '../refs/detect';
+import { offerReferenceUpdates } from '../refs/follow';
 import { Table } from './model';
 import { parseTableText, serializeTable } from './toml';
 import { openRelativeLink } from '../util';
@@ -16,7 +18,8 @@ import { WorkspaceIndex } from '../workspaceIndex';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }
-	| { type: 'edit'; table: Table }
+	// `typing`: sent in a pause while a field is being typed in, not when it was left (see postEdit in media/table.js).
+	| { type: 'edit'; table: Table; typing?: boolean }
 	| { type: 'preview' }
 	// A relative file link in a description (see openRelativeLink in util.ts).
 	| { type: 'openRelative'; target: string }
@@ -144,9 +147,16 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 		// parameter dialog (see SelfEdits).
 		const selfEdits = new SelfEdits(document);
 
+		// The table as of the last finished input — what a changed name is
+		// compared with to tell a rename (see refs/detect.ts). Changes from
+		// outside (undo, git, a rename that was followed into this file) move it
+		// along: they are not something this editor did.
+		let settled: Table | null = null;
+
 		const postState = () => {
 			selfEdits.showsDocument();
 			const state = this.readState(document);
+			settled = 'table' in state ? state.table : null;
 			if ('table' in state) {
 				void webviewPanel.webview.postMessage({ type: 'update', table: state.table });
 			} else {
@@ -175,6 +185,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 			switch (message.type) {
 				case 'ready': {
 					const state = this.readState(document);
+					settled = 'table' in state ? state.table : null;
 					await this.refreshOptionsCache();
 					const columnWidths = this.context.globalState.get<Record<string, number>>(COLUMN_WIDTHS_STATE_KEY, {});
 					void webviewPanel.webview.postMessage({
@@ -191,6 +202,15 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 				}
 				case 'edit': {
 					await selfEdits.write(serializeTable(message.table));
+					if (!message.typing) {
+						// Read back from the document rather than taken from the
+						// message: what counts is what was written.
+						const state = this.readState(document);
+						const now = 'table' in state ? state.table : null;
+						const renames = settled && now ? detectTableRenames(settled, now) : [];
+						settled = now;
+						offerReferenceUpdates(renames);
+					}
 					break;
 				}
 				case 'preview': {

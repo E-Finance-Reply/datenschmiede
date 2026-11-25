@@ -21,6 +21,8 @@ import { disposeOutputChannel } from './outputChannel';
 import { WorkspaceIndex } from './workspaceIndex';
 import { registerSidebar } from './sidebar/views';
 import { registerSidebarCommands, toUri } from './sidebar/commands';
+import { registerReferenceCommands } from './refs/commands';
+import { registerReferenceFollower } from './refs/follow';
 import { copyBigQuerySchemaQueryCommand, importTablesCommand } from './import/commands/importTables';
 
 /**
@@ -44,6 +46,10 @@ export function activate(context: vscode.ExtensionContext): void {
 	// read-only views of the same index.
 	registerSidebar(context, index);
 	registerSidebarCommands(context);
+	// Names and what refers to them: rename, usages, delete — and following a
+	// rename that happened in an editor (see refs/).
+	registerReferenceCommands(context, index);
+	registerReferenceFollower(context, index);
 	// Background validation of every file in the workspace, opened or not.
 	context.subscriptions.push(WorkspaceDiagnostics.register(context, index));
 	// The shared "Datenschmiede" output channel (run logs, Python tracebacks).
