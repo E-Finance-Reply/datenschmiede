@@ -763,7 +763,12 @@
 	 * Must not be called before the table is really in the DOM (otherwise
 	 * getBoundingClientRect() returns no meaningful width).
 	 * @param {HTMLTableElement} table
-	 * @param {{key:string,minWidth:number}[]} resizable
+	 *
+	 * `maxWidth` bounds a column that sizes itself (never one dragged by hand):
+	 * a description shows on one line, cut off with an ellipsis, yet its cell
+	 * measures as wide as its whole text, and one long description would push
+	 * every column after it out of sight.
+	 * @param {{key:string,minWidth:number,maxWidth?:number}[]} resizable
 	 * @param {Record<string, HTMLElement>} headers
 	 * @param {Record<string, HTMLTableColElement>} cols
 	 * @param {Record<string, number>} widths
@@ -777,9 +782,10 @@
 		}
 		/** @type {Record<string, number>} */
 		const finalWidths = {};
-		for (const { key, minWidth } of resizable) {
+		for (const { key, minWidth, maxWidth } of resizable) {
 			const th = headers[key];
-			finalWidths[key] = widths[key] || Math.max(minWidth, Math.ceil(th.getBoundingClientRect().width));
+			const measured = Math.max(minWidth, Math.ceil(th.getBoundingClientRect().width));
+			finalWidths[key] = widths[key] || (maxWidth ? Math.min(maxWidth, measured) : measured);
 		}
 		table.style.width = '';
 		for (const { key } of resizable) {

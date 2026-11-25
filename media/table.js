@@ -134,11 +134,15 @@
 	/** @type {(() => void) | null} set by renderColumnsTab: computes the final column widths once the table is in the DOM (see render()). */
 	let pendingColumnSizing = null;
 
-	/** Resizable grid columns with their minimum width (px). */
+	/**
+	 * Resizable grid columns with their minimum width (px), and the widest the
+	 * description gets on its own (see fixColumnWidths) — dragged by hand, it
+	 * gets as wide as wanted.
+	 */
 	const RESIZABLE_COLUMNS = [
 		{ key: 'name', minWidth: 140 },
 		{ key: 'type', minWidth: 120 },
-		{ key: 'desc', minWidth: 180 },
+		{ key: 'desc', minWidth: 180, maxWidth: 600 },
 		{ key: 'gen', minWidth: 385 },
 	];
 
