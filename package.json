@@ -286,6 +286,11 @@
 				"icon": "$(expand-all)"
 			}
 		],
+		"taskDefinitions": [
+			{
+				"type": "datenschmiede-pip"
+			}
+		],
 		"keybindings": [
 			{
 				"command": "datenschmiede.runGeneration",

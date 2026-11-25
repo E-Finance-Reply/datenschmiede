@@ -59,7 +59,6 @@
 	"Cannot generate test data: {0}": "Testdaten können nicht generiert werden: {0}",
 	"Generating test data — {0}": "Testdaten werden generiert — {0}",
 	"Install packages": "Pakete installieren",
-	"Datenschmiede: Install packages": "Datenschmiede: Pakete installieren",
 	"Python packages are missing for test data generation: {0}": "Für die Testdaten-Generierung fehlen Python-Pakete: {0}",
 	"Test data generation failed: {0}": "Testdaten-Generierung fehlgeschlagen: {0}",
 	"Unable to start Python: {0}": "Python konnte nicht gestartet werden: {0}",

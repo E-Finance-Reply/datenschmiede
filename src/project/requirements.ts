@@ -130,39 +130,53 @@ export async function reportRequirements(
 	return false;
 }
 
-/** Environment variables that carry the two paths into the install terminal (see installWithPip). */
-const PYTHON_VARIABLE = 'DATENSCHMIEDE_PYTHON';
-const REQUIREMENTS_VARIABLE = 'DATENSCHMIEDE_REQUIREMENTS';
+/** Type of the task that installs packages (see `taskDefinitions` in package.json). */
+const PIP_TASK_TYPE = 'datenschmiede-pip';
 
-/** A distribution name as PyPI accepts it: letters, digits, `.`, `_` and `-` — nothing a shell reads as syntax. */
+/**
+ * A distribution name as PyPI accepts it: letters, digits, `.`, `_` and `-`,
+ * never starting with one of the last three — so a "package" from a runner
+ * event cannot be an option of pip (`--index-url=…`) in disguise.
+ */
 const DISTRIBUTION_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 
 /**
  * Starts `pip install` visibly in a terminal, with exactly the given
  * interpreter — for a requirements file or for a list of packages.
  *
- * The command line sent to the shell is fixed text. The interpreter and the
- * requirements file are paths that come from a project file, so they reach the
- * shell as environment variables of the terminal and never as part of the
- * command; a package name is only passed on when it is a plain distribution
- * name. Nothing from a file or from a runner event can therefore end the
- * command and start another one.
+ * It runs as a task that starts the interpreter directly, with its arguments
+ * as a list: no shell reads them. That is what makes it work the same in
+ * PowerShell, cmd, bash and zsh — and what keeps a path from a project file or
+ * a name from a runner event from ending the command and starting another
+ * one, however it is spelled.
  */
 export function installWithPip(pythonPath: string, target: { requirementsFile: string } | { packages: string[] }): void {
-	const env: Record<string, string> = { [PYTHON_VARIABLE]: pythonPath };
-	let what: string;
+	let what: string[];
+	let cwd: string | undefined;
 	if ('requirementsFile' in target) {
-		env[REQUIREMENTS_VARIABLE] = target.requirementsFile;
-		what = `-r $env:${REQUIREMENTS_VARIABLE}`;
+		what = ['-r', target.requirementsFile];
+		// Relative entries inside the file (`-r other.txt`, a local path) are
+		// meant relative to the file.
+		cwd = path.dirname(target.requirementsFile);
 	} else {
-		const packages = target.packages.filter((name) => DISTRIBUTION_NAME.test(name));
-		if (packages.length === 0) {
+		what = target.packages.filter((name) => DISTRIBUTION_NAME.test(name));
+		if (what.length === 0) {
 			return;
 		}
-		what = packages.join(' ');
 	}
-	const terminal = vscode.window.createTerminal({ name: vscode.l10n.t('Datenschmiede: Install packages'), env });
-	terminal.show();
-	// PowerShell syntax: `&` runs the program a variable names.
-	terminal.sendText(`& $env:${PYTHON_VARIABLE} -m pip install ${what}`);
+	const task = new vscode.Task(
+		{ type: PIP_TASK_TYPE },
+		vscode.workspace.workspaceFolders?.[0] ?? vscode.TaskScope.Global,
+		vscode.l10n.t('Install packages'),
+		'Datenschmiede',
+		new vscode.ProcessExecution(pythonPath, ['-m', 'pip', 'install', ...what], cwd ? { cwd } : undefined),
+	);
+	// Always shown, in a panel of its own: installing is something to watch.
+	task.presentationOptions = {
+		reveal: vscode.TaskRevealKind.Always,
+		panel: vscode.TaskPanelKind.Dedicated,
+		focus: true,
+		clear: true,
+	};
+	void vscode.tasks.executeTask(task);
 }
