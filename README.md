@@ -418,7 +418,44 @@ Jede Spalte kann einen **Generator** zugewiesen bekommen, der beim Lauf
 ihre Werte erzeugt. Eingebaut sind (je einer pro Datei unter
 [`src/generator/builtins/`](src/generator/builtins/)):
 
+**Zahlen**
+
 - **Random Int** / **Random Float**: gleichverteilte Zahlen in [min, max]
+- **Normal Distribution**: normalverteilte Zahlen um einen Mittelwert
+  (`mean`, `stddev`) — viele Werte in der Mitte, wenige weit draußen. Mit
+  `min`/`max` liegt kein Wert außerhalb; was außerhalb läge, wird neu
+  gezogen statt auf die Grenze gesetzt, wo sich die Werte sonst stauen
+
+**Datum und Uhrzeit**
+
+- **Date Range** / **Timestamp Range** / **Time Range**: gleichverteilt
+  zwischen `min` und `max`. Die Grenzen von Datum und Zeitstempel dürfen
+  **relativ** sein: `today` oder `now`, auf Wunsch verschoben um Tage (`d`),
+  Wochen (`w`), Monate (`m`), Jahre (`y`) oder Stunden (`h`) —
+  `today-90d … today` sind die letzten neunzig Tage. Relativ heißt: zum
+  Stichtag des Projekts, sonst zum Tag des Laufs. Im Dialog schaltet der
+  Knopf neben dem Datumsfeld auf Texteingabe um. **Date Range** kann sich
+  auf Montag bis Freitag beschränken
+- **Date Offset**: ein Datum in zufälligem Abstand zu einer anderen
+  Datumsspalte **desselben Datensatzes** — Lieferdatum ein bis fünf Tage
+  nach dem Bestelldatum, mit negativem Abstand auch davor
+
+**Kennungen und feste Werte**
+
+- **Sequence**: laufende Nummer, auf Wunsch in ein Muster gesetzt
+  (`K-######` ergibt `K-000001`, `K-000002`, …) und auf Wunsch **je Wert
+  einer anderen Spalte neu beginnend** — mit dem Fremdschlüssel zur
+  Bestellung ist das die Position 1, 2, 3 innerhalb jeder Bestellung
+- **Pattern**: zufälliger Text fester Form — in der Maske steht `#` für
+  eine Ziffer, `?` für einen Großbuchstaben, `*` für eines von beiden:
+  `??-####` ergibt etwa `KX-4821`
+- **Choice**: einer von wenigen festen Werten (`neu, bezahlt, versandt`),
+  auf Wunsch gewichtet — für die Handvoll Werte, die keine eigene
+  Nachschlageliste lohnen
+- **Constant**: in jedem Datensatz derselbe Wert
+
+**Realistische Werte und Listen**
+
 - **Faker**: realistische Werte (Namen, Adressen, E-Mails, …) über das
   Python-Paket [faker](https://faker.readthedocs.io/), Provider und Locale
   als vordefinierte Auswahl
@@ -426,8 +463,16 @@ ihre Werte erzeugt. Eingebaut sind (je einer pro Datei unter
   Spalten, die aus derselben Liste ziehen, lesen je Datensatz **dieselbe
   Zeile** (z. B. `code` „DE“ und `currency` „EUR“), auch über
   FK-verbundene Tabellen hinweg
+
+**Abgeleitet aus anderen Spalten und Tabellen**
+
 - **Kombinieren**: kombiniert die Werte anderer Spalten derselben Tabelle
   über eine Vorlage mit `{spaltenname}`-Platzhaltern
+- **Related Value**: der Wert einer Spalte **genau des Datensatzes, auf den
+  ein Fremdschlüssel zeigt** — der Preis des Produkts in der
+  Bestellposition. Gelesen, nicht gezogen, passt also immer zum Schlüssel
+  daneben; über mehrere Fremdschlüssel hintereinander geht es mit
+  `ctx.related` in einem eigenen Generator
 - **Fremdschlüssel** (wird beim Anhaken der FK-Checkbox automatisch und
   fest zugewiesen): zieht Werte aus der referenzierten Spalte; die erste
   FK-Spalte einer Tabelle bestimmt zusammen mit der Kardinalität des
@@ -867,5 +912,3 @@ anzulegen.
 ## Roadmap
 
 - Weitere Ausgabeformate (z. B. SQL-Inserts, Parquet)
-- Weitere eingebaute Generatoren (z. B. Sequenzen mit Mustern,
-  Normalverteilungen)

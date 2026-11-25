@@ -15,12 +15,19 @@ Damit hängt am Ende eine dreistufige Kette: 2.000 Kunden → `1..5`
 Bestellungen → `1..4` Positionen, also `2.000..40.000` Positionen. Die
 Übersicht „Generierte Dateien“ rechnet das über die ganze Kette aus.
 
-**Denormalisierte Felder**: `bezeichnung` und `einzelpreis` holt der
-Generator [`elternwert`](../../generators/elternwert.tdgen) aus **genau
-dem** Produkt, auf das `artikel_nr` zeigt. Der Preis in der Position passt
-dadurch zum Listenpreis des Artikels, statt ein zweites Mal gewürfelt zu
-werden — der übliche Fall, wenn eine Datei ohne Nachschlagen lesbar sein
-soll.
+**Denormalisierte Felder**: `bezeichnung` und `einzelpreis` kommen aus
+**genau dem** Produkt, auf das `artikel_nr` zeigt. Der Preis in der Position
+passt dadurch zum Listenpreis des Artikels, statt ein zweites Mal gewürfelt
+zu werden — der übliche Fall, wenn eine Datei ohne Nachschlagen lesbar sein
+soll. Beide Wege stehen nebeneinander: `einzelpreis` nutzt den eingebauten
+Generator **Related Value** (Fremdschlüssel wählen, Spalte wählen),
+`bezeichnung` den eigenen Generator
+[`elternwert`](../../generators/elternwert.tdgen), der dasselbe in Python
+zeigt und auch über mehrere Fremdschlüssel hintereinander geht.
+
+**Positionsnummer**: `pos` zählt mit dem Generator **Sequence** je
+Bestellung von 1 an — die Einstellung „neu beginnen je `bestell_nr`“ macht
+aus einer laufenden Nummer die Position innerhalb der Bestellung.
 """
 
 [output]
@@ -63,6 +70,16 @@ fk_column = "artikel_nr"
 description = "Bestellter Artikel — gewöhnlicher Fremdschlüssel, ohne Einfluss auf die Anzahl"
 
 [[columns]]
+name = "pos"
+type = "integer"
+pk = false
+fk = false
+description = "Positionsnummer **innerhalb der Bestellung** — Generator **Sequence**, beginnt je `bestell_nr` wieder bei 1"
+generator = "sequence"
+[columns.generator_params]
+restart_by = "bestell_nr"
+
+[[columns]]
 name = "bezeichnung"
 type = "string"
 pk = false
@@ -78,11 +95,11 @@ name = "einzelpreis"
 type = "decimal"
 pk = false
 fk = false
-description = "Listenpreis **genau des** referenzierten Artikels — passt dadurch immer zum Produkt"
-generator = "custom:elternwert"
+description = "Listenpreis **genau des** referenzierten Artikels — eingebauter Generator **Related Value** über `artikel_nr`; passt dadurch immer zum Produkt"
+generator = "related"
 [columns.generator_params]
-fk_pfad = "artikel_nr"
-spalte = "listenpreis"
+fk = "artikel_nr"
+column = "listenpreis"
 
 [[columns]]
 name = "menge"

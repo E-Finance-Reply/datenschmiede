@@ -7,7 +7,7 @@
 
 import { Table, logicalTableName } from './model';
 import { GeneratorBase, generatorsById } from '../generator/base';
-import { referenceContext } from '../generator/types';
+import { ownForeignKeysOf, referenceContext } from '../generator/types';
 
 /** Structural subset of a TableEntry (see table/repository.ts) — without its vscode dependency. */
 interface TableSource {
@@ -35,7 +35,10 @@ function collectRefLabels(table: Table, ownLabel: string, byId: Map<string, Gene
 		if (column.generator?.id.trim()) {
 			const generator = byId.get(column.generator.id);
 			if (generator) {
-				const refs = generator.requiredRefs(column.generator, referenceContext(column, ownColumns));
+				const refs = generator.requiredRefs(
+					column.generator,
+					referenceContext(column, ownColumns, ownForeignKeysOf(table.columns)),
+				);
 				for (const label of refs.tables) {
 					const trimmed = label.trim();
 					if (trimmed && trimmed !== ownLabel) {

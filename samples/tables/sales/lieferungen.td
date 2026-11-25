@@ -21,8 +21,13 @@ ganzen Datenbestand.
   [`wertklasse`](../../generators/wertklasse.tdgen) in `S`/`M`/`L`; der
   Parametertyp `own_column` sorgt dafür, dass `menge_gesamt` **vorher**
   erzeugt wird
+- `versanddatum` liegt immer **nach dem Bestelldatum**: Die verborgene
+  Spalte `bestelldatum` holt es mit **Related Value** aus der Bestellung,
+  und **Date Offset** zählt von dort ein bis fünf Tage weiter — ein Datum
+  relativ zu einer anderen Tabelle, ganz ohne eigenes Notebook
 - `versandzeit` ist der Datentyp `time` — die einzige Spalte des Beispiels
-  mit reiner Uhrzeit
+  mit reiner Uhrzeit, per **Time Range** auf die Zeit von 08:00 bis 18:00
+  begrenzt
 - `bestell_nr` trägt das Häkchen **UQ** (eindeutig): jede Bestellung kommt
   höchstens einmal vor, die Beziehung ist also 1:1. Der Lauf beachtet das,
   und wer im Projekt statt `1` etwa `1..3` einträgt, bekommt es in der
@@ -94,20 +99,40 @@ fk_pfad = "bestell_nr.kunden_nr"
 spalte = "land"
 
 [[columns]]
+name = "bestelldatum"
+type = "date"
+pk = false
+fk = false
+hidden = true
+description = "Bestelldatum **genau der** referenzierten Bestellung — Generator **Related Value**; **verborgen**: nur der Ausgangspunkt für `versanddatum`, nicht Teil der Datei"
+generator = "related"
+[columns.generator_params]
+fk = "bestell_nr"
+column = "bestelldatum"
+
+[[columns]]
 name = "versanddatum"
 type = "date"
 pk = false
 fk = false
-description = "Versanddatum — Standard des Datentyps `date`"
-generator = "default"
+description = "Versanddatum — Generator **Date Offset**: ein bis fünf Tage **nach** `bestelldatum` desselben Datensatzes"
+generator = "date-offset"
+[columns.generator_params]
+base = "bestelldatum"
+min = "1"
+max = "5"
+unit = "days"
 
 [[columns]]
 name = "versandzeit"
 type = "time"
 pk = false
 fk = false
-description = "Übergabe an den Dienstleister — Datentyp `time`, reine Uhrzeit"
-generator = "default"
+description = "Übergabe an den Dienstleister — Datentyp `time`; Generator **Time Range**, nur zwischen 08:00 und 18:00 Uhr"
+generator = "time-range"
+[columns.generator_params]
+min = "08:00"
+max = "18:00"
 
 [[columns]]
 name = "menge_gesamt"

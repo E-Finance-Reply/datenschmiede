@@ -88,8 +88,29 @@ export interface GeneratorContext {
 	fkTable: string;
 	/** The column's `fk_column` (only relevant for the foreign key generator). */
 	fkColumn: string;
+	/**
+	 * The foreign key columns of the own table with the table each points at
+	 * (column name -> `fk_table`). A `column` parameter that follows an
+	 * `own_column` parameter naming one of them offers the columns of THAT
+	 * table (see boundReferenceValue) — the way the "related" generator reads a
+	 * value of the record a foreign key points at.
+	 */
+	ownForeignKeys: Record<string, string>;
 	tables: KnownTableRef[];
 	lookups: KnownLookupRef[];
+}
+
+/** The foreign key columns of a table with their targets, for {@link GeneratorContext.ownForeignKeys}. */
+export function ownForeignKeysOf(columns: { name: string; fk: boolean; fkTable: string }[]): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const column of columns) {
+		const name = column.name.trim();
+		const target = (column.fkTable ?? '').trim();
+		if (column.fk && name && target) {
+			result[name] = target;
+		}
+	}
+	return result;
 }
 
 /**
@@ -99,15 +120,29 @@ export interface GeneratorContext {
 export function referenceContext(
 	column: { name: string; fkTable: string; fkColumn: string },
 	ownColumns: string[],
+	ownForeignKeys: Record<string, string> = {},
 ): GeneratorContext {
 	return {
 		ownColumnName: column.name.trim(),
 		ownColumns,
 		fkTable: column.fkTable,
 		fkColumn: column.fkColumn,
+		ownForeignKeys,
 		tables: [],
 		lookups: [],
 	};
+}
+
+/**
+ * Splits a comma-separated parameter value into its entries: `a, b, c`. A comma
+ * that belongs to an entry is written `\,`. Empty entries are dropped. The
+ * runner reads the same form (see split_list in python/generate.py).
+ */
+export function splitList(text: string): string[] {
+	return (text ?? '')
+		.split(/(?<!\\),/)
+		.map((entry) => entry.replace(/\\,/g, ',').trim())
+		.filter((entry) => entry !== '');
 }
 
 /** Kinds of validation result for a generator configuration — the caller (src/diagnostics.ts) translates them via vscode.l10n. */

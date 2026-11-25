@@ -360,7 +360,7 @@ const en: WebviewStrings = {
 	generatorFalseLabel: 'false',
 	generatorTemplateHint:
 		'Values may reference other columns of this table as {column} — the parameter then differs from record to record.',
-	generatorTemplateToggleLabel: 'Enter a value with {column} references',
+	generatorTemplateToggleLabel: 'Enter the value as text: {column} references, or a relative date such as today-90d',
 	generatorTemplatePlaceholder: 'e.g. {country}',
 	genWarnNoGenerator: 'No generator selected — select and configure one for this column.',
 	genWarnNotFound: 'This generator was not found. Its .tdgen file may have been deleted, or the generator was renamed.',
@@ -609,7 +609,7 @@ const de: WebviewStrings = {
 	generatorFalseLabel: 'falsch',
 	generatorTemplateHint:
 		'Werte dürfen andere Spalten dieser Tabelle als {spalte} referenzieren — der Parameter unterscheidet sich dann von Datensatz zu Datensatz.',
-	generatorTemplateToggleLabel: 'Wert mit {spalte}-Referenzen eingeben',
+	generatorTemplateToggleLabel: 'Wert als Text eingeben: {spalte}-Referenzen oder ein relatives Datum wie today-90d',
 	generatorTemplatePlaceholder: 'z. B. {land}',
 	genWarnNoGenerator: 'Kein Generator ausgewählt — für diese Spalte einen Generator auswählen und konfigurieren.',
 	genWarnNotFound:

@@ -37,6 +37,8 @@ export interface GeneratorOption {
 	parameters: GeneratorParameter[];
 	/** Display template with `{param}` placeholders (see fillDisplayTemplate in generator/types.ts). */
 	displayTemplate?: string;
+	/** Pairs of parameters of which the first must not be greater than the second (see GeneratorSpec.orderedPairs). */
+	orderedPairs: [string, string][];
 	/** `true` for custom generators coming from `.tdgen` files. */
 	custom: boolean;
 	/** `true` for the foreign key generator — selectable on FK columns only. */
@@ -51,6 +53,7 @@ function toGeneratorOptions(generators: GeneratorBase[]): GeneratorOption[] {
 		description: generator.description,
 		parameters: generator.parameters,
 		displayTemplate: generator.displayTemplate,
+		orderedPairs: generator.orderedPairs,
 		custom: isCustomGeneratorId(generator.id),
 		fkOnly: generator.id === 'foreign-key',
 	}));

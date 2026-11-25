@@ -8,7 +8,7 @@ import { replaceDocumentText } from '../editorWebview';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, parseNullPercent } from '../table/model';
 import { TableEntry, listTables, readFileText, tableLabel } from '../table/repository';
-import { GeneratorConfig, referenceContext } from '../generator/types';
+import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { listGenerators, toGeneratorList } from '../generator/repository';
 import { CustomGenerator } from '../generator/custom';
@@ -492,6 +492,7 @@ export function buildPlanColumns(
 	usedCustomGenerators: Map<string, CustomGenerator>,
 ): PlanColumn[] {
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const ownForeignKeys = ownForeignKeysOf(table.columns);
 	const byId = generatorsById(generators);
 	return table.columns.map((column, columnIndex): PlanColumn => {
 		let generator: PlanColumn['generator'] = null;
@@ -504,7 +505,7 @@ export function buildPlanColumns(
 				if (resolved instanceof CustomGenerator) {
 					usedCustomGenerators.set(resolved.name, resolved);
 				}
-				const refs = resolved.requiredRefs(config, referenceContext(column, ownColumns));
+				const refs = resolved.requiredRefs(config, referenceContext(column, ownColumns, ownForeignKeys));
 				generator = { ...config, table_refs: refs.tables, own_column_refs: refs.ownColumns };
 			}
 		}

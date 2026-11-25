@@ -95,7 +95,7 @@
 	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig}} Table */
 	/** @typedef {{label:string,columns:string[]}} TableOption */
 	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string}} GeneratorParameter */
-	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,custom:boolean,fkOnly:boolean}} GeneratorOption */
+	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,orderedPairs?:[string,string][],custom:boolean,fkOnly:boolean}} GeneratorOption */
 	/** @typedef {{name:string,columns:string[]}} LookupOption */
 	/** @typedef {import('../src/table/webviewStrings').WebviewStrings} WebviewStrings */
 
@@ -1927,6 +1927,16 @@
 			const template = (config.params.template || '').trim();
 			return template ? `${option.label}: ${template}` : option.label;
 		}
+		if (config.id === 'sequence') {
+			// Its pattern may hold {column} placeholders as well — the counterpart
+			// to displayString in src/generator/builtins/sequence.ts.
+			const value = (/** @type {string} */ name) => (config.params[name] || '').trim();
+			const parts = [value('pattern') || `${value('start') || '1'}, ${Number(value('start') || '1') + Number(value('step') || '1')}, …`];
+			if (value('restart_by')) {
+				parts.push(`↻ ${value('restart_by')}`);
+			}
+			return `${option.label}: ${parts.join(' ')}`;
+		}
 		if (option.displayTemplate) {
 			return `${option.label}: ${fillDisplayTemplate(option.displayTemplate, config.params)}`;
 		}
@@ -1952,12 +1962,148 @@
 		const index = option.parameters.indexOf(parameter);
 		for (let i = index - 1; i >= 0; i--) {
 			const candidate = option.parameters[i];
+			const value = (params[candidate.name] || '').trim();
 			if (candidate.type === 'table' || candidate.type === 'lookup') {
-				const value = (params[candidate.name] || '').trim();
 				return value ? { kind: candidate.type, value } : null;
+			}
+			if (candidate.type === 'own_column') {
+				// A foreign key column of this table: the columns on offer are the
+				// ones of the table it points at.
+				const target = foreignKeyTarget(value);
+				return target ? { kind: 'table', value: target } : null;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * The table a foreign key column of this table points at, or '' if `name`
+	 * is no (complete) foreign key column — the counterpart to ownForeignKeysOf
+	 * in src/generator/types.ts.
+	 * @param {string} name
+	 */
+	function foreignKeyTarget(name) {
+		const column = state.columns.find((c) => (c.name || '').trim() === name);
+		return column && column.fk ? (column.fkTable || '').trim() : '';
+	}
+
+	// Dates as generator parameters — small counterparts to src/dateText.ts.
+
+	/** A date, optionally with a time (`2026-01-31`, `2026-01-31T14:30`), normalized; null if it is none. @param {string} raw */
+	function parseDateTimeText(raw) {
+		const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(raw.trim());
+		if (!match) {
+			return null;
+		}
+		const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part || '0'));
+		const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+		const real =
+			date.getUTCFullYear() === year &&
+			date.getUTCMonth() === month - 1 &&
+			date.getUTCDate() === day &&
+			hour < 24 &&
+			minute < 60 &&
+			second < 60;
+		if (!real) {
+			return null;
+		}
+		const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
+		return `${match[1]}-${match[2]}-${match[3]}T${two(hour)}:${two(minute)}:${two(second)}`;
+	}
+
+	/** A time of day as `HH:MM:SS`; null if it is none. @param {string} raw */
+	function parseTimeText(raw) {
+		const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(raw.trim());
+		return match ? `${match[1]}:${match[2]}:${match[3] || '00'}` : null;
+	}
+
+	/** `today`, `now` and their shifted forms such as `today-90d`. @param {string} raw */
+	function isRelativeMoment(raw) {
+		return /^(today|now)\s*(?:[+-]\s*\d+\s*[dwmyh])?$/i.test(raw.trim());
+	}
+
+	/**
+	 * `false` if two fixed values of the same kind (numbers, dates, times) are
+	 * in the wrong order — the counterpart to isOrderedPair in
+	 * src/generator/base.ts.
+	 * @param {string} first
+	 * @param {string} second
+	 */
+	function isOrderedPair(first, second) {
+		const number = (/** @type {string} */ text) =>
+			/^-?\d+([.,]\d+)?$/.test(text.trim()) ? Number(text.trim().replace(',', '.')) : null;
+		const a = number(first);
+		const b = number(second);
+		if (a !== null && b !== null) {
+			return a <= b;
+		}
+		const dateA = parseDateTimeText(first);
+		const dateB = parseDateTimeText(second);
+		if (dateA !== null && dateB !== null) {
+			return dateA <= dateB;
+		}
+		const timeA = parseTimeText(first);
+		const timeB = parseTimeText(second);
+		if (timeA !== null && timeB !== null) {
+			return timeA <= timeB;
+		}
+		return true;
+	}
+
+	/** Entries of a comma-separated value; "\," is a comma inside an entry (see splitList in src/generator/types.ts). @param {string} text */
+	function splitList(text) {
+		return text
+			.split(/(?<!\\),/)
+			.map((entry) => entry.replace(/\\,/g, ',').trim())
+			.filter((entry) => entry !== '');
+	}
+
+	/**
+	 * The parameter a built-in generator rejects beyond the checks every
+	 * generator gets, or '' — the counterpart to the `validate` overrides in
+	 * src/generator/builtins/ (date ranges, normal, choice, related).
+	 * @param {GeneratorConfig} config
+	 */
+	function builtinParamProblem(config) {
+		const value = (/** @type {string} */ name) => (config.params[name] || '').trim();
+		const fixed = (/** @type {string} */ name) => value(name) !== '' && !hasParamTemplate(value(name));
+		switch (config.id) {
+			case 'date-range':
+			case 'datetime-range':
+				for (const name of ['min', 'max']) {
+					const date = parseDateTimeText(value(name));
+					const readable = isRelativeMoment(value(name)) || (date !== null && (config.id === 'datetime-range' || date.endsWith('T00:00:00')));
+					if (fixed(name) && !readable) {
+						return name;
+					}
+				}
+				return '';
+			case 'time-range':
+				return ['min', 'max'].find((name) => fixed(name) && parseTimeText(value(name)) === null) || '';
+			case 'normal':
+				return fixed('stddev') && Number(value('stddev').replace(',', '.')) < 0 ? 'stddev' : '';
+			case 'choice': {
+				if (hasParamTemplate(value('values')) || hasParamTemplate(value('weights'))) {
+					return '';
+				}
+				if (value('values') !== '' && splitList(value('values')).length === 0) {
+					return 'values';
+				}
+				if (value('weights') === '') {
+					return '';
+				}
+				const weights = splitList(value('weights'));
+				const usable =
+					weights.every((weight) => /^\d+([.,]\d+)?$/.test(weight)) &&
+					weights.length === splitList(value('values')).length &&
+					weights.some((weight) => Number(weight.replace(',', '.')) > 0);
+				return usable ? '' : 'weights';
+			}
+			case 'related':
+				return value('fk') !== '' && !foreignKeyTarget(value('fk')) ? 'fk' : '';
+			default:
+				return '';
+		}
 	}
 
 	/**
@@ -2091,16 +2237,17 @@
 					break;
 			}
 		}
-		// Numeric range min > max (Random Int/Float) — a small extra check
-		// matching the builtins.
-		if ((config.id === 'random-int' || config.id === 'random-float') && config.params.min && config.params.max) {
-			const min = Number((config.params.min || '').replace(',', '.'));
-			const max = Number((config.params.max || '').replace(',', '.'));
-			if (Number.isFinite(min) && Number.isFinite(max) && min > max) {
-				return strings.genWarnParamInvalid.replace('{0}', 'min');
+		// Pairs that have to be in order (min not above max) — declared by the
+		// generator, so this needs no list of generators (see orderedPairs).
+		for (const [first, second] of option.orderedPairs || []) {
+			const a = (config.params[first] || '').trim();
+			const b = (config.params[second] || '').trim();
+			if (a !== '' && b !== '' && !hasParamTemplate(a) && !hasParamTemplate(b) && !isOrderedPair(a, b)) {
+				return strings.genWarnParamInvalid.replace('{0}', first);
 			}
 		}
-		return null;
+		const rejected = builtinParamProblem(config);
+		return rejected ? strings.genWarnParamInvalid.replace('{0}', rejected) : null;
 	}
 
 	/** Fixed column order of the grid, for buildColGroup (see common.js). */
@@ -2793,8 +2940,12 @@
 
 			const holder = el('div', { className: 'param-control' });
 			// A picker cannot display "{country}", so a value that already is a
-			// template opens as free text.
-			let asText = hasParamTemplate(params[parameter.name] || '');
+			// template opens as free text — and so does a date that is no fixed
+			// one ("today-90d"), which a date field would show as empty.
+			const current = (params[parameter.name] || '').trim();
+			const isDateField = ['date', 'datetime', 'time'].includes(parameter.type) && !(parameter.choices && parameter.choices.length > 0);
+			const fixedDate = parameter.type === 'time' ? parseTimeText(current) : parseDateTimeText(current);
+			let asText = hasParamTemplate(current) || (isDateField && current !== '' && fixedDate === null);
 			const toggle = el('button', { className: 'icon-button param-template-toggle' });
 			toggle.type = 'button';
 			toggle.title = strings.generatorTemplateToggleLabel;

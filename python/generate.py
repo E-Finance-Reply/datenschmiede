@@ -211,6 +211,47 @@ def key_mapping(values, keys):
     return mapping[~mapping.index.duplicated(keep="first")]
 
 
+# `today` or `now`, optionally moved by days (d), weeks (w), months (m), years
+# (y) or hours (h): "today-90d", "now+12h" — a bound of the date range
+# generators (see Runner.resolve_moment and isRelativeMoment in src/dateText.ts).
+RELATIVE_MOMENT_RE = re.compile(r"^(today|now)\s*(?:([+-])\s*(\d+)\s*([dwmyh]))?$", re.IGNORECASE)
+
+# Characters a slot of the pattern generator's mask draws from (see gen_pattern).
+PATTERN_SLOTS = {
+    "#": "0123456789",
+    "?": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "*": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+}
+
+# Texts that mean "true" where a boolean value is given as text.
+TRUE_WORDS = ("true", "1", "yes", "ja", "wahr", "y", "j")
+
+
+def split_list(text):
+    """
+    The entries of a comma-separated parameter value ("a, b, c"); a comma that
+    belongs to an entry is written "\\,". Empty entries are dropped — the
+    counterpart of splitList in src/generator/types.ts.
+    """
+    entries = (part.replace("\\,", ",").strip() for part in re.split(r"(?<!\\),", str(text or "")))
+    return [entry for entry in entries if entry != ""]
+
+
+def cast_text(text, ctype):
+    """
+    A value given as text (a constant, an entry of a choice) as the data type of
+    its column: a number in a numeric column, a truth value in a boolean one,
+    otherwise the text itself. Raises ValueError for text that is no number.
+    """
+    if ctype == "integer":
+        return int(text)
+    if ctype in ("float", "decimal"):
+        return float(text.replace(",", "."))
+    if ctype == "boolean":
+        return text.strip().lower() in TRUE_WORDS
+    return text
+
+
 class NullTokenWriter(io.TextIOBase):
     """
     Passes CSV text through to a file and replaces the quoted placeholder of a
@@ -1305,8 +1346,253 @@ class Runner:
                 )
             return series
 
+        handler = BUILTIN_GENERATORS.get(gen_id)
+        if handler is not None:
+            return handler(self, table, column, n, params, rows)
+
         # No (known) generator configured -> a sensible default per data type.
         return self.default_by_type(table, column, n)
+
+    # --- The built-in generators with parameters of their own -----------------
+    # Each takes (table, column, n, params, rows) like generate_column_values and
+    # is entered in BUILTIN_GENERATORS below the class. Their definitions for the
+    # table editor live in src/generator/builtins/, one file each.
+
+    def where(self, table, column):
+        """How an error message names a column."""
+        return f'Column {table["label"]}.{column["name"]}'
+
+    def number_param(self, table, column, params, name, default=None, whole=False):
+        """
+        A numeric parameter as a number — with a message that names the column
+        and the parameter instead of Python's own about a failed conversion.
+        """
+        raw = str(params.get(name, "") or "").strip()
+        if raw == "":
+            if default is None:
+                raise RuntimeError(f'{self.where(table, column)}: parameter "{name}" has no value')
+            return default
+        try:
+            return int(raw) if whole else float(raw.replace(",", "."))
+        except ValueError:
+            kind = "a whole number" if whole else "a number"
+            raise RuntimeError(f'{self.where(table, column)}: parameter "{name}" is not {kind} ("{raw}")') from None
+
+    def own_values(self, table, column, name, rows):
+        """
+        The values of another column of the same table, for the records this
+        call produces (see `rows` in generate_column_values).
+        """
+        data = self.data[table["label"]]
+        if name not in data:
+            raise RuntimeError(
+                f'{self.where(table, column)}: column "{name}" does not exist in this table (or is not generated yet)'
+            )
+        values = pd.Series(data[name]).reset_index(drop=True)
+        return values if rows is None else values.iloc[rows].reset_index(drop=True)
+
+    def resolve_moment(self, table, column, raw):
+        """
+        A bound of a date range as a timestamp: a fixed date ("2026-01-31",
+        "2026-01-31T14:30"), or `today`/`now` with an optional shift
+        ("today-90d") — relative to the run's reference date.
+        """
+        text = str(raw or "").strip()
+        match = RELATIVE_MOMENT_RE.match(text)
+        if match:
+            moment = pd.Timestamp(self.reference).floor("s")
+            if match.group(1).lower() == "today":
+                moment = moment.normalize()
+            if match.group(2):
+                amount = int(match.group(3)) * (1 if match.group(2) == "+" else -1)
+                unit = {"d": "days", "w": "weeks", "m": "months", "y": "years", "h": "hours"}[match.group(4).lower()]
+                moment = moment + pd.DateOffset(**{unit: amount})
+            return moment
+        try:
+            moment = pd.Timestamp(text)
+        except (ValueError, TypeError):
+            moment = pd.NaT
+        if text == "" or pd.isna(moment):
+            raise RuntimeError(
+                f'{self.where(table, column)}: "{text}" is not a date (use e.g. "2026-01-31" or "today-90d")'
+            )
+        return moment
+
+    def range_bounds(self, table, column, params):
+        """Both bounds of a date range, checked to be in order."""
+        low = self.resolve_moment(table, column, params.get("min"))
+        high = self.resolve_moment(table, column, params.get("max"))
+        if high < low:
+            raise RuntimeError(f"{self.where(table, column)}: min ({low}) is after max ({high})")
+        return low, high
+
+    def gen_date_range(self, table, column, n, params, rows):
+        """Uniformly distributed days between two dates, optionally Monday to Friday only."""
+        low, high = (moment.normalize() for moment in self.range_bounds(table, column, params))
+        if str(params.get("business_days", "")).strip().lower() == "true":
+            first = np.datetime64(low.date())
+            # busday_count leaves its end out, so the day after `high` is given.
+            available = int(np.busday_count(first, np.datetime64(high.date()) + np.timedelta64(1, "D")))
+            if available == 0:
+                raise RuntimeError(f"{self.where(table, column)}: there is no business day from {low.date()} to {high.date()}")
+            # The k-th business day on or after the first date.
+            days = np.busday_offset(first, self.rng.integers(0, available, size=n), roll="forward")
+            return pd.Series(pd.to_datetime(days))
+        return pd.Series(low + pd.to_timedelta(self.rng.integers(0, (high - low).days + 1, size=n), unit="D"))
+
+    def gen_datetime_range(self, table, column, n, params, rows):
+        """Uniformly distributed moments (to the second) between two timestamps."""
+        low, high = self.range_bounds(table, column, params)
+        seconds = int((high - low).total_seconds())
+        return pd.Series(low + pd.to_timedelta(self.rng.integers(0, seconds + 1, size=n), unit="s"))
+
+    def gen_time_range(self, table, column, n, params, rows):
+        """Uniformly distributed times of day (to the second) — as durations since midnight, like the default."""
+
+        def seconds_of(name):
+            text = str(params.get(name, "") or "").strip()
+            match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?", text)
+            if not match:
+                raise RuntimeError(f'{self.where(table, column)}: "{text}" is not a time of day (use e.g. "08:30")')
+            return int(match.group(1)) * 3600 + int(match.group(2)) * 60 + int(match.group(3) or 0)
+
+        low, high = seconds_of("min"), seconds_of("max")
+        if high < low:
+            raise RuntimeError(f'{self.where(table, column)}: min is after max ({params.get("min")} > {params.get("max")})')
+        return pd.Series(pd.to_timedelta(self.rng.integers(low, high + 1, size=n), unit="s"))
+
+    def gen_date_offset(self, table, column, n, params, rows):
+        """A date at a random distance from another date column of the same record."""
+        base_name = str(params.get("base", "") or "").strip()
+        base = pd.to_datetime(self.own_values(table, column, base_name, rows), errors="coerce")
+        low = self.number_param(table, column, params, "min", whole=True)
+        high = self.number_param(table, column, params, "max", whole=True)
+        if high < low:
+            raise RuntimeError(f"{self.where(table, column)}: min ({low}) is greater than max ({high})")
+        unit = {"days": "D", "hours": "h", "minutes": "m"}.get(str(params.get("unit") or "days").strip().lower())
+        if unit is None:
+            raise RuntimeError(f'{self.where(table, column)}: unknown unit "{params.get("unit")}" (days, hours or minutes)')
+        # A record without a base date keeps no date either (NaT + anything is NaT).
+        return base + pd.to_timedelta(self.rng.integers(low, high + 1, size=n), unit=unit)
+
+    def gen_sequence(self, table, column, n, params, rows):
+        """A running number, optionally set into a pattern and restarting per value of another column."""
+        start = self.number_param(table, column, params, "start", default=1, whole=True)
+        step = self.number_param(table, column, params, "step", default=1, whole=True)
+        restart_by = str(params.get("restart_by", "") or "").strip()
+        if restart_by:
+            keys = self.own_values(table, column, restart_by, rows)
+            # The position of each record among those with the same key, in
+            # record order — records without a key count among themselves.
+            position = pd.Series(np.zeros(n)).groupby(keys, sort=False, dropna=False).cumcount().to_numpy()
+        else:
+            position = np.arange(n, dtype=np.int64)
+        numbers = pd.Series(start + step * position)
+        pattern = str(params.get("pattern", "") or "")
+        if pattern == "":
+            return numbers
+        slot = re.search(r"#+", pattern)
+        if slot is None:
+            # A pattern without digits to fill: the number follows it.
+            return pattern + numbers.astype(str)
+        # Padded to the width of the run; a longer number is written in full.
+        digits = numbers.astype(str).str.zfill(len(slot.group(0)))
+        return pattern[: slot.start()] + digits + pattern[slot.end():]
+
+    def gen_normal(self, table, column, n, params, rows):
+        """Normally distributed numbers; values outside min/max are drawn again rather than piled onto the bound."""
+        mean = self.number_param(table, column, params, "mean")
+        deviation = self.number_param(table, column, params, "stddev")
+        if deviation < 0:
+            raise RuntimeError(f"{self.where(table, column)}: stddev must not be negative ({deviation})")
+        low = self.number_param(table, column, params, "min", default=-np.inf)
+        high = self.number_param(table, column, params, "max", default=np.inf)
+        if high < low:
+            raise RuntimeError(f"{self.where(table, column)}: min ({low}) is greater than max ({high})")
+        values = self.rng.normal(mean, deviation, size=n)
+        if np.isfinite(low) or np.isfinite(high):
+            for _ in range(20):
+                outside = (values < low) | (values > high)
+                count = int(outside.sum())
+                if count == 0:
+                    break
+                values[outside] = self.rng.normal(mean, deviation, size=count)
+            # What is still outside after that (a range far from the mean) is
+            # set onto the bound, so that the promise "none outside" holds.
+            values = np.clip(values, low, high)
+        whole = column.get("type") == "integer"
+        decimals = self.number_param(table, column, params, "decimals", default=0 if whole else 2, whole=True)
+        values = np.round(values, decimals)
+        return pd.Series(values.astype(np.int64) if whole or decimals <= 0 else values)
+
+    def gen_choice(self, table, column, n, params, rows):
+        """One of a few fixed values per record, optionally weighted."""
+        entries = split_list(params.get("values", ""))
+        if not entries:
+            raise RuntimeError(f'{self.where(table, column)}: parameter "values" holds no value')
+        ctype = column.get("type", "string")
+        try:
+            values = [cast_text(entry, ctype) for entry in entries]
+        except ValueError:
+            raise RuntimeError(f"{self.where(table, column)}: a value in {entries} does not fit the data type {ctype}") from None
+        probabilities = None
+        weight_texts = split_list(params.get("weights", ""))
+        if weight_texts:
+            try:
+                weights = [float(text.replace(",", ".")) for text in weight_texts]
+            except ValueError:
+                raise RuntimeError(f"{self.where(table, column)}: the weights {weight_texts} are not all numbers") from None
+            if len(weights) != len(values) or min(weights) < 0 or sum(weights) <= 0:
+                raise RuntimeError(
+                    f"{self.where(table, column)}: {len(values)} values need {len(values)} weights, none negative "
+                    f"and not all zero (got {weight_texts})"
+                )
+            probabilities = [weight / sum(weights) for weight in weights]
+        picked = self.rng.choice(len(values), size=n, p=probabilities)
+        dtype = object if ctype not in ("integer", "float", "decimal", "boolean") else None
+        return pd.Series(np.array(values, dtype=dtype)[picked])
+
+    def gen_constant(self, table, column, n, params, rows):
+        """The same value in every record, as the data type of the column."""
+        text = str(params.get("value", "") or "")
+        ctype = column.get("type", "string")
+        try:
+            value = cast_text(text, ctype)
+        except ValueError:
+            raise RuntimeError(f'{self.where(table, column)}: "{text}" does not fit the data type {ctype}') from None
+        return pd.Series([value] * n, dtype=object if isinstance(value, str) else None)
+
+    def gen_pattern(self, table, column, n, params, rows):
+        """Random text of a fixed shape: # digit, ? letter, * either; a backslash writes the next character as it is."""
+        mask = str(params.get("mask", "") or "")
+        text = pd.Series([""] * n, dtype=object)
+        literal = ""
+        index = 0
+        while index < len(mask):
+            char = mask[index]
+            if char == "\\" and index + 1 < len(mask):
+                literal += mask[index + 1]
+                index += 2
+                continue
+            alphabet = PATTERN_SLOTS.get(char)
+            if alphabet is None:
+                literal += char
+            else:
+                # One draw per slot for all records at once.
+                drawn = np.array(list(alphabet), dtype=object)[self.rng.integers(0, len(alphabet), size=n)]
+                text = text + literal + pd.Series(drawn, dtype=object)
+                literal = ""
+            index += 1
+        return text + literal
+
+    def gen_related(self, table, column, n, params, rows):
+        """The value of a column of the record a foreign key points at — the join ctx.related does."""
+        fk = str(params.get("fk", "") or "").strip()
+        target = str(params.get("column", "") or "").strip()
+        try:
+            return Context(self, table, rows).related(fk, target)
+        except RuntimeError as err:
+            raise RuntimeError(f"{self.where(table, column)}: {err}") from None
 
     def default_by_type(self, table, column, n):
         """Default values per data type — also used for columns without a generator."""
@@ -1397,11 +1683,13 @@ class Runner:
     def draws_again(self, column):
         """
         `True` if drawing a column's values again can give other ones. A value
-        built from other columns of the record (a combine template) and a value
-        read from the record's lookup row cannot: they follow from what the
-        record already is.
+        that follows from what the record already is cannot: one built from
+        other columns (a combine template), read from the record's lookup row
+        or from the record its foreign key points at, a fixed value, or the
+        record's number in a sequence.
         """
-        return (column.get("generator") or {}).get("id", "") not in ("combine", "lookup")
+        fixed = ("combine", "lookup", "related", "constant", "sequence")
+        return (column.get("generator") or {}).get("id", "") not in fixed
 
     def drawn_again(self, table, column, positions, n, attempt):
         """
@@ -1413,10 +1701,12 @@ class Runner:
         params = generator.get("params", {})
         self.rng = self.stream(STREAM_UNIQUE, table["label"], column["name"], attempt)
         templated = any(isinstance(value, str) and PARAM_TEMPLATE_RE.search(value) for value in params.values())
-        if templated or generator.get("id", "").startswith("custom:"):
+        gen_id = generator.get("id", "")
+        if templated or gen_id.startswith("custom:") or gen_id == "date-offset":
             # Such a value depends on its record (a `{column}` parameter, custom
-            # code reading ctx.column): the whole column is generated once more
-            # and only the wanted records are taken from it.
+            # code reading ctx.column, a date counted from another column): the
+            # whole column is generated once more and only the wanted records
+            # are taken from it.
             return self.generate_column(table, column, n).reset_index(drop=True).iloc[positions].reset_index(drop=True)
         return pd.Series(self.generate_column_values(table, column, len(positions), params)).reset_index(drop=True)
 
@@ -2184,6 +2474,22 @@ class Runner:
             emit("table_done", table=table["label"], file=path or "", records=n, index=index, total=len(ordered))
         if not preview:
             emit("done", files=files, output_dir=self.out_dir)
+
+
+# The built-in generators with parameters of their own, by the `id` a table
+# definition names them with (see src/generator/builtins/index.ts).
+BUILTIN_GENERATORS = {
+    "date-range": Runner.gen_date_range,
+    "datetime-range": Runner.gen_datetime_range,
+    "time-range": Runner.gen_time_range,
+    "date-offset": Runner.gen_date_offset,
+    "sequence": Runner.gen_sequence,
+    "normal": Runner.gen_normal,
+    "choice": Runner.gen_choice,
+    "constant": Runner.gen_constant,
+    "pattern": Runner.gen_pattern,
+    "related": Runner.gen_related,
+}
 
 
 def main():

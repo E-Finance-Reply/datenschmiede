@@ -10,7 +10,14 @@ import {
 } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, generatorsById } from '../generator/base';
-import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef, referenceContext } from '../generator/types';
+import {
+	GeneratorContext,
+	GeneratorIssueKind,
+	KnownLookupRef,
+	KnownTableRef,
+	ownForeignKeysOf,
+	referenceContext,
+} from '../generator/types';
 
 /**
  * Semantic checks for a table definition, independent of whether the TOML is
@@ -137,7 +144,7 @@ export function findColumnCycle(table: Table, generators: GeneratorBase[]): stri
 		if (!generator) {
 			continue;
 		}
-		const refs = generator.requiredRefs(column.generator, referenceContext(column, ownColumns));
+		const refs = generator.requiredRefs(column.generator, referenceContext(column, ownColumns, ownForeignKeysOf(table.columns)));
 		if (refs.ownColumns.length > 0) {
 			edges.set(name, refs.ownColumns);
 		}
@@ -174,6 +181,7 @@ export function validateTable(
 	// comparison below only kicks in once a name exists).
 	const ownLabel = logicalTableName(table);
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const ownForeignKeys = ownForeignKeysOf(table.columns);
 	const byId = generatorsById(generators);
 	// The foreign key whose parent decides this table's rows (none while a
 	// lookup list leads the table) — every record exists because of it.
@@ -244,6 +252,7 @@ export function validateTable(
 			ownColumns,
 			fkTable: column.fkTable,
 			fkColumn: column.fkColumn,
+			ownForeignKeys,
 			tables: knownTables,
 			lookups,
 		};

@@ -126,5 +126,8 @@ name = "aktiv"
 type = "boolean"
 pk = false
 fk = false
-description = "Aktiv im Verkauf — Standard des Datentyps `boolean`"
-generator = "default"
+description = "Aktiv im Verkauf — Generator **Choice** mit Gewichten: neun von zehn Produkten sind aktiv"
+generator = "choice"
+[columns.generator_params]
+values = "true, false"
+weights = "90, 10"

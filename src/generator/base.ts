@@ -14,6 +14,7 @@
  * src/generator/builtins/). Deliberately free of any vscode dependency.
  */
 
+import { parseDateTimeText, parseTimeText } from '../dateText';
 import {
 	GeneratorConfig,
 	GeneratorContext,
@@ -39,6 +40,40 @@ export interface GeneratorSpec {
 	 * without a template a generic `Name (param: value, …)` is shown.
 	 */
 	displayTemplate?: string;
+	/**
+	 * Pairs of parameters of which the first must not be greater than the
+	 * second — `[['min', 'max']]`. Checked by validate once both hold a fixed
+	 * value (see isOrderedPair); stated declaratively so that the webview can
+	 * apply the same rule without knowing the generator (see media/table.js).
+	 */
+	orderedPairs?: [string, string][];
+}
+
+/**
+ * `false` if two parameter values are both fixed, of the same kind, and the
+ * first is greater than the second: two numbers (a decimal comma is fine), two
+ * dates or two times. Anything it cannot compare — a `{column}` template, a
+ * relative date such as `today-30d` next to a fixed one — passes: only the run
+ * knows those values.
+ */
+export function isOrderedPair(first: string, second: string): boolean {
+	const number = (text: string) => (/^-?\d+([.,]\d+)?$/.test(text.trim()) ? Number(text.trim().replace(',', '.')) : null);
+	const a = number(first);
+	const b = number(second);
+	if (a !== null && b !== null) {
+		return a <= b;
+	}
+	const dateA = parseDateTimeText(first);
+	const dateB = parseDateTimeText(second);
+	if (dateA !== null && dateB !== null) {
+		return dateA <= dateB;
+	}
+	const timeA = parseTimeText(first);
+	const timeB = parseTimeText(second);
+	if (timeA !== null && timeB !== null) {
+		return timeA <= timeB;
+	}
+	return true;
 }
 
 /** Default behaviour shared by every generator; subclasses override only what differs. */
@@ -48,6 +83,7 @@ export class GeneratorBase {
 	public readonly description: string;
 	public readonly parameters: GeneratorParameter[];
 	public readonly displayTemplate: string | undefined;
+	public readonly orderedPairs: [string, string][];
 
 	constructor(spec: GeneratorSpec) {
 		this.id = spec.id;
@@ -55,6 +91,7 @@ export class GeneratorBase {
 		this.description = spec.description;
 		this.parameters = spec.parameters;
 		this.displayTemplate = spec.displayTemplate;
+		this.orderedPairs = spec.orderedPairs ?? [];
 	}
 
 	/**
@@ -130,6 +167,17 @@ export class GeneratorBase {
 			}
 			issues.push(...this.validateParamValue(parameter, value, config, ctx));
 		}
+		if (issues.length === 0) {
+			// Only once every value is fine on its own: "min is above max" on top
+			// of "max is not a number" would be one message too many.
+			for (const [first, second] of this.orderedPairs) {
+				const a = (config.params[first] ?? '').trim();
+				const b = (config.params[second] ?? '').trim();
+				if (a !== '' && b !== '' && !hasParamTemplate(a) && !hasParamTemplate(b) && !isOrderedPair(a, b)) {
+					issues.push({ kind: 'gen-param-invalid', paramName: first, detail: `${a} > ${b}` });
+				}
+			}
+		}
 		return issues;
 	}
 
@@ -173,7 +221,7 @@ export class GeneratorBase {
 				}
 				return [];
 			case 'column': {
-				const target = this.boundReferenceValue(parameter, config);
+				const target = this.boundReferenceValue(parameter, config, ctx);
 				if (!target) {
 					// Without a chosen table/list this would only be a follow-up message.
 					return [];
@@ -237,7 +285,7 @@ export class GeneratorBase {
 			} else if (parameter.type === 'lookup') {
 				refs.lookups.push(value);
 			} else if (parameter.type === 'column') {
-				const target = this.boundReferenceValue(parameter, config);
+				const target = this.boundReferenceValue(parameter, config, ctx);
 				if (target?.kind === 'table') {
 					refs.columns.push({ table: target.value, column: value });
 				}
@@ -255,18 +303,25 @@ export class GeneratorBase {
 	/**
 	 * Determines what a `column` parameter refers to: the value of the nearest
 	 * preceding `table` or `lookup` parameter (mirroring the fk_table/fk_column
-	 * pair). `null` while nothing has been selected there yet.
+	 * pair) — or, after an `own_column` parameter naming a foreign key column
+	 * of the own table, the table that foreign key points at. `null` while
+	 * nothing has been selected there yet.
 	 */
 	protected boundReferenceValue(
 		columnParameter: GeneratorParameter,
 		config: GeneratorConfig,
+		ctx?: GeneratorContext,
 	): { kind: 'table' | 'lookup'; value: string } | null {
 		const index = this.parameters.indexOf(columnParameter);
 		for (let i = index - 1; i >= 0; i--) {
 			const candidate = this.parameters[i];
+			const value = (config.params[candidate.name] ?? '').trim();
 			if (candidate.type === 'table' || candidate.type === 'lookup') {
-				const value = (config.params[candidate.name] ?? '').trim();
 				return value ? { kind: candidate.type, value } : null;
+			}
+			if (candidate.type === 'own_column') {
+				const target = ctx?.ownForeignKeys[value];
+				return target ? { kind: 'table', value: target } : null;
 			}
 		}
 		return null;

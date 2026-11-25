@@ -6,6 +6,8 @@
  * project/toml.ts) and serializes it back to TOML after every change.
  */
 
+import { parseDateTimeText } from '../dateText';
+
 /** One of the tables belonging to this project (selected on the tables tab of the project editor). */
 export interface ProjectTable {
 	/** Workspace-relative path (POSIX separators) of the associated `.td` file. */
@@ -87,31 +89,11 @@ export function parseSeed(raw: string): number | null {
 	return Number.isSafeInteger(seed) ? seed : null;
 }
 
-/** A date, optionally with a time of day: `2026-01-31`, `2026-01-31 14:30`, `2026-01-31T14:30:00`. */
-const REFERENCE_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-
 /**
- * Parses a reference date into the form the runner reads
- * (`2026-01-31T14:30:00`); `null` for anything that is not a real date or time
- * (a 30th of February, an hour 25).
+ * Parses a reference date (`2026-01-31`, optionally with a time) into the form
+ * the runner reads (`2026-01-31T14:30:00`); `null` for anything that is not a
+ * real date or time.
  */
 export function parseReferenceDate(raw: string): string | null {
-	const match = REFERENCE_DATE_PATTERN.exec((raw ?? '').trim());
-	if (!match) {
-		return null;
-	}
-	const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part ?? '0'));
-	const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-	const real =
-		date.getUTCFullYear() === year &&
-		date.getUTCMonth() === month - 1 &&
-		date.getUTCDate() === day &&
-		hour < 24 &&
-		minute < 60 &&
-		second < 60;
-	if (!real) {
-		return null;
-	}
-	const two = (value: number) => String(value).padStart(2, '0');
-	return `${match[1]}-${match[2]}-${match[3]}T${two(hour)}:${two(minute)}:${two(second)}`;
+	return parseDateTimeText(raw);
 }

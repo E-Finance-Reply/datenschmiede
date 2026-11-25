@@ -24,6 +24,12 @@ das ER-Diagramm schreibt die Kardinalität an den Pfeil, die Übersicht
   [`fremdwert`](../../generators/fremdwert.tdgen) dagegen **zufällig** aus
   der temporären Tabelle [`shop.core.adressen`](../core/adressen.td): ein
   Wertevorrat ohne Beziehung
+- drei Spalten zeigen eingebaute Generatoren, für die es früher ein eigenes
+  Notebook gebraucht hätte: `bestelldatum` (**Date Range** mit den relativen
+  Grenzen `today-1y … today` — relativ zum Stichtag des Projekts),
+  `warenwert` (**Normal Distribution**: gehäuft um einen Mittelwert, ohne
+  Werte außerhalb der Grenzen) und `rabatt_prozent` (**Choice**: eine
+  Handvoll fester Werte mit Gewichten, ohne eigene Nachschlageliste)
 - der Dateiname `bestellungen_{date}_{time}` zeigt zwei der eingebauten
   Variablen; im Übersicht-Tab stehen sie als Bausteine, nicht als roher Text
 """
@@ -67,8 +73,11 @@ name = "bestelldatum"
 type = "date"
 pk = false
 fk = false
-description = "Bestelldatum — Standard des Datentyps `date`"
-generator = "default"
+description = "Bestelldatum — eingebauter Generator **Date Range**: `today-1y … today`, also das letzte Jahr vor dem Stichtag des Projekts"
+generator = "date-range"
+[columns.generator_params]
+min = "today-1y"
+max = "today"
 
 [[columns]]
 name = "status"
@@ -152,9 +161,11 @@ name = "warenwert"
 type = "decimal"
 pk = false
 fk = false
-description = "Warenwert — `9,90 … 2.400,00`"
-generator = "random-float"
+description = "Warenwert — **normalverteilt** um 180 (σ 120), begrenzt auf `9,90 … 2.400,00`: viele mittlere Bestellungen, wenige große"
+generator = "normal"
 [columns.generator_params]
+mean = "180"
+stddev = "120"
 min = "9.9"
 max = "2400"
 decimals = "2"
@@ -176,11 +187,11 @@ name = "rabatt_prozent"
 type = "integer"
 pk = false
 fk = false
-description = "Gewährter Rabatt — Ganzzahl `0 … 25`"
-generator = "random-int"
+description = "Gewährter Rabatt — Generator **Choice**: fünf feste Stufen mit Gewichten, die meisten Bestellungen ohne Rabatt"
+generator = "choice"
 [columns.generator_params]
-min = "0"
-max = "25"
+values = "0, 5, 10, 15, 25"
+weights = "60, 20, 10, 7, 3"
 
 [[columns]]
 name = "kommentar"
