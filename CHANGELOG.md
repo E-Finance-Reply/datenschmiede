@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.0
+
+Testdaten werden realistischer, wiederholbar und entstehen auch ohne den
+Editor: Seed und Stichtag je Projekt, Leer-Anteil und Eindeutigkeit je Spalte,
+zehn weitere eingebaute Generatoren, Hierarchien, in JSON und XML
+verschachtelte Kind-Datensätze, die Dateitypen SQL-Skript und Parquet und eine
+Kommandozeile für Terminal und Pipeline; Tabellen lassen sich aus
+SQL-Skripten, BigQuery-Schemaexporten und Datendateien importieren, und beim
+Umbenennen ziehen die Verweise mit.
+
+Geändertes Verhalten: Primärschlüssel werden eindeutig erzeugt, auch
+zusammengesetzte; leere Werte stehen in CSV-Dateien auch mit „Jeden Wert in
+doppelte Anführungszeichen setzen“ ohne Anführungszeichen; ein unbekannter
+Dateityp bricht den Lauf ab, statt still CSV zu schreiben; und ein
+Fremdschlüssel auf die eigene Tabelle ist kein Fehler mehr.
+
 ## 0.11.1
 
 Fehlerbehebungen UI

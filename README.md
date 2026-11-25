@@ -63,7 +63,7 @@ Befehlspalette → **„Extensions: Install from VSIX…“** auswählen. Auf de
 Kommandozeile geht dasselbe mit:
 
 ```bash
-code --install-extension datenschmiede-td-0.11.1.vsix
+code --install-extension datenschmiede-td-0.12.0.vsix
 ```
 
 Die Python-Extension (`ms-python.python`) ist als `extensionDependencies`
@@ -1355,8 +1355,8 @@ Ein Release entsteht über den Workflow
 `package.json` und Abschnitt in `CHANGELOG.md` setzen, committen, dann:
 
 ```bash
-git tag v0.11.1        # muss zur Version in package.json passen
-git push origin v0.11.1
+git tag v0.12.0        # muss zur Version in package.json passen
+git push origin v0.12.0
 ```
 
 Der Workflow lässt zuerst Typprüfung, Build und alle Tests laufen, baut dann
