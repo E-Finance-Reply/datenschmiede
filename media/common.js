@@ -432,15 +432,48 @@
 			return renderMarkdownTable(lines);
 		}
 
-		if (lines.every((line) => /^[-*]\s+/.test(line))) {
-			const items = lines.map((line) => `<li>${renderMarkdownInline(line.replace(/^[-*]\s+/, ''))}</li>`).join('');
-			return `<ul>${items}</ul>`;
+		// A list may follow a paragraph without a blank line in between, as in
+		// CommonMark — a numbered one only when it starts at 1, so that a line
+		// beginning with "2026." stays part of its paragraph.
+		const firstItem = lines.findIndex((line, index) => index > 0 && (BULLET.test(line) || /^1[.)]\s+/.test(line)));
+		if (firstItem > 0 && !BULLET.test(lines[0]) && !NUMBERED.test(lines[0])) {
+			return renderMarkdownParagraph(lines.slice(0, firstItem)) + renderMarkdownBlock(lines.slice(firstItem).join('\n'));
 		}
-		if (lines.every((line) => /^\d+[.)]\s+/.test(line))) {
-			const items = lines.map((line) => `<li>${renderMarkdownInline(line.replace(/^\d+[.)]\s+/, ''))}</li>`).join('');
-			return `<ol>${items}</ol>`;
+		for (const [marker, tag] of /** @type {[RegExp, string][]} */ ([
+			[BULLET, 'ul'],
+			[NUMBERED, 'ol'],
+		])) {
+			if (!marker.test(lines[0])) {
+				continue;
+			}
+			// Every marker starts an item; a line without one continues the item
+			// before it, so an item wrapped in the source (as the descriptions of
+			// the samples are) stays one item, its lines broken as in a paragraph.
+			/** @type {string[][]} */
+			const items = [];
+			for (const line of lines) {
+				if (marker.test(line)) {
+					items.push([line.replace(marker, '')]);
+				} else {
+					items[items.length - 1].push(line);
+				}
+			}
+			return `<${tag}>${items.map((item) => `<li>${item.map((line) => renderMarkdownInline(line)).join('<br>')}</li>`).join('')}</${tag}>`;
 		}
 
+		return renderMarkdownParagraph(lines);
+	}
+
+	/** Marker of a bullet list item. */
+	const BULLET = /^[-*]\s+/;
+	/** Marker of a numbered list item. */
+	const NUMBERED = /^\d+[.)]\s+/;
+
+	/**
+	 * A paragraph: its lines as they are, each source line break kept.
+	 * @param {string[]} lines
+	 */
+	function renderMarkdownParagraph(lines) {
 		return `<p>${lines.map((line) => renderMarkdownInline(line)).join('<br>')}</p>`;
 	}
 
