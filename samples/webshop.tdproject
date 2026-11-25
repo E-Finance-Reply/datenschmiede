@@ -14,7 +14,8 @@ Erzeugungsreihenfolge. Die Ausgabeformate zeigt das Schwesterprojekt
 - `shop.core.produkte` → warengruppen *(40..80 je Gruppe)*
 - `shop.core.adressen` — primär, Dateityp **temporäre Tabelle**: wird
   erzeugt, aber nicht geschrieben
-- `shop.sales.bestellungen` → kunden *(1..5 je Kunde)*
+- `shop.sales.bestellungen` → kunden *(1..5 je Kunde)* — als **JSON**, in dem
+  jede Bestellung ihre Positionen und ihre Lieferung enthält
 - `shop.sales.positionen` → bestellungen *(1..4 je Bestellung)*, → produkte
 - `shop.sales.lieferungen` → bestellungen *(genau 1)*
 

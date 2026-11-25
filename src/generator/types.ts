@@ -66,6 +66,13 @@ export interface KnownTableRef {
 	/** Logical identity (`schema.name`, or the file path as a fallback when no name is set), as stored in `fk_table`. */
 	label: string;
 	columns: string[];
+	/**
+	 * Its foreign key columns with the table each points at (column name ->
+	 * `fk_table`) — what tells which tables can be nested as child records of
+	 * another (see the `children` nodes of a target structure). Absent where a
+	 * caller only knows names.
+	 */
+	foreignKeys?: Record<string, string>;
 }
 
 /** A lookup list (.lkp) of the workspace, used to cross-check references. */

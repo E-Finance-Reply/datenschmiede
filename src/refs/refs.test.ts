@@ -253,8 +253,28 @@ test('renaming a file generator follows it into the tables written with it', () 
 
 test('a rename nobody refers to changes the definition only', () => {
 	const workspace = sampleWorkspace();
-	const { paths } = apply(workspace, { kind: 'table', from: 'shop.sales.lieferungen', schema: 'shop.sales', name: 'sendungen' });
-	assert.deepEqual(paths, ['samples/tables/sales/lieferungen.td:1']);
+	const { paths } = apply(workspace, { kind: 'table', from: 'shop.export.messwerte', schema: 'shop.export', name: 'messungen' });
+	assert.deepEqual(paths, ['samples/tables/export/messwerte.td:1']);
+});
+
+test('renaming a table follows it into the file that nests its records', () => {
+	const workspace = sampleWorkspace();
+	const { paths, after } = apply(workspace, { kind: 'table', from: 'shop.sales.lieferungen', schema: 'shop.sales', name: 'sendungen' });
+	assert.deepEqual(paths, ['samples/tables/sales/bestellungen.td:1', 'samples/tables/sales/lieferungen.td:1']);
+	const nested = after.get('samples/tables/sales/bestellungen.td')?.output.json.nodes.filter((node) => node.kind === 'children');
+	assert.deepEqual(nested?.map((node) => node.table), ['shop.sales.positionen', 'shop.sales.sendungen']);
+});
+
+test('renaming a column follows it into the structure of the file that nests it', () => {
+	const workspace = sampleWorkspace();
+	const { after } = apply(workspace, { kind: 'column', table: 'shop.sales.positionen', from: 'menge', to: 'anzahl' });
+	const orders = after.get('samples/tables/sales/bestellungen.td');
+	const positions = orders?.output.json.nodes.find((node) => node.kind === 'children' && node.table === 'shop.sales.positionen');
+	assert.deepEqual(positions?.children.map((node) => node.source), ['pos', 'artikel_nr', 'bezeichnung', 'anzahl', 'einzelpreis']);
+	// The foreign key column that links them is one of the nested table too.
+	const linked = apply(workspace, { kind: 'column', table: 'shop.sales.positionen', from: 'bestell_nr', to: 'auftrag' });
+	const relinked = linked.after.get('samples/tables/sales/bestellungen.td')?.output.json.nodes.find((node) => node.table === 'shop.sales.positionen');
+	assert.equal(relinked?.via, 'auftrag');
 });
 
 function tiny(): RefWorkspace {

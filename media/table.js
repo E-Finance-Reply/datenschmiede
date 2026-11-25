@@ -1367,18 +1367,62 @@
 	 * operate on).
 	 * @param {StructureNode[]} nodes
 	 * @param {number} [depth]
-	 * @returns {{node:StructureNode,depth:number,siblings:StructureNode[],index:number}[]}
+	 * @param {string} [owner] Logical name of the table the leaves of this level
+	 *   read from: empty for the table being edited, and below a `children`
+	 *   node the table whose records it nests.
+	 * @returns {{node:StructureNode,depth:number,siblings:StructureNode[],index:number,owner:string}[]}
 	 */
-	function flattenStructure(nodes, depth) {
+	function flattenStructure(nodes, depth, owner) {
 		const level = depth || 0;
+		const table = owner || '';
 		const rows = [];
 		nodes.forEach((node, index) => {
-			rows.push({ node, depth: level, siblings: nodes, index });
+			rows.push({ node, depth: level, siblings: nodes, index, owner: table });
 			if (node.kind === 'object' || node.kind === 'array') {
-				rows.push(...flattenStructure(node.children || [], level + 1));
+				rows.push(...flattenStructure(node.children || [], level + 1, table));
+			} else if (node.kind === 'children') {
+				rows.push(...flattenStructure(node.children || [], level + 1, (node.table || '').trim() || CHILDREN_UNSET));
 			}
 		});
 		return rows;
+	}
+
+	/** Stands for "the table of a `children` node that has none chosen yet" — its leaves have no columns to pick from. */
+	const CHILDREN_UNSET = '\u0000unset';
+
+	/**
+	 * The columns a leaf can be filled from: those of the table being edited
+	 * (as they are in the form), or of the table a `children` node nests.
+	 * @param {string} owner See flattenStructure.
+	 */
+	function structureColumns(owner) {
+		if (!owner || owner === ownTableLabel()) {
+			return ownColumnNames();
+		}
+		const known = tableOptions.find((option) => option.label === owner);
+		return known ? known.columns : [];
+	}
+
+	/**
+	 * The tables whose records can be nested below a record of `owner`: those
+	 * with a foreign key to it — each with the columns that are such a key.
+	 * @param {string} owner See flattenStructure.
+	 * @returns {{label:string, via:string[]}[]}
+	 */
+	function childTableOptions(owner) {
+		const target = owner || ownTableLabel();
+		if (!target || target === CHILDREN_UNSET) {
+			return [];
+		}
+		const result = [];
+		for (const option of tableOptions) {
+			const keys = option.foreignKeys || {};
+			const via = Object.keys(keys).filter((name) => keys[name] === target);
+			if (via.length > 0) {
+				result.push({ label: option.label, via });
+			}
+		}
+		return result;
 	}
 
 	/** @returns {StructureNode} A blank node (counterpart to createStructureNode in src/table/model.ts). */
@@ -1392,6 +1436,7 @@
 			{ value: 'value', label: strings.schemaKindValue },
 			{ value: 'object', label: strings.schemaKindObject },
 			{ value: 'array', label: strings.schemaKindArray },
+			{ value: 'children', label: strings.schemaKindChildren },
 		];
 		if (currentFormat() === 'xml') {
 			kinds.push({ value: 'attribute', label: strings.schemaKindAttribute });
@@ -1437,6 +1482,10 @@
 		section.appendChild(
 			el('p', { className: 'hint', text: currentFormat() === 'xml' ? strings.schemaHintXml : strings.schemaHintJson }),
 		);
+		if (childTableOptions('').length > 0 || options.nodes.some((node) => node.kind === 'children')) {
+			// Only said where it can be used: a table nothing points at has no child records to nest.
+			section.appendChild(el('p', { className: 'hint', text: strings.schemaChildrenHint }));
+		}
 
 		if (options.nodes.length === 0) {
 			section.appendChild(
@@ -1499,7 +1548,7 @@
 	 * @param {boolean} showValueType
 	 */
 	function renderStructureRow(entry, position, showValueType) {
-		const { node, depth, siblings, index } = entry;
+		const { node, depth, siblings, index, owner } = entry;
 		const row = el('tr');
 		row.appendChild(el('td', { className: 'col-num', text: String(position + 1) }));
 
@@ -1545,11 +1594,23 @@
 		}
 		kindSelect.value = node.kind;
 		kindSelect.addEventListener('change', () => {
+			const before = node.kind;
 			node.kind = /** @type {StructureNode['kind']} */ (kindSelect.value);
-			if (isLeafKind(node.kind)) {
-				// A leaf carries a mapping instead of children — drop them
-				// rather than keeping an invisible subtree around.
+			if (isLeafKind(node.kind) || node.kind === 'children' || before === 'children') {
+				// A leaf carries a mapping instead of children — and the nodes
+				// below nested records read another table's columns than the
+				// ones below an object. Either way the subtree would not mean
+				// what it meant: drop it rather than keep it around.
 				node.children = [];
+			}
+			if (node.kind === 'children') {
+				// The only table that can be nested is chosen right away.
+				const candidates = childTableOptions(owner);
+				node.table = candidates.length === 1 ? candidates[0].label : '';
+				node.via = candidates.length === 1 && candidates[0].via.length === 1 ? candidates[0].via[0] : '';
+			} else {
+				delete node.table;
+				delete node.via;
 			}
 			postEdit();
 			render();
@@ -1601,7 +1662,7 @@
 
 			const rebuildSource = () => {
 				sourceTd.innerHTML = '';
-				sourceTd.appendChild(node.sourceKind === 'constant' ? buildConstantInput(node) : buildColumnSelect(node));
+				sourceTd.appendChild(node.sourceKind === 'constant' ? buildConstantInput(node) : buildColumnSelect(node, owner));
 			};
 			sourceKindSelect.addEventListener('change', () => {
 				node.sourceKind = /** @type {StructureNode['sourceKind']} */ (sourceKindSelect.value);
@@ -1613,6 +1674,54 @@
 				rebuildSource();
 			});
 			rebuildSource();
+		} else if (node.kind === 'children') {
+			// Nested records: the two mapping cells say whose records they are
+			// and by which of their foreign keys they belong to the record
+			// being written.
+			const candidates = childTableOptions(owner);
+			const tableSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
+			tableSelect.setAttribute('aria-label', strings.schemaChildrenTableLabel);
+			populateSelectOptions(
+				tableSelect,
+				candidates.map((candidate) => candidate.label),
+				(node.table || '').trim(),
+				candidates.length > 0 ? strings.schemaChildrenTableEmptyOption : strings.schemaChildrenNoTables,
+				strings.mappingColumnNotFoundSuffix,
+			);
+			const viaSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
+			viaSelect.setAttribute('aria-label', strings.schemaChildrenViaLabel);
+			const linksOf = (label) => (candidates.find((candidate) => candidate.label === label) || { via: [] }).via;
+			const refresh = () => {
+				const table = (node.table || '').trim();
+				const links = linksOf(table);
+				// The cell is narrow and a logical name long: the whole of it as a tooltip.
+				tableSelect.title = table;
+				updateFieldError(
+					tableSelect,
+					table ? strings.schemaChildrenTableNotFoundError : strings.schemaChildrenTableRequiredError,
+					!table || !candidates.some((candidate) => candidate.label === table),
+				);
+				populateSelectOptions(viaSelect, links, (node.via || '').trim(), strings.schemaChildrenViaEmptyOption, strings.mappingColumnNotFoundSuffix);
+				viaSelect.disabled = !table;
+				updateFieldError(viaSelect, strings.schemaChildrenViaRequiredError, !!table && !links.includes((node.via || '').trim()));
+			};
+			tableSelect.addEventListener('change', () => {
+				node.table = tableSelect.value;
+				const links = linksOf(node.table);
+				node.via = links.length === 1 ? links[0] : '';
+				// What lay below read the columns of the table chosen before.
+				node.children = [];
+				postEdit();
+				render();
+			});
+			viaSelect.addEventListener('change', () => {
+				node.via = viaSelect.value;
+				postEdit();
+				refresh();
+			});
+			refresh();
+			sourceKindTd.appendChild(wrapSelectWithChevron(tableSelect));
+			sourceTd.appendChild(wrapSelectWithChevron(viaSelect));
 		}
 		row.appendChild(sourceKindTd);
 		row.appendChild(sourceTd);
@@ -1664,6 +1773,8 @@
 				return 'symbol-array';
 			case 'attribute':
 				return 'mention';
+			case 'children':
+				return 'type-hierarchy-sub';
 			default:
 				return 'symbol-string';
 		}
@@ -1721,10 +1832,11 @@
 	 * `hidden` keeps a column out of the *default* structure, but an explicitly
 	 * mapped one is written — the mapping is the deliberate choice.
 	 * @param {StructureNode} node
+	 * @param {string} [owner] The table the leaf reads from (see flattenStructure): below nested records, theirs.
 	 */
-	function buildColumnSelect(node) {
+	function buildColumnSelect(node, owner) {
 		const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
-		const columnNames = state.columns.map((c) => (c.name || '').trim()).filter((name) => name !== '');
+		const columnNames = structureColumns(owner || '');
 		populateSelectOptions(
 			select,
 			columnNames,

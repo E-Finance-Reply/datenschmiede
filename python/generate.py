@@ -734,6 +734,26 @@ def sanitize_xml_name(name):
     return cleaned
 
 
+# What Runner.attach_children leaves in a `children` node of a target structure
+# for the writers below: the key under which each parent record holds its child
+# records, and the structure of one child record.
+CHILD_SLOT = "_child_slot"
+CHILD_NODES = "_child_nodes"
+
+
+def join_key(value):
+    """
+    A key value as parent and child compare it: a number that came back from
+    the store as a float (a nullable integer column does) equals the integer
+    it stands for.
+    """
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def node_source_value(node, row):
     """The raw value a mapped leaf takes from one record (a column value, or its constant)."""
     if node.get("source_kind") == "constant":
@@ -790,6 +810,13 @@ def json_node_value(node, row, omit_nulls=False):
         # value stays as null even with `omit_nulls`: dropping it would move
         # every entry behind it to another position.
         return [json_node_value(child, row, omit_nulls) for child in (node.get("children") or [])]
+    if kind == "children":
+        # The records of another table that point at this one: one object per
+        # child record, in the child table's order (see Runner.attach_children,
+        # which put them into the row). A record without children gets an
+        # empty list, not null: "no positions" is a list without entries.
+        shape = {"kind": "object", "children": node.get(CHILD_NODES) or []}
+        return [json_node_value(shape, child_row, omit_nulls) for child_row in row.get(node.get(CHILD_SLOT)) or []]
     return json_scalar(node_source_value(node, row), node.get("value_type") or "auto")
 
 
@@ -878,11 +905,19 @@ def xml_render_node(node, row, depth, step, newline, index=0, nulls="empty"):
                 # An object entry contributes its own children inside the
                 # repeated element.
                 parts.extend(xml_element(name, child.get("children") or [], row, depth, step, newline, nulls))
-            elif child_kind == "array":
-                # A nested list keeps its own name (that is what it is for).
+            elif child_kind in ("array", "children"):
+                # A nested list keeps its own name (that is what it is for), and
+                # so do the records of a child table.
                 parts.extend(xml_render_node(child, row, depth, step, newline, nulls=nulls))
             else:
                 parts.extend(xml_value_element(name, node_source_value(child, row), step * depth, newline, nulls))
+        return parts
+    if kind == "children":
+        # The records of another table that point at this one: one element per
+        # child record, named after the node (see Runner.attach_children).
+        parts = []
+        for child_row in row.get(node.get(CHILD_SLOT)) or []:
+            parts.extend(xml_element(name, node.get(CHILD_NODES) or [], child_row, depth, step, newline, nulls))
         return parts
     return xml_value_element(name, node_source_value(node, row), step * depth, newline, nulls)
 
@@ -1050,13 +1085,14 @@ class Runner:
                 stack.extend(self.table_dependencies(following))
         return seen
 
-    def release_unneeded(self, ordered, index):
+    def release_unneeded(self, ordered, index, needed=()):
         """
-        Frees the values of every table that no table still to come can read.
-        Only the in-memory store holds anything worth freeing; the DuckDB store
-        keeps its tables on disk anyway.
+        Frees the values of every table that no table still to come can read —
+        and that no file still to be written nests (`needed`). Only the
+        in-memory store holds anything worth freeing; the DuckDB store keeps
+        its tables on disk anyway.
         """
-        keep = set()
+        keep = set(needed)
         for later in ordered[index + 1:]:
             keep.add(later["label"])
             keep |= self.reachable_tables(later)
@@ -2628,6 +2664,98 @@ class Runner:
             )
         return "".join(line + newline for line in lines)
 
+    def embedded_tables(self, table):
+        """
+        Labels of the tables whose records this table's file holds inside its
+        own records (`children` nodes of its target structure, at any depth).
+        Only a file type that writes a structure embeds anything; a custom
+        file generator may use either structure, so both count for it.
+        """
+        fmt = (table["output"].get("format") or "csv").strip().lower()
+        if fmt in ("json", "xml"):
+            trees = [table["output"].get(fmt, {}).get("nodes") or []]
+        elif fmt.startswith("custom:"):
+            trees = [table["output"].get(kind, {}).get("nodes") or [] for kind in ("json", "xml")]
+        else:
+            return set()
+        found = set()
+
+        def walk(nodes):
+            for node in nodes or []:
+                if node.get("kind") == "children" and node.get("table"):
+                    found.add(node["table"])
+                walk(node.get("children"))
+
+        for tree in trees:
+            walk(tree)
+        return found
+
+    def table_frame(self, table):
+        """All columns of a generated table as a frame — from memory if it is the one in work, else from the store."""
+        columns = {}
+        for column in table["columns"]:
+            values = self.values(table["label"], column["name"])
+            if values is None:
+                return None
+            columns[column["name"]] = pd.Series(values).reset_index(drop=True)
+        return pd.DataFrame(columns)
+
+    def attach_children(self, table, nodes, rows, cfg, leaf_kind):
+        """
+        Puts the child records of every `children` node into the records they
+        belong to, so that the writers (json_node_value, xml_render_node) find
+        them in the row they are writing.
+
+        A `children` node names a table and the foreign key column of it
+        (`via`) that points at the table being written. The child records are
+        read once per node, formatted with the settings of the file they go
+        into (dates read the same on every level), and handed out by key; what
+        a child record looks like is the node's own sub-structure — or, without
+        one, one value per written column of the child table. Children of
+        children are attached the same way, one level down.
+        """
+        for node in nodes or []:
+            kind = node.get("kind")
+            if kind in ("object", "array"):
+                self.attach_children(table, node.get("children"), rows, cfg, leaf_kind)
+                continue
+            if kind != "children":
+                continue
+            name = node.get("name") or node.get("table") or "?"
+            child = self.tables.get(node.get("table"))
+            if child is None:
+                raise RuntimeError(
+                    f'Table {table["label"]}: the child records "{name}" come from table '
+                    f'"{node.get("table")}", which is not part of the run'
+                )
+            via = str(node.get("via") or "")
+            link = next((c for c in child["columns"] if c["name"] == via), None)
+            if link is None or not link.get("fk") or link.get("fk_table") != table["label"]:
+                raise RuntimeError(
+                    f'Table {table["label"]}: the child records "{name}" need a foreign key column of '
+                    f'{child["label"]} that points at {table["label"]} — "{via}" is none'
+                )
+            frame = self.table_frame(child)
+            if frame is None:
+                raise RuntimeError(f'Table {table["label"]}: the records of {child["label"]} are not available (yet)')
+            child_rows = records_of(self.format_dataframe(child, frame, cfg))
+            shape = node.get("children") or self.structure_nodes(child, {}, leaf_kind)
+            self.attach_children(child, shape, child_rows, cfg, leaf_kind)
+
+            groups = {}
+            for child_row in child_rows:
+                key = child_row.get(via)
+                if key is not None:
+                    groups.setdefault(join_key(key), []).append(child_row)
+            # One key per node object: the same child table may be nested twice.
+            slot = f"\x00children:{id(node)}"
+            parent_key = link.get("fk_column")
+            for row in rows:
+                key = row.get(parent_key)
+                row[slot] = [] if key is None else groups.get(join_key(key), [])
+            node[CHILD_SLOT] = slot
+            node[CHILD_NODES] = shape
+
     def structure_nodes(self, table, cfg, leaf_kind="value"):
         """
         The configured target structure of a table — or, while none has been set
@@ -2654,7 +2782,9 @@ class Runner:
         # row by row here.
         omit_nulls = bool(cfg.get("omit_nulls"))
         root_node = {"kind": "object", "children": nodes}
-        records = [json_node_value(root_node, row, omit_nulls) for row in records_of(out)]
+        rows = records_of(out)
+        self.attach_children(table, nodes, rows, cfg, "value")
+        records = [json_node_value(root_node, row, omit_nulls) for row in rows]
 
         indent = max(0, int(cfg.get("indent") or 0))
         ensure_ascii = bool(cfg.get("ascii_only"))
@@ -2683,7 +2813,9 @@ class Runner:
         # xsi:nil only means something where its namespace is declared.
         namespace = ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' if nulls == "nil" else ""
         parts.append(f"<{root}{namespace}>{newline}")
-        for row in records_of(out):
+        rows = records_of(out)
+        self.attach_children(table, nodes, rows, cfg, "value")
+        for row in rows:
             parts.extend(xml_element(record, nodes, row, 1, step, newline, nulls))
         parts.append(f"</{root}>\n")
         return "".join(parts)
@@ -2769,41 +2901,73 @@ class Runner:
         )
         emit("log", table="", message=f"Storing generated tables via {self.store.name}.")
         files = []
+        # A table whose file nests the records of other tables (see
+        # embedded_tables) cannot be written when it is generated: its children
+        # point at it, so they come later. It waits here until they exist.
+        embeds = {t["label"]: self.embedded_tables(t) & set(self.tables) for t in ordered}
+        generated = set()
+        waiting = []
+        preview_frame = None
         for index, table in enumerate(ordered):
-            emit("table_start", table=table["label"], index=index, total=len(ordered))
+            label = table["label"]
+            emit("table_start", table=label, index=index, total=len(ordered))
             n = self.run_table(table)
             # Keep the column order of the table definition.
-            df = pd.DataFrame({c["name"]: self.data[table["label"]][c["name"]] for c in table["columns"]})
+            df = pd.DataFrame({c["name"]: self.data[label][c["name"]] for c in table["columns"]})
             if preview:
-                # Preview mode: write nothing; only the target table is
-                # reported back at the end.
-                if table["label"] == preview.get("table"):
-                    limited = df.head(int(preview.get("limit", 20)))
-                    out = self.format_dataframe(table, limited)
-                    emit(
-                        "preview",
-                        table=table["label"],
-                        columns=[c["name"] for c in table["columns"]],
-                        # A missing value is reported as null, not as text: the
-                        # grid shows it as what it is instead of "nan" or "".
-                        rows=[[None if is_missing(v) else str(v) for v in row] for row in out.itertuples(index=False)],
-                        # For JSON/XML the mapping tab shows the rendered
-                        # document itself instead of a value grid.
-                        text=self.render_preview_text(table, limited),
-                    )
+                # Preview mode: write nothing, and keep every table in memory —
+                # the target table is reported back once all of them exist,
+                # since its document may nest records of tables that follow it.
+                if label == preview.get("table"):
+                    preview_frame = (table, df.head(int(preview.get("limit", 20))))
                 continue
-            path = self.write_output(table, df, n)
+            generated.add(label)
+            deferred = bool(embeds[label] - generated)
+            path = None if deferred else self.write_output(table, df, n)
             # The table is finished: hand it to the store and drop the working
             # copy, so only the table being generated is ever held in memory.
-            self.store.put(table["label"], self.store_frame(table, df))
+            self.store.put(label, self.store_frame(table, df))
+            if deferred:
+                # Kept as generated rather than read back from the store: the
+                # file is to hold exactly what a table written at once would.
+                waiting.append((table, df, n))
             del df
-            self.data.pop(table["label"], None)
-            self.release_unneeded(ordered, index)
+            self.data.pop(label, None)
             if path is not None:
-                files.append({"table": table["label"], "file": path, "records": n})
+                files.append({"table": label, "file": path, "records": n})
             # table_done is reported either way, so the progress indicator and
             # the record counts of the ER diagram stay complete.
-            emit("table_done", table=table["label"], file=path or "", records=n, index=index, total=len(ordered))
+            emit("table_done", table=label, file=path or "", records=n, index=index, total=len(ordered), deferred=deferred)
+            # Whatever waited for this table and has all its children now.
+            for entry in [e for e in waiting if not (embeds[e[0]["label"]] - generated)]:
+                waiting.remove(entry)
+                parent, parent_df, parent_n = entry
+                written = self.write_output(parent, parent_df, parent_n)
+                if written is not None:
+                    files.append({"table": parent["label"], "file": written, "records": parent_n})
+                emit("table_written", table=parent["label"], file=written or "", records=parent_n)
+            # A table that still waits needs its children, and one that is yet
+            # to come may nest a table that is already there.
+            needed = set()
+            for parent, _df, _n in waiting:
+                needed |= embeds[parent["label"]]
+            for later in ordered[index + 1:]:
+                needed |= embeds[later["label"]]
+            self.release_unneeded(ordered, index, needed)
+        if preview_frame is not None:
+            table, limited = preview_frame
+            out = self.format_dataframe(table, limited)
+            emit(
+                "preview",
+                table=table["label"],
+                columns=[c["name"] for c in table["columns"]],
+                # A missing value is reported as null, not as text: the
+                # grid shows it as what it is instead of "nan" or "".
+                rows=[[None if is_missing(v) else str(v) for v in row] for row in out.itertuples(index=False)],
+                # For JSON/XML the mapping tab shows the rendered
+                # document itself instead of a value grid.
+                text=self.render_preview_text(table, limited),
+            )
         if not preview:
             # Files that belong to the run as a whole rather than to one table —
             # reported apart from `files`, which holds one entry per table.

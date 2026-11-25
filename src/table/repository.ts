@@ -3,7 +3,7 @@ import { Table, logicalTableName } from './model';
 import { parseTableText } from './toml';
 import { ParseError } from '../tomlUtil';
 import { decodeUtf8 } from '../encoding';
-import { KnownTableRef } from '../generator/types';
+import { KnownTableRef, ownForeignKeysOf } from '../generator/types';
 
 /**
  * A `.td` file in the workspace, read raw and parsed — the shared basis for
@@ -111,7 +111,7 @@ export function toTableOptions(entries: TableEntry[]): KnownTableRef[] {
 		const columns = entry.table
 			? entry.table.columns.map((column) => column.name.trim()).filter((name) => name.length > 0)
 			: [];
-		byLabel.set(entry.label, { label: entry.label, columns });
+		byLabel.set(entry.label, { label: entry.label, columns, foreignKeys: entry.table ? ownForeignKeysOf(entry.table.columns) : {} });
 	}
 	return Array.from(byLabel.values()).sort((a, b) => a.label.localeCompare(b.label));
 }

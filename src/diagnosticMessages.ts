@@ -124,6 +124,20 @@ function formatOutputIssueMessage(issue: Issue): string {
 				path,
 				issue.detail ?? '',
 			);
+		case 'output-children-table-missing':
+			return vscode.l10n.t('Structure node "{0}" nests child records, but no table is selected for them.', path);
+		case 'output-children-table-not-found':
+			return vscode.l10n.t(
+				'Structure node "{0}" nests the records of table "{1}", which was not found. It may have been deleted or renamed.',
+				path,
+				issue.detail ?? '',
+			);
+		case 'output-children-via-invalid':
+			return vscode.l10n.t(
+				'Structure node "{0}": "{1}" is no foreign key to the table the records are nested in, so nothing tells which record they belong to.',
+				path,
+				issue.detail ?? '',
+			);
 		case 'output-field-width':
 			return vscode.l10n.t('Fixed-length field "{0}" has no width — every field needs at least one character.', path);
 		case 'output-field-column-missing':

@@ -240,10 +240,20 @@ async function runGeneration(
 								increment: 100 / total,
 								message: `${String(event.table ?? '')} (${Number(event.index) + 1}/${total})`,
 							});
-							log(`  ${String(event.table ?? '')}: ${Number(event.records)} records -> ${String(event.file ?? '')}`);
+							// A table whose file nests the records of others is written
+							// once those exist (see `table_written` below).
+							log(
+								event.deferred
+									? `  ${String(event.table ?? '')}: ${Number(event.records)} records, written once the tables nested in its file are generated`
+									: `  ${String(event.table ?? '')}: ${Number(event.records)} records -> ${String(event.file ?? '')}`,
+							);
 							if (typeof event.table === 'string' && typeof event.records === 'number') {
 								counts[event.table] = event.records;
 							}
+							break;
+						}
+						case 'table_written': {
+							log(`  ${String(event.table ?? '')}: ${Number(event.records)} records with their nested records -> ${String(event.file ?? '')}`);
 							break;
 						}
 						case 'done': {
@@ -387,6 +397,9 @@ export interface PlanStructureNode {
 	value_type: string;
 	source_kind: string;
 	source: string;
+	/** `children` nodes only: the table whose records are nested, and its foreign key column that links them. */
+	table?: string;
+	via?: string;
 	children: PlanStructureNode[];
 }
 

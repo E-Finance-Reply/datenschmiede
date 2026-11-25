@@ -114,6 +114,7 @@ function toPlanStructureNodes(nodes: StructureNode[]): PlanStructureNode[] {
 		value_type: node.valueType || 'auto',
 		source_kind: node.sourceKind || 'column',
 		source: node.source,
+		...(node.kind === 'children' ? { table: (node.table ?? '').trim(), via: (node.via ?? '').trim() } : {}),
 		children: toPlanStructureNodes(node.children),
 	}));
 }

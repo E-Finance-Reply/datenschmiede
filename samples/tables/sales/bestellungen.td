@@ -30,13 +30,21 @@ das ER-Diagramm schreibt die Kardinalität an den Pfeil, die Übersicht
   `warenwert` (**Normal Distribution**: gehäuft um einen Mittelwert, ohne
   Werte außerhalb der Grenzen) und `rabatt_prozent` (**Choice**: eine
   Handvoll fester Werte mit Gewichten, ohne eigene Nachschlageliste)
+- die Datei ist ein **JSON-Dokument mit Kind-Datensätzen**: jede Bestellung
+  enthält ihre `positionen` und ihre `lieferungen` als Listen. Im Tab
+  **JSON-Struktur** sind das zwei Knoten der Art *Kind-Datensätze* — sie
+  nennen die Tabelle und die Fremdschlüssel-Spalte, über die deren
+  Datensätze hierher gehören (`bestell_nr`), und darunter, wie ein
+  Kind-Datensatz aussieht. Weil die Positionen erst nach den Bestellungen
+  entstehen, wird diese Datei geschrieben, sobald beide Kindtabellen erzeugt
+  sind; deren eigene CSV-Dateien gibt es weiterhin
 - der Dateiname `bestellungen_{date}_{time}` zeigt zwei der eingebauten
   Variablen; im Übersicht-Tab stehen sie als Bausteine, nicht als roher Text
 """
 
 [output]
 file_name = "bestellungen_{date}_{time}"
-format = "csv"
+format = "json"
 
 [output.csv]
 delimiter = ";"
@@ -46,6 +54,210 @@ date_format = "%d.%m.%Y"
 datetime_format = "%d.%m.%Y %H:%M:%S"
 include_header = true
 encoding = "utf-8"
+
+[output.json]
+root_name = "bestellungen"
+indent = 2
+json_lines = false
+ascii_only = false
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%dT%H:%M:%S"
+encoding = "utf-8"
+
+[[output.json.nodes]]
+name = "bestell_nr"
+kind = "value"
+value_type = "string"
+source_kind = "column"
+source = "bestell_nr"
+
+[[output.json.nodes]]
+name = "bestelldatum"
+kind = "value"
+value_type = "string"
+source_kind = "column"
+source = "bestelldatum"
+
+[[output.json.nodes]]
+name = "kunde"
+kind = "object"
+
+[[output.json.nodes]]
+name = "nr"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "kunden_nr"
+
+[[output.json.nodes]]
+name = "name"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "kunde_name"
+
+[[output.json.nodes]]
+name = "liefer_stadt"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "liefer_stadt"
+
+[[output.json.nodes]]
+name = "zahlung"
+kind = "object"
+
+[[output.json.nodes]]
+name = "art"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "zahlart"
+
+[[output.json.nodes]]
+name = "gebuehr"
+kind = "value"
+depth = 1
+value_type = "number"
+source_kind = "column"
+source = "zahlungsgebuehr"
+
+[[output.json.nodes]]
+name = "waehrung"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "waehrung"
+
+[[output.json.nodes]]
+name = "status"
+kind = "value"
+value_type = "string"
+source_kind = "column"
+source = "status"
+
+[[output.json.nodes]]
+name = "abgeschlossen"
+kind = "value"
+value_type = "boolean"
+source_kind = "column"
+source = "abgeschlossen"
+
+[[output.json.nodes]]
+name = "betraege"
+kind = "object"
+
+[[output.json.nodes]]
+name = "warenwert"
+kind = "value"
+depth = 1
+value_type = "number"
+source_kind = "column"
+source = "warenwert"
+
+[[output.json.nodes]]
+name = "versandkosten"
+kind = "value"
+depth = 1
+value_type = "number"
+source_kind = "column"
+source = "versandkosten"
+
+[[output.json.nodes]]
+name = "rabatt_prozent"
+kind = "value"
+depth = 1
+value_type = "integer"
+source_kind = "column"
+source = "rabatt_prozent"
+
+[[output.json.nodes]]
+name = "positionen"
+kind = "children"
+table = "shop.sales.positionen"
+via = "bestell_nr"
+
+[[output.json.nodes]]
+name = "pos"
+kind = "value"
+depth = 1
+value_type = "integer"
+source_kind = "column"
+source = "pos"
+
+[[output.json.nodes]]
+name = "artikel_nr"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "artikel_nr"
+
+[[output.json.nodes]]
+name = "bezeichnung"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "bezeichnung"
+
+[[output.json.nodes]]
+name = "menge"
+kind = "value"
+depth = 1
+value_type = "integer"
+source_kind = "column"
+source = "menge"
+
+[[output.json.nodes]]
+name = "einzelpreis"
+kind = "value"
+depth = 1
+value_type = "number"
+source_kind = "column"
+source = "einzelpreis"
+
+[[output.json.nodes]]
+name = "lieferungen"
+kind = "children"
+table = "shop.sales.lieferungen"
+via = "bestell_nr"
+
+[[output.json.nodes]]
+name = "liefer_nr"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "liefer_nr"
+
+[[output.json.nodes]]
+name = "versanddatum"
+kind = "value"
+depth = 1
+value_type = "string"
+source_kind = "column"
+source = "versanddatum"
+
+[[output.json.nodes]]
+name = "zugestellt"
+kind = "value"
+depth = 1
+value_type = "boolean"
+source_kind = "column"
+source = "zugestellt"
+
+[[output.json.nodes]]
+name = "kommentar"
+kind = "value"
+value_type = "string"
+source_kind = "column"
+source = "kommentar"
 
 [[columns]]
 name = "bestell_nr"

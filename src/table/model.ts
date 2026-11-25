@@ -180,7 +180,7 @@ export interface XlsxOptions {
 }
 
 /** Node kinds of a JSON/XML target structure (see StructureNode). */
-export const STRUCTURE_NODE_KINDS = ['object', 'array', 'value', 'attribute'] as const;
+export const STRUCTURE_NODE_KINDS = ['object', 'array', 'value', 'attribute', 'children'] as const;
 
 export type StructureNodeKind = (typeof STRUCTURE_NODE_KINDS)[number];
 
@@ -212,7 +212,24 @@ export interface StructureNode {
 	sourceKind: StructureSourceKind;
 	/** Column name (`sourceKind === 'column'`) or the literal text (`'constant'`). */
 	source: string;
-	/** Child nodes of `object`/`array` (empty for leaves). */
+	/**
+	 * `children` only: logical name of the table whose records are nested here —
+	 * one object (JSON) or element (XML) per record of it that points at the
+	 * record being written.
+	 */
+	table?: string;
+	/**
+	 * `children` only: the foreign key column of `table` through which its
+	 * records point here — at the table the structure belongs to or, below
+	 * another `children` node, at that node's table.
+	 */
+	via?: string;
+	/**
+	 * Child nodes of `object`/`array` (empty for leaves). Below a `children`
+	 * node they are the structure of ONE record of its table, and their leaves
+	 * take their values from that table's columns; empty there means one value
+	 * per column the table writes.
+	 */
 	children: StructureNode[];
 }
 
@@ -535,6 +552,22 @@ export function structureFromColumns(columns: Column[], kind: StructureNodeKind 
 			source: column.name.trim(),
 			children: [],
 		}));
+}
+
+/**
+ * Logical names of the tables a structure nests records of (`children` nodes,
+ * at any depth) — what the file of the table can only be written with (see
+ * Runner.embedded_tables in python/generate.py).
+ */
+export function embeddedTables(nodes: StructureNode[]): string[] {
+	const found = new Set<string>();
+	walkStructure(nodes, (node) => {
+		const table = (node.table ?? '').trim();
+		if (node.kind === 'children' && table !== '') {
+			found.add(table);
+		}
+	});
+	return [...found];
 }
 
 /** Depth-first walk over a structure tree, yielding every node with its path of names. */

@@ -544,11 +544,61 @@ Jeder Knoten hat einen Namen und eine Art:
   **Werttyp** (automatisch, Text, Zahl, Ganzzahl, Wahrheitswert), bei XML
   entfällt der Typ, da XML nur Text kennt
 - **Attribut** (nur XML) — hängt als Attribut am übergeordneten Element
+- **Kind-Datensätze** — verschachtelt die Datensätze einer **anderen
+  Tabelle**, die per Fremdschlüssel auf diese zeigen (siehe unten)
 
 Die **Wertzuordnung** steht in denselben Zeilen: jedes Blatt wird entweder
 aus einer **Spalte** der Tabelle gefüllt oder aus einem **festen Text**
 (z. B. eine Währung oder eine Systemkennung, die gar nicht generiert wird).
 Objekte und Arrays sind reiner Aufbau und lassen diese beiden Spalten leer.
+
+#### Kind-Datensätze verschachteln
+
+Eine Bestellung mit ihren Positionen, ein Kunde mit seinen Adressen: in JSON
+und XML stehen abhängige Datensätze meist **in** ihrem Elternsatz und nicht
+in einer Datei daneben. Dafür gibt es die Knotenart **Kind-Datensätze**. In
+den beiden Spalten der Wertzuordnung stehen bei ihr
+
+- die **Tabelle**, deren Datensätze verschachtelt werden — zur Auswahl stehen
+  genau die Tabellen, die einen Fremdschlüssel auf diese haben —, und
+- die **Fremdschlüssel-Spalte**, über die ihre Datensätze hierher gehören.
+
+Die Knoten **unter** dem Kind-Datensätze-Knoten beschreiben *einen*
+Kind-Datensatz; ihre Blätter werden aus den Spalten der **Kindtabelle**
+gefüllt. Ohne solche Knoten wird je geschriebener Spalte der Kindtabelle ein
+Wert geschrieben. Kind-Datensätze lassen sich weiter verschachteln (die
+Pakete einer Position in der Position in der Bestellung).
+
+```json
+{
+  "bestell_nr": "B-2026-00000001",
+  "positionen": [
+    { "pos": 1, "artikel_nr": "A-001303", "menge": 6 },
+    { "pos": 2, "artikel_nr": "A-001373", "menge": 8 }
+  ]
+}
+```
+
+- JSON schreibt je Kind-Datensatz ein Objekt in eine Liste (ohne Kinder die
+  leere Liste `[]`), XML je Kind-Datensatz ein Element mit dem Namen des
+  Knotens.
+- Die Kindtabelle wird wie gewohnt erzeugt und schreibt weiterhin ihre eigene
+  Datei — wer die nicht braucht, stellt sie auf den Dateityp **temporäre
+  Tabelle**.
+- Datums- und Zeitwerte der Kind-Datensätze werden so formatiert wie die der
+  Datei, in der sie stehen.
+- Kinder entstehen nach ihren Eltern. Die Datei der Elterntabelle wird
+  deshalb erst geschrieben, **sobald alle verschachtelten Tabellen erzeugt
+  sind**; das Protokoll des Laufs sagt das dazu.
+- Ein Projekt, das die Elterntabelle enthält, nimmt die verschachtelten
+  Tabellen automatisch mit (im Tab **Tabellen** gesperrt, wie bei
+  Fremdschlüsseln).
+- Auch eigene **Dateigeneratoren mit Zielstruktur** bekommen die
+  Kind-Datensätze über `ctx.as_json(df)` bzw. `ctx.as_xml(df)`.
+
+Im Beispiel zeigt das die Tabelle
+[`bestellungen`](samples/tables/sales/bestellungen.td): jede Bestellung
+enthält ihre Positionen und ihre Lieferung.
 
 Die Knöpfe **„Aus Spalten erzeugen“** und **„Struktur leeren“** erzeugen
 bzw. verwerfen eine flache Struktur mit einem Blatt je Spalte. Ohne

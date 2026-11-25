@@ -285,6 +285,10 @@ function toStructureNodes(raw: unknown): StructureNode[] {
 			: 'auto';
 
 		const built: StructureNode = { name, kind, valueType, sourceKind, source: toStr(node.source), children: [] };
+		if (kind === 'children') {
+			built.table = toStr(node.table);
+			built.via = toStr(node.via);
+		}
 
 		// A depth that skips a level (only possible in a hand-edited file) is
 		// clamped to the next open one instead of dropping the node.
@@ -586,6 +590,11 @@ function serializeStructureNodes(header: string, nodes: StructureNode[], depth =
 			lines.push(`value_type = ${tomlString(node.valueType || 'auto')}`);
 			lines.push(`source_kind = ${tomlString(node.sourceKind || 'column')}`);
 			lines.push(`source = ${tomlString(node.source)}`);
+		}
+		if (node.kind === 'children') {
+			// Whose records are nested here, and by which foreign key they belong.
+			lines.push(`table = ${tomlString(node.table ?? '')}`);
+			lines.push(`via = ${tomlString(node.via ?? '')}`);
 		}
 		lines.push(...serializeStructureNodes(header, node.children, depth + 1));
 	}

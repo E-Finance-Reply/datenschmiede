@@ -107,10 +107,42 @@ function variableSites(ownLabel: string, field: SiteField, read: () => string, w
 		}));
 }
 
-/** The leaves of a target structure that take their value from a column. */
+/**
+ * The places of a target structure that name something: the leaves that take
+ * their value from a column, and the `children` nodes, which name the table
+ * whose records they nest and the foreign key column that links them. Below a
+ * `children` node the leaves read the columns of THAT table.
+ */
 function structureSites(ownLabel: string, nodes: StructureNode[], path: string[], sites: ReferenceSite[]): void {
 	nodes.forEach((node, index) => {
 		const here = [...path, node.name.trim() || String(index + 1)];
+		if (node.kind === 'children') {
+			const nested = (node.table ?? '').trim();
+			if (nested !== '') {
+				sites.push({
+					symbol: { kind: 'table', label: nested },
+					columnIndex: -1,
+					field: 'structure',
+					detail: here.join('.'),
+					rename: (value) => {
+						node.table = value;
+					},
+				});
+				if ((node.via ?? '').trim() !== '') {
+					sites.push({
+						symbol: { kind: 'column', table: nested, column: (node.via ?? '').trim() },
+						columnIndex: -1,
+						field: 'structure',
+						detail: here.join('.'),
+						rename: (value) => {
+							node.via = value;
+						},
+					});
+				}
+			}
+			structureSites(nested, node.children, here, sites);
+			return;
+		}
 		if ((node.kind === 'value' || node.kind === 'attribute') && node.sourceKind === 'column' && node.source.trim() !== '') {
 			sites.push({
 				symbol: { kind: 'column', table: ownLabel, column: node.source.trim() },

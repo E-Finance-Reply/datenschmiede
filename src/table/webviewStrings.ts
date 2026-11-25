@@ -225,6 +225,19 @@ export interface WebviewStrings {
 	schemaKindArray: string;
 	schemaKindValue: string;
 	schemaKindAttribute: string;
+	/** Node kind of the structure tab: the records of another table that point at the record being written, nested into it. */
+	schemaKindChildren: string;
+	/** Appended to the hint of the structure tab once the workspace has a table that can be nested. */
+	schemaChildrenHint: string;
+	schemaChildrenTableLabel: string;
+	schemaChildrenTableEmptyOption: string;
+	/** Shown instead of the table choice when no table has a foreign key to the table of this level. */
+	schemaChildrenNoTables: string;
+	schemaChildrenTableRequiredError: string;
+	schemaChildrenTableNotFoundError: string;
+	schemaChildrenViaLabel: string;
+	schemaChildrenViaEmptyOption: string;
+	schemaChildrenViaRequiredError: string;
 	schemaValueTypeAuto: string;
 	schemaValueTypeString: string;
 	schemaValueTypeNumber: string;
@@ -509,6 +522,16 @@ const en: WebviewStrings = {
 	schemaKindArray: 'Array',
 	schemaKindValue: 'Value',
 	schemaKindAttribute: 'Attribute',
+	schemaKindChildren: 'Child records',
+	schemaChildrenHint: 'Child records nest the records of another table that point at this one by foreign key — one entry per record, shaped by the nodes below it (or, without any, by that table\'s columns). The file is then written once those tables are generated.',
+	schemaChildrenTableLabel: 'Table whose records are nested',
+	schemaChildrenTableEmptyOption: '— table —',
+	schemaChildrenNoTables: '— no table points here —',
+	schemaChildrenTableRequiredError: 'Pick the table whose records are nested here. Only tables with a foreign key to this one can be.',
+	schemaChildrenTableNotFoundError: 'This table was not found, or it has no foreign key to this one any more.',
+	schemaChildrenViaLabel: 'Foreign key column that links the records',
+	schemaChildrenViaEmptyOption: '— linked by —',
+	schemaChildrenViaRequiredError: 'Pick the foreign key column by which the records belong to this one.',
 	schemaValueTypeAuto: 'Automatic',
 	schemaValueTypeString: 'Text',
 	schemaValueTypeNumber: 'Number',
@@ -792,6 +815,16 @@ const de: WebviewStrings = {
 	schemaKindArray: 'Array',
 	schemaKindValue: 'Wert',
 	schemaKindAttribute: 'Attribut',
+	schemaKindChildren: 'Kind-Datensätze',
+	schemaChildrenHint: 'Kind-Datensätze verschachteln die Datensätze einer anderen Tabelle, die per Fremdschlüssel auf diese zeigen — ein Eintrag je Datensatz, geformt von den Knoten darunter (oder, ohne solche, von den Spalten jener Tabelle). Die Datei wird dann geschrieben, sobald diese Tabellen erzeugt sind.',
+	schemaChildrenTableLabel: 'Tabelle, deren Datensätze verschachtelt werden',
+	schemaChildrenTableEmptyOption: '— Tabelle —',
+	schemaChildrenNoTables: '— keine Tabelle zeigt hierher —',
+	schemaChildrenTableRequiredError: 'Bitte die Tabelle wählen, deren Datensätze hier verschachtelt werden. Infrage kommen nur Tabellen mit einem Fremdschlüssel auf diese.',
+	schemaChildrenTableNotFoundError: 'Diese Tabelle wurde nicht gefunden, oder sie hat keinen Fremdschlüssel mehr auf diese.',
+	schemaChildrenViaLabel: 'Fremdschlüssel-Spalte, die die Datensätze verbindet',
+	schemaChildrenViaEmptyOption: '— verbunden über —',
+	schemaChildrenViaRequiredError: 'Bitte die Fremdschlüssel-Spalte wählen, über die die Datensätze zu diesem gehören.',
 	schemaValueTypeAuto: 'Automatisch',
 	schemaValueTypeString: 'Text',
 	schemaValueTypeNumber: 'Zahl',

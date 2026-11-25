@@ -5,7 +5,8 @@
  * in a project and of the preview's table set. Deliberately vscode-free.
  */
 
-import { Table, logicalTableName } from './model';
+import { Table, embeddedTables, logicalTableName } from './model';
+import { isCustomFormat } from '../filegen/model';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { ownForeignKeysOf, referenceContext } from '../generator/types';
 
@@ -49,6 +50,27 @@ function collectRefLabels(table: Table, ownLabel: string, byId: Map<string, Gene
 		}
 	}
 	return targets;
+}
+
+/**
+ * The tables whose records a table's file nests (the `children` nodes of the
+ * target structure its file type writes). A custom file generator may write
+ * either structure, so both count for it.
+ *
+ * These are no references in the sense of collectRefLabels: the nested table
+ * points at this one, not the other way round, so they play no part in the
+ * order of generation or in the cycle check — a parent that nests its
+ * children is no cycle. They only have to be there when the file is written.
+ */
+export function nestedTableLabels(table: Table): string[] {
+	const format = (table.output.format || 'csv').trim().toLowerCase();
+	if (format === 'json') {
+		return embeddedTables(table.output.json.nodes);
+	}
+	if (format === 'xml') {
+		return embeddedTables(table.output.xml.nodes);
+	}
+	return isCustomFormat(format) ? [...new Set([...embeddedTables(table.output.json.nodes), ...embeddedTables(table.output.xml.nodes)])] : [];
 }
 
 /**
@@ -99,9 +121,11 @@ export function buildRequiredEdges(entries: TableSource[], generators: Generator
 		}
 		const ownLabel = (logicalTableName(entry.table) || entry.relativePath);
 		const targets: string[] = [];
-		for (const label of collectRefLabels(entry.table, ownLabel, byId)) {
+		// What the table reads, and what its file nests: both have to be part
+		// of a run, though only the first decides the order of generation.
+		for (const label of new Set([...collectRefLabels(entry.table, ownLabel, byId), ...nestedTableLabels(entry.table)])) {
 			const target = byLabel.get(label);
-			if (target) {
+			if (target && target.relativePath !== entry.relativePath) {
 				targets.push(target.relativePath);
 			}
 		}

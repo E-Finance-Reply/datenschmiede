@@ -6,7 +6,6 @@ import {
 	logicalTableName,
 	outgoingFkColumn,
 	parseNullPercent,
-	walkStructure,
 } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, generatorsById } from '../generator/base';
@@ -61,6 +60,10 @@ export type OutputIssueKind =
 	| 'output-node-unnamed'
 	| 'output-mapping-missing'
 	| 'output-mapping-column-not-found'
+	/** A `children` node without a table, with a table that is not there, or with a link that is no foreign key to the enclosing table. */
+	| 'output-children-table-missing'
+	| 'output-children-table-not-found'
+	| 'output-children-via-invalid'
 	| 'output-field-width'
 	| 'output-field-column-missing'
 	| 'output-field-column-not-found'
@@ -306,7 +309,7 @@ export function validateTable(
 		});
 	}
 
-	issues.push(...validateOutputStructure(table, knownFileGenerators));
+	issues.push(...validateOutputStructure(table, knownFileGenerators, knownTables));
 
 	return issues;
 }
@@ -348,10 +351,12 @@ function validateNullShare(column: Column, columnIndex: number, isDrivingFk: boo
  * Only runs for the file type actually selected; a structure left over from a
  * different file type is not written and therefore not reported.
  */
-function validateOutputStructure(table: Table, knownFileGenerators: string[] = []): Issue[] {
+function validateOutputStructure(table: Table, knownFileGenerators: string[] = [], knownTables: KnownTableRef[] = []): Issue[] {
 	const rawFormat = (table.output.format || 'csv').trim();
 	const format = rawFormat.toLowerCase();
 	const ownColumns = new Set(table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0));
+	const ownLabel = logicalTableName(table);
+	const ownForeignKeys = ownForeignKeysOf(table.columns);
 
 	if (isCustomFormat(rawFormat)) {
 		// A custom file generator writes the file itself; the only thing to
@@ -397,25 +402,52 @@ function validateOutputStructure(table: Table, knownFileGenerators: string[] = [
 	}
 
 	const issues: Issue[] = [];
-	walkStructure(nodes, (node, path) => {
-		const nodePath = path.join('.');
-		const base = { columnIndex: OUTPUT_ISSUE_INDEX, columnName: '', nodePath, warning: true } as const;
-		if (!node.name.trim()) {
-			issues.push({ ...base, kind: 'output-node-unnamed' });
+	/**
+	 * Checks the nodes of one level against the table their leaves read from:
+	 * the table itself, or — below a `children` node — the table nested there.
+	 * `columns` is `null` where that table is not known, and nothing can be
+	 * said about its columns.
+	 */
+	const check = (level: StructureNode[], parentPath: string[], label: string, columns: Set<string> | null): void => {
+		for (const node of level) {
+			const path = [...parentPath, node.name];
+			const base = { columnIndex: OUTPUT_ISSUE_INDEX, columnName: '', nodePath: path.join('.'), warning: true } as const;
+			if (!node.name.trim()) {
+				issues.push({ ...base, kind: 'output-node-unnamed' });
+			}
+			if (node.kind === 'children') {
+				const nested = (node.table ?? '').trim();
+				const via = (node.via ?? '').trim();
+				const known = nested === ownLabel && ownLabel !== '' ? { label: ownLabel, columns: [...ownColumns], foreignKeys: ownForeignKeys } : knownTables.find((item) => item.label === nested);
+				if (!nested) {
+					issues.push({ ...base, kind: 'output-children-table-missing' });
+				} else if (!known) {
+					issues.push({ ...base, kind: 'output-children-table-not-found', detail: nested });
+				} else if (known.foreignKeys && known.foreignKeys[via] !== label) {
+					// The records belong to the one they point at: without a
+					// foreign key to the table of this level there is no telling
+					// which record gets which.
+					issues.push({ ...base, kind: 'output-children-via-invalid', detail: via ? `${nested}.${via}` : nested });
+				}
+				check(node.children, path, nested, known ? new Set(known.columns) : null);
+				continue;
+			}
+			if (node.kind === 'object' || node.kind === 'array') {
+				check(node.children, path, label, columns);
+				continue;
+			}
+			if (node.sourceKind !== 'column') {
+				continue;
+			}
+			const source = node.source.trim();
+			if (!source) {
+				issues.push({ ...base, kind: 'output-mapping-missing' });
+			} else if (columns && !columns.has(source)) {
+				issues.push({ ...base, kind: 'output-mapping-column-not-found', detail: source });
+			}
 		}
-		if (node.kind !== 'value' && node.kind !== 'attribute') {
-			return;
-		}
-		if (node.sourceKind !== 'column') {
-			return;
-		}
-		const source = node.source.trim();
-		if (!source) {
-			issues.push({ ...base, kind: 'output-mapping-missing' });
-		} else if (!ownColumns.has(source)) {
-			issues.push({ ...base, kind: 'output-mapping-column-not-found', detail: source });
-		}
-	});
+	};
+	check(nodes, [], ownLabel, ownColumns);
 	return issues;
 }
 
