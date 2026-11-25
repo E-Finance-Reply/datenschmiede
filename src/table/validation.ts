@@ -279,7 +279,7 @@ export function validateTable(
  * Only runs for the file type actually selected; a structure left over from a
  * different file type is not written and therefore not reported.
  */
-export function validateOutputStructure(table: Table, knownFileGenerators: string[] = []): Issue[] {
+function validateOutputStructure(table: Table, knownFileGenerators: string[] = []): Issue[] {
 	const rawFormat = (table.output.format || 'csv').trim();
 	const format = rawFormat.toLowerCase();
 	const ownColumns = new Set(table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0));

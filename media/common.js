@@ -1128,10 +1128,7 @@
 		el,
 		bindText,
 		debounce,
-		autoGrowCellTextarea,
-		renderMarkdown,
 		markdownToPlainText,
-		bindMarkdownLinks,
 		keepTabScroll,
 		renderMarkdownText,
 		renderMarkdownField,
@@ -1139,7 +1136,6 @@
 		renderLabeledMarkdownField,
 		renderErrorState,
 		variableLabel,
-		isEditing,
 		createDeferredRenderer,
 		updateFieldError,
 		formatDateTime,
@@ -1151,7 +1147,6 @@
 		attachColumnResizeHandle,
 		fixColumnWidths,
 		showFloatingMenu,
-		dismissFloatingMenu,
 		renderTagField,
 	};
 })();

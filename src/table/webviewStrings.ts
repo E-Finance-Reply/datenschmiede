@@ -54,12 +54,7 @@ export interface WebviewStrings {
 	hideColumnLabel: string;
 	unhideColumnLabel: string;
 
-	fkTableLabel: string;
-	fkTableEmptyOption: string;
-	fkTableNotFoundSuffix: string;
-	fkColumnLabel: string;
 	fkColumnEmptyOption: string;
-	fkColumnNotFoundSuffix: string;
 	/** Picker dialog for the referenced table and column (opened by the FK checkbox / the pencil). */
 	fkPickerTitle: string;
 	fkPickerSearchPlaceholder: string;
@@ -135,7 +130,6 @@ export interface WebviewStrings {
 	csvDateFormatLabel: string;
 	csvDatetimeFormatLabel: string;
 	csvIncludeHeaderLabel: string;
-	csvEncodingLabel: string;
 
 	/** Excel (.xlsx) settings. */
 	outputXlsxSectionLabel: string;
@@ -295,12 +289,7 @@ const en: WebviewStrings = {
 	hideColumnLabel: 'Exclude column from output file (values are still generated)',
 	unhideColumnLabel: 'Include column in output file',
 
-	fkTableLabel: 'Referenced table',
-	fkTableEmptyOption: '— select table —',
-	fkTableNotFoundSuffix: ' (not found)',
-	fkColumnLabel: 'Referenced column',
 	fkColumnEmptyOption: '— select column —',
-	fkColumnNotFoundSuffix: ' (not found)',
 	fkPickerTitle: 'Referenced table and column',
 	fkPickerSearchPlaceholder: 'Search table or column…',
 	fkPickerHint: 'Pick the column this foreign key points at. Type to filter; the tree groups tables by their schema.',
@@ -370,7 +359,6 @@ const en: WebviewStrings = {
 	csvDateFormatLabel: 'Date format',
 	csvDatetimeFormatLabel: 'Timestamp format',
 	csvIncludeHeaderLabel: 'Write header row',
-	csvEncodingLabel: 'Encoding',
 
 	outputXlsxSectionLabel: 'Excel settings',
 	xlsxSheetNameLabel: 'Sheet name',
@@ -523,12 +511,7 @@ const de: WebviewStrings = {
 	hideColumnLabel: 'Spalte nicht in die Ausgabedatei schreiben (Werte werden trotzdem generiert)',
 	unhideColumnLabel: 'Spalte in die Ausgabedatei aufnehmen',
 
-	fkTableLabel: 'Referenzierte Tabelle',
-	fkTableEmptyOption: '— Tabelle wählen —',
-	fkTableNotFoundSuffix: ' (nicht gefunden)',
-	fkColumnLabel: 'Referenzierte Spalte',
 	fkColumnEmptyOption: '— Spalte wählen —',
-	fkColumnNotFoundSuffix: ' (nicht gefunden)',
 	fkPickerTitle: 'Referenzierte Tabelle und Spalte',
 	fkPickerSearchPlaceholder: 'Tabelle oder Spalte suchen…',
 	fkPickerHint:
@@ -600,7 +583,6 @@ const de: WebviewStrings = {
 	csvDateFormatLabel: 'Datumsformat',
 	csvDatetimeFormatLabel: 'Zeitstempelformat',
 	csvIncludeHeaderLabel: 'Kopfzeile schreiben',
-	csvEncodingLabel: 'Encoding',
 
 	outputXlsxSectionLabel: 'Excel-Einstellungen',
 	xlsxSheetNameLabel: 'Blattname',

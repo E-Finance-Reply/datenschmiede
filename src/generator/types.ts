@@ -25,8 +25,6 @@ import { COLUMN_TYPES } from '../table/model';
  */
 export const PARAMETER_TYPES = [...COLUMN_TYPES, 'lookup', 'table', 'column', 'own_column'] as const;
 
-export type ParameterType = (typeof PARAMETER_TYPES)[number];
-
 /** One parameter of a generator (name, data type, description — its value is set per column in the table editor). */
 export interface GeneratorParameter {
 	name: string;

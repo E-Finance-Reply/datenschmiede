@@ -23,7 +23,7 @@ import { ParseError } from '../tomlUtil';
  */
 
 /** Name of the fixed weight column in the CSV header. */
-export const WEIGHT_COLUMN = 'weight';
+const WEIGHT_COLUMN = 'weight';
 
 /** A raw CSV record together with its 0-based start line in the text (for diagnostics). */
 interface CsvRecord {

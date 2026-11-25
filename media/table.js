@@ -3138,7 +3138,7 @@
 			}
 			previewRunning = true;
 			refreshPreviewButton();
-			vscode.postMessage({ type: 'preview', mode: 'grid' });
+			vscode.postMessage({ type: 'preview' });
 		});
 		previewButton = btn;
 		refreshPreviewButton();
@@ -3160,13 +3160,13 @@
 	let closePreviewDialog = null;
 
 	/**
-	 * Zeigt das Vorschau-Ergebnis als Tabelle im Dialog (gleiches Modal-Muster
-	 * wie der Parameter-Dialog).
+	 * Shows the preview result as a table in a dialog (the same modal pattern as
+	 * the parameter dialog).
 	 * @param {string[]} columns
 	 * @param {string[][]} rows
 	 */
 	function showPreviewDialog(columns, rows) {
-		const { body } = openPreviewShell('table', strings.previewDialogTitle.replace('{0}', String(rows.length)));
+		const body = openPreviewShell('table', strings.previewDialogTitle.replace('{0}', String(rows.length)));
 
 		const wrap = el('div', { className: 'columns-table-wrap preview-table-wrap' });
 		const table = el('table', { className: 'columns-table preview-table' });
@@ -3193,9 +3193,8 @@
 	}
 
 	/**
-	 * Modal shell shared by the preview dialogs (title row with a close button,
-	 * Escape/click-outside handling) — returns the dialog, the content area to
-	 * fill and the close function.
+	 * Modal shell of the preview dialog (title row with a close button,
+	 * Escape/click-outside handling) — returns the content area to fill.
 	 * @param {string} icon
 	 * @param {string} title
 	 */
@@ -3247,7 +3246,7 @@
 			document.removeEventListener('keydown', onKeyDown, true);
 			overlay.remove();
 		};
-		return { dialog, body, close: () => closePreviewDialog && closePreviewDialog() };
+		return body;
 	}
 
 	function addColumn() {

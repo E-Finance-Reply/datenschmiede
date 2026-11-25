@@ -28,5 +28,3 @@ export const BUILTIN_GENERATORS: readonly GeneratorBase[] = [
 export function findBuiltinGenerator(id: string): GeneratorBase | undefined {
 	return BUILTIN_GENERATORS.find((generator) => generator.id === id);
 }
-
-export { foreignKeyGenerator };

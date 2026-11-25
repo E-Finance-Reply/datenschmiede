@@ -24,8 +24,6 @@ export const COLUMN_TYPES = [
 	'json',
 ] as const;
 
-export type ColumnType = (typeof COLUMN_TYPES)[number];
-
 /** A single column of a table definition. */
 export interface Column {
 	name: string;
@@ -62,8 +60,6 @@ export interface Column {
  * `format = "custom:<name>"` (see filegen/model.ts).
  */
 export const OUTPUT_FORMATS = ['csv', 'xlsx', 'json', 'xml', 'fixed', 'temp'] as const;
-
-export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
 /** File extension per format — "fixed" writes .txt, "temp" writes nothing at all. */
 const OUTPUT_EXTENSIONS: Record<string, string> = {
@@ -330,17 +326,6 @@ export function fixedFieldsFromColumns(columns: Column[]): FixedField[] {
 		.map((column) => createFixedField(column.name.trim()));
 }
 
-/** Start offset (0-based) of every field, derived from the widths before it. */
-export function fixedFieldOffsets(fields: FixedField[]): number[] {
-	const offsets: number[] = [];
-	let position = 0;
-	for (const field of fields) {
-		offsets.push(position);
-		position += Math.max(0, Math.trunc(field.width));
-	}
-	return offsets;
-}
-
 /** Total record length of a fixed-length layout. */
 export function fixedRecordLength(fields: FixedField[]): number {
 	return fields.reduce((total, field) => total + Math.max(0, Math.trunc(field.width)), 0);
@@ -465,18 +450,4 @@ export function logicalTableName(table: Table): string {
 	}
 	const schema = table.schema.trim();
 	return schema ? `${schema}.${name}` : name;
-}
-
-/** Creates a blank column with the default data type. */
-export function createEmptyColumn(): Column {
-	return {
-		name: '',
-		type: 'string',
-		pk: false,
-		fk: false,
-		fkTable: '',
-		fkColumn: '',
-		description: '',
-		hidden: false,
-	};
 }

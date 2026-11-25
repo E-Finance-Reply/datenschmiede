@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
  * the obvious alternative, would count as unsaved and ask "Do you want to save
  * the changes?" every single time such a throwaway preview is closed.
  */
-export const PREVIEW_SCHEME = 'datenschmiede-preview';
+const PREVIEW_SCHEME = 'datenschmiede-preview';
 
 /**
  * Contents of the open previews, keyed by URI. A preview stays until it is

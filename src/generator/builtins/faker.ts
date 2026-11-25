@@ -8,7 +8,7 @@ import { GeneratorBase } from '../base';
  * a missing `faker` package with an understandable message including
  * installation instructions.
  */
-export const FAKER_PROVIDERS = [
+const FAKER_PROVIDERS = [
 	'name',
 	'first_name',
 	'last_name',
@@ -38,7 +38,7 @@ export const FAKER_PROVIDERS = [
 ] as const;
 
 /** Locales offered for the `locale` parameter. */
-export const FAKER_LOCALES = ['de_DE', 'de_AT', 'de_CH', 'en_US', 'en_GB', 'fr_FR', 'it_IT', 'es_ES', 'nl_NL', 'pl_PL', 'cs_CZ', 'ja_JP'] as const;
+const FAKER_LOCALES = ['de_DE', 'de_AT', 'de_CH', 'en_US', 'en_GB', 'fr_FR', 'it_IT', 'es_ES', 'nl_NL', 'pl_PL', 'cs_CZ', 'ja_JP'] as const;
 
 /** See the module doc comment above. */
 class FakerGenerator extends GeneratorBase {

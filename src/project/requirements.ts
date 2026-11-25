@@ -25,7 +25,7 @@ export type RequirementsCheck =
 	| { kind: 'missing'; file: string; packages: string[] };
 
 /** Absolute path of the configured requirements file, or `null` when none is set. */
-export function requirementsFile(projectUri: vscode.Uri, project: Project): string | null {
+function requirementsFile(projectUri: vscode.Uri, project: Project): string | null {
 	const configured = project.requirements.trim();
 	if (!configured) {
 		return null;

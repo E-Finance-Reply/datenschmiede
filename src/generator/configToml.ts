@@ -36,7 +36,7 @@ class FallbackGenerator extends GeneratorBase {
  * generator/repository.ts), which passes them wherever more than generic
  * behaviour is required.
  */
-export function resolveGeneratorForToml(id: string): GeneratorBase {
+function resolveGeneratorForToml(id: string): GeneratorBase {
 	return findBuiltinGenerator(id) ?? new FallbackGenerator(id);
 }
 

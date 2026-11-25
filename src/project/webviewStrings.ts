@@ -38,8 +38,6 @@ export interface ProjectWebviewStrings {
 	pythonLinkButton: string;
 
 	runButtonLabel: string;
-	/** Title of the card holding the run button and the output folder. */
-	generateSectionTitle: string;
 	/** Time of the last run, `{0}` = formatted timestamp. */
 	generateLastRunText: string;
 	/** Column of the file overview showing the last run's real record count. */
@@ -158,7 +156,6 @@ const en: ProjectWebviewStrings = {
 	pythonLinkButton: 'Select Interpreter…',
 
 	runButtonLabel: 'Generate Test Data',
-	generateSectionTitle: 'Generate test data',
 	generateLastRunText: 'Last run: {0}',
 	outputFilesColLastRun: 'Last run',
 	outputFilesLastRunTitle: '{0} records generated on {1}',
@@ -258,7 +255,6 @@ const de: ProjectWebviewStrings = {
 	pythonLinkButton: 'Interpreter auswählen…',
 
 	runButtonLabel: 'Testdaten generieren',
-	generateSectionTitle: 'Testdaten generieren',
 	generateLastRunText: 'Letzter Lauf: {0}',
 	outputFilesColLastRun: 'Letzter Lauf',
 	outputFilesLastRunTitle: '{0} Datensätze erzeugt am {1}',

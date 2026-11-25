@@ -31,7 +31,7 @@ export class CustomGenerator extends GeneratorBase {
 }
 
 /** `id` of a custom generator derived from its name (`custom:<name>`). */
-export function customGeneratorId(name: string): string {
+function customGeneratorId(name: string): string {
 	return `${CUSTOM_GENERATOR_PREFIX}${name.trim()}`;
 }
 

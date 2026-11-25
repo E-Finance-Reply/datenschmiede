@@ -862,14 +862,6 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 /* Immer sichtbare Grid-Spalten statt einer aufklappbaren Detailzeile;
    nur aktiv (nicht ausgegraut), solange FK für die Zeile angehakt ist. */
 
-.col-ref-table {
-	min-width: 170px;
-}
-
-.col-ref-column {
-	min-width: 150px;
-}
-
 .columns-table .cell-input:disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
@@ -1856,105 +1848,12 @@ body.vscode-high-contrast-light .chart-bar {
 	cursor: pointer;
 }
 
-/* ---------- Generator-Editor (.tdgen): Notebook-Layout ---------- */
-/* Die Oberfläche ist einem Jupyter-Notebook nachempfunden: gestapelte
-   Zellen (Markdown-Kopf, Parameter-Tabelle, Code-Zellen mit fester
-   Signatur und editierbarem Rumpf), siehe media/generator.js. */
-
-.notebook {
-	display: flex;
-	flex-direction: column;
-	gap: 18px;
-	margin-top: 14px;
-}
-
-.notebook-cell {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-}
-
-/* Code-Zellen bekommen etwas mehr Abstand über ihrer Überschrift, damit
-   sich generate / parse_params / display_value klarer voneinander absetzen. */
-.notebook-code-cell {
-	margin-top: 14px;
-}
-
 /* Große Titel-Schrift für das Namensfeld — im Generator-Editor eingeführt
    und von Table-, Projekt- und Lookup-Editor mitgenutzt. */
 .title-input {
 	font-size: 1.25em;
 	font-weight: 600;
 	padding: 8px 10px;
-}
-
-.cell-header h3 {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 0.95em;
-	font-family: var(--vscode-editor-font-family);
-}
-
-.cell-header .hint {
-	margin: 4px 0 0;
-}
-
-.cell-method-icon {
-	color: var(--vscode-symbolIcon-methodForeground, var(--vscode-descriptionForeground));
-}
-
-/* Code-Zelle: Signatur-Kopf (nicht editierbar) + Rumpf-Textarea, optisch
-   ein zusammenhängender Block wie eine Notebook-Codezelle. */
-.code-cell {
-	border: 1px solid var(--card-border);
-	border-radius: var(--radius-md);
-	overflow: hidden;
-	background-color: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background));
-}
-
-.code-cell-required {
-	border-left: 3px solid var(--vscode-focusBorder);
-}
-
-.code-signature {
-	padding: 6px 12px;
-	font-family: var(--vscode-editor-font-family);
-	font-size: var(--vscode-editor-font-size);
-	color: var(--vscode-descriptionForeground);
-	background-color: var(--vscode-keybindingTable-headerBackground, var(--vscode-editorWidget-background));
-	border-bottom: 1px solid var(--card-border);
-	white-space: pre;
-	overflow-x: auto;
-	cursor: not-allowed;
-	-webkit-user-select: none;
-	user-select: none;
-}
-
-.code-body {
-	display: block;
-	width: 100%;
-	min-height: 72px;
-	padding: 8px 12px 8px 28px;
-	border: none;
-	outline: none;
-	resize: none;
-	font-family: var(--vscode-editor-font-family);
-	font-size: var(--vscode-editor-font-size);
-	line-height: 1.5;
-	color: var(--vscode-editor-foreground);
-	background-color: transparent;
-	white-space: pre;
-	overflow-x: auto;
-	tab-size: 4;
-}
-
-.code-body::placeholder {
-	color: var(--vscode-input-placeholderForeground);
-}
-
-.code-cell:focus-within {
-	border-color: var(--vscode-focusBorder);
 }
 
 /* ---------- Projekt-Editor: Ausgabedateien-Übersicht (Übersicht-Tab) ---------- */
@@ -2100,24 +1999,6 @@ body.vscode-high-contrast-light .records-bar {
 	overflow: hidden;
 }
 
-/* JSON-/XML-Dokument-Vorschau: der gerenderte Text genau so, wie ihn der
-   Lauf schreiben würde — bewusst mit Zeilenumbrüchen erhalten (pre) und
-   eigenem Scrollen in beide Richtungen. */
-.document-preview {
-	margin: 0;
-	padding: 10px 12px;
-	max-height: calc(80vh - 150px);
-	overflow: auto;
-	border: 1px solid var(--card-border);
-	border-radius: var(--radius-lg);
-	background-color: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background));
-	font-family: var(--vscode-editor-font-family);
-	font-size: 0.92em;
-	line-height: 1.45;
-	white-space: pre;
-	tab-size: 2;
-}
-
 /* Kopfzeile bleibt beim Scrollen der Vorschau stehen (wie im Spalten-Grid).
    Wichtig: eine OPAKE Hintergrundfarbe statt der Standard-Kopfzeilenfarbe —
    --vscode-keybindingTable-headerBackground ist in vielen Themes
@@ -2152,160 +2033,6 @@ body.vscode-high-contrast-light .records-bar {
 	align-items: center;
 	gap: 8px;
 	margin-top: 4px;
-}
-
-/* ---------- Generator-Editor: Python-Hervorhebung + Zellen-Testlauf ---------- */
-
-/* Kopfzeile einer Code-Zelle: Titel links, Run-Knopf rechts (immer sichtbar). */
-.cell-header-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-
-.cell-run-btn {
-	opacity: 1;
-	color: var(--vscode-testing-runAction, var(--vscode-icon-foreground));
-}
-
-/* Hervorhebungs-Overlay: ein <pre> mit exakt derselben Metrik (Font,
-   Padding, Zeilenhöhe, Tab-Breite) liegt HINTER der Textarea; deren Text
-   ist transparent, nur der Cursor bleibt sichtbar — der Klassiker für
-   Syntax-Highlighting ohne echten Editor. Beide scrollen synchron
-   (siehe refreshHighlight in generator.js). */
-.code-editor-wrap {
-	position: relative;
-}
-
-.code-highlight {
-	position: absolute;
-	inset: 0;
-	margin: 0;
-	padding: 8px 12px 8px 28px;
-	font-family: var(--vscode-editor-font-family);
-	font-size: var(--vscode-editor-font-size);
-	line-height: 1.5;
-	white-space: pre;
-	overflow: hidden;
-	tab-size: 4;
-	color: var(--vscode-editor-foreground);
-	pointer-events: none;
-}
-
-.code-editor-wrap .code-body {
-	position: relative;
-	color: transparent;
-	caret-color: var(--vscode-editor-foreground);
-	background-color: transparent;
-}
-
-/* Platzhaltertext und Auswahl bleiben sichtbar, obwohl der Text transparent ist. */
-.code-editor-wrap .code-body::placeholder {
-	color: var(--vscode-input-placeholderForeground);
-}
-
-.code-editor-wrap .code-body::selection {
-	background-color: var(--vscode-editor-selectionBackground, rgba(38, 79, 120, 0.5));
-	color: transparent;
-}
-
-/* Auch die feste Signatur-Zeile wird hervorgehoben (siehe renderCodeCell). */
-.code-signature .py-kw,
-.code-signature .py-fn {
-	font-weight: 600;
-}
-
-/* Token-Farben, angelehnt an VS Codes Dark+-/Light+-Standardthemes —
-   Webviews haben keinen Zugriff auf die echten TextMate-Token-Farben,
-   daher feste Werte je Theme-Helligkeit (wie .chart-bar in lookup.css). */
-.py-kw {
-	color: #c586c0;
-}
-.py-str {
-	color: #ce9178;
-}
-.py-com {
-	color: #6a9955;
-}
-.py-num {
-	color: #b5cea8;
-}
-.py-fn {
-	color: #dcdcaa;
-}
-.py-blt {
-	color: #4ec9b0;
-}
-.py-dec {
-	color: #dcdcaa;
-}
-
-body.vscode-light .py-kw,
-body.vscode-high-contrast-light .py-kw {
-	color: #af00db;
-}
-body.vscode-light .py-str,
-body.vscode-high-contrast-light .py-str {
-	color: #a31515;
-}
-body.vscode-light .py-com,
-body.vscode-high-contrast-light .py-com {
-	color: #008000;
-}
-body.vscode-light .py-num,
-body.vscode-high-contrast-light .py-num {
-	color: #098658;
-}
-body.vscode-light .py-fn,
-body.vscode-high-contrast-light .py-fn {
-	color: #795e26;
-}
-body.vscode-light .py-blt,
-body.vscode-high-contrast-light .py-blt {
-	color: #267f99;
-}
-body.vscode-light .py-dec,
-body.vscode-high-contrast-light .py-dec {
-	color: #795e26;
-}
-
-/* Ergebnis-Ausgabe eines Zellen-Testlaufs unter der Code-Zelle —
-   Notebook-artig: monospaced, dezent abgesetzt, bei Fehlern rot. */
-.cell-output {
-	margin-top: 6px;
-	border: 1px solid var(--card-border);
-	border-left: 3px solid var(--vscode-descriptionForeground);
-	border-radius: var(--radius-md);
-	padding: 8px 12px;
-	max-height: 260px;
-	overflow: auto;
-	font-family: var(--vscode-editor-font-family);
-	font-size: var(--vscode-editor-font-size);
-	line-height: 1.5;
-	background-color: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background));
-}
-
-.cell-output-error {
-	border-left-color: var(--vscode-errorForeground);
-	color: var(--vscode-errorForeground);
-}
-
-.cell-output-line {
-	white-space: pre-wrap;
-	word-break: break-word;
-}
-
-.cell-output-empty {
-	color: var(--vscode-descriptionForeground);
-	font-style: italic;
-}
-
-.cell-output-traceback {
-	margin: 6px 0 0;
-	white-space: pre-wrap;
-	word-break: break-word;
-	color: var(--vscode-descriptionForeground);
 }
 
 /* ---------- Projekt-Editor: ER-Diagramm (Diagramm-Tab) ---------- */

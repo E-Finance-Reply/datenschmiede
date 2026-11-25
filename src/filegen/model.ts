@@ -52,7 +52,7 @@ export interface FileGeneratorCode {
 export const WRITE_SIGNATURE = 'def write(df, ctx) -> "str | bytes":';
 
 /** Default body of a freshly created .filegen — a working CSV writer with the ctx API in comments. */
-export const DEFAULT_WRITE_BODY = [
+const DEFAULT_WRITE_BODY = [
 	'# df: the finished records as a pandas DataFrame (hidden columns already dropped,',
 	'#     dates/timestamps already formatted as text).',
 	'# Return the file contents as str — or as bytes for a binary format.',
@@ -75,7 +75,7 @@ export const DEFAULT_WRITE_BODY = [
 ].join('\n');
 
 /** Default content of the scratch cell — a tiny frame to try `write` against. */
-export const DEFAULT_SCRATCH = [
+const DEFAULT_SCRATCH = [
 	'# Test values for the write cell below — adjust and execute, then run write(df, ctx).',
 	'import pandas as pd',
 	'',
@@ -94,7 +94,7 @@ export function createEmptyFileGeneratorFile(name = ''): FileGeneratorFile {
 }
 
 /** Prefix of the `format` value a table uses to point at a file generator. */
-export const CUSTOM_FORMAT_PREFIX = 'custom:';
+const CUSTOM_FORMAT_PREFIX = 'custom:';
 
 /** `true` when a table's output format refers to a custom file generator. */
 export function isCustomFormat(format: string): boolean {

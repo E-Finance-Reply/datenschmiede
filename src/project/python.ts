@@ -20,7 +20,7 @@ let cachedApi: Promise<PythonExtension | undefined> | undefined;
  * instead of throwing if the extension could not be activated — callers show a
  * suitable message themselves in that case.
  */
-export function getPythonApi(): Promise<PythonExtension | undefined> {
+function getPythonApi(): Promise<PythonExtension | undefined> {
 	if (!cachedApi) {
 		cachedApi = PythonExtension.api()
 			.then(async (api) => {

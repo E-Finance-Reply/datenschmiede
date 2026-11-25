@@ -144,7 +144,7 @@ function pyString(value: string): string {
 }
 
 /** Builds the canonical parameters() body from the declarative `[[parameters]]` blocks. */
-export function parametersBodyFromList(parameters: GeneratorParameter[]): string {
+function parametersBodyFromList(parameters: GeneratorParameter[]): string {
 	if (parameters.length === 0) {
 		return [
 			'# One dict per parameter: name, type (a column type or lookup / table / column / own_column),',
@@ -215,7 +215,7 @@ export function parametersFromBody(body: string): GeneratorParameter[] | null {
 }
 
 /** Default content of the scratch cell: test values for every declared parameter. */
-export function defaultScratch(parameters: GeneratorParameter[]): string {
+function defaultScratch(parameters: GeneratorParameter[]): string {
 	const entries = parameters
 		.filter((p) => p.name.trim())
 		.map((p) => `    ${pyString(p.name.trim())}: ${pyString(p.choices?.[0] ?? '')},`);

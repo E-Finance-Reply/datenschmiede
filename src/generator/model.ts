@@ -66,7 +66,7 @@ export const VALIDATE_SIGNATURE = 'def validate(params: dict[str, str]) -> "list
  * comments so the notebook editor surfaces the most important capabilities (the
  * ctx API, typical patterns) right inside the code cells.
  */
-export const DEFAULT_GENERATE_BODY = [
+const DEFAULT_GENERATE_BODY = [
 	'# params: parameter values (see parse_params), n: number of records to generate',
 	'# ctx.rng: numpy Generator, ctx.pd/ctx.np: pandas/numpy, ctx.faker(locale): Faker',
 	'# Examples:',
@@ -78,21 +78,21 @@ export const DEFAULT_GENERATE_BODY = [
 	'return ctx.pd.Series(ctx.rng.integers(0, 100, size=n))',
 ].join('\n');
 
-export const DEFAULT_PARSE_PARAMS_BODY = [
+const DEFAULT_PARSE_PARAMS_BODY = [
 	'# All parameter values arrive as strings — convert them here if needed.',
 	'# Example:',
 	'#   return {**params, "digits": int(params.get("digits", "") or 6)}',
 	'return params',
 ].join('\n');
 
-export const DEFAULT_DISPLAY_VALUE_BODY = [
+const DEFAULT_DISPLAY_VALUE_BODY = [
 	'# One-line summary of a configuration for the table editor, run log and preview.',
 	'# Example:',
 	'#   return f"{params.get(\'prefix\', \'?\')}-000001…"',
 	'return ", ".join(f"{k}: {v}" for k, v in params.items() if v)',
 ].join('\n');
 
-export const DEFAULT_VALIDATE_BODY = [
+const DEFAULT_VALIDATE_BODY = [
 	'# Return a list of warning texts for the current parameter values (empty = ok).',
 	'# Example:',
 	'#   if not (params.get("prefix") or "").strip():',
@@ -115,9 +115,4 @@ export function createEmptyGeneratorFile(name = ''): GeneratorFile {
 			scratch: '',
 		},
 	};
-}
-
-/** Creates a blank parameter with the default data type. */
-export function createEmptyParameter(): GeneratorParameter {
-	return { name: '', type: 'string', description: '' };
 }
