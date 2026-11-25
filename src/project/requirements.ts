@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { Project } from './model';
+import { inlineScriptCwd } from './python';
 import { createStreamDecoder, pythonEnv } from '../encoding';
 import { log } from '../outputChannel';
 
@@ -43,6 +44,7 @@ export function requirementsFile(projectUri: vscode.Uri, project: Project): stri
  * fail with ModuleNotFoundError.
  */
 export async function checkRequirements(
+	context: vscode.ExtensionContext,
 	pythonPath: string,
 	projectUri: vscode.Uri,
 	project: Project,
@@ -80,7 +82,7 @@ export async function checkRequirements(
 	].join('\n');
 
 	const missing = await new Promise<string[]>((resolve) => {
-		const child = spawn(pythonPath, ['-c', script, file], { env: pythonEnv() });
+		const child = spawn(pythonPath, ['-c', script, file], { env: pythonEnv(), cwd: inlineScriptCwd(context) });
 		const decode = createStreamDecoder();
 		let stdout = '';
 		child.stdout.on('data', (chunk: Buffer) => {

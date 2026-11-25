@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { spawn } from 'child_process';
 import { ParseError } from './tomlUtil';
 import { createStreamDecoder, pythonEnv } from './encoding';
-import { resolveAnyInterpreter } from './project/python';
+import { inlineScriptCwd, resolveAnyInterpreter } from './project/python';
 import { ColumnLineInfo, findColumnLineInfo, findOutputLine, findTableNameLine } from './table/toml';
 import { validateTable, findTableCycle, findColumnCycle, Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { TableEntry, buildTableRefEdges, toTableOptions } from './table/repository';
@@ -55,8 +55,8 @@ interface PythonCheckResult {
  * in open editors to closing an editor.
  */
 export class WorkspaceDiagnostics implements vscode.Disposable {
-	public static register(_context: vscode.ExtensionContext, index: WorkspaceIndex): vscode.Disposable {
-		return new WorkspaceDiagnostics(index);
+	public static register(context: vscode.ExtensionContext, index: WorkspaceIndex): vscode.Disposable {
+		return new WorkspaceDiagnostics(context, index);
 	}
 
 	private readonly collection = vscode.languages.createDiagnosticCollection('datenschmiede');
@@ -65,7 +65,10 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 	private refreshing = false;
 	private refreshQueued = false;
 
-	constructor(private readonly index: WorkspaceIndex) {
+	constructor(
+		private readonly context: vscode.ExtensionContext,
+		private readonly index: WorkspaceIndex,
+	) {
 		this.changeSub = index.onDidChange(() => void this.refreshAll());
 		// Initial scan right on activation.
 		void this.refreshAll();
@@ -764,7 +767,7 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		].join('\n');
 
 		return new Promise((resolve) => {
-			const child = spawn(pythonPath, ['-c', script], { env: pythonEnv() });
+			const child = spawn(pythonPath, ['-c', script], { env: pythonEnv(), cwd: inlineScriptCwd(this.context) });
 			const decodeStdout = createStreamDecoder();
 			let stdout = '';
 			let spawnFailed = false;

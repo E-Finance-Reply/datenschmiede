@@ -32,6 +32,19 @@ export function getPythonApi(): Promise<PythonExtension | undefined> {
 	return cachedApi;
 }
 
+/**
+ * Working directory for a Python process that gets its script inline (`-c`).
+ *
+ * In that mode Python puts the working directory first on its module search
+ * path, and a child process inherits the extension host's — on macOS and Linux
+ * the folder VS Code was started from, which with `code .` is the workspace. An
+ * `import json` of the inline script would then run a `json.py` lying there.
+ * The extension's own `python` folder holds nothing but the runtime scripts.
+ */
+export function inlineScriptCwd(context: vscode.ExtensionContext): string {
+	return vscode.Uri.joinPath(context.extensionUri, 'python').fsPath;
+}
+
 /** Whether an environment's version is at least `min` (unknown versions count as too old). */
 function versionAtLeast(version: Environment['version'], min: { major: number; minor: number }): boolean {
 	if (!version || version.major === undefined || version.minor === undefined) {

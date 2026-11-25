@@ -72,7 +72,7 @@ export async function runGenerationCommand(context: vscode.ExtensionContext, res
 	// Extra packages the project declares (custom generators typically import
 	// them) — missing ones are offered for installation and stop the run, since
 	// generation would only fail with ModuleNotFoundError.
-	const requirements = await checkRequirements(pythonStatus.path, uri, project);
+	const requirements = await checkRequirements(context, pythonStatus.path, uri, project);
 	if (!(await reportRequirements(requirements, pythonStatus.path))) {
 		return;
 	}
