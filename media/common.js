@@ -19,6 +19,12 @@
 		const e = document.createElement(tag);
 		if (opts && opts.className) {
 			e.className = opts.className;
+			// A codicon draws its glyph as generated content, which would end up
+			// in the accessible name of the button it sits in ("\uEB2C Preview").
+			// The text beside it or the button's aria-label says what it is.
+			if (/(^|\s)codicon(\s|$)/.test(opts.className)) {
+				e.setAttribute('aria-hidden', 'true');
+			}
 		}
 		if (opts && opts.text !== undefined) {
 			e.textContent = opts.text;
