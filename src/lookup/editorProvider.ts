@@ -53,10 +53,11 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 		};
 		webviewPanel.webview.html = this.getHtml(webviewPanel.webview);
 
-		// A counter rather than a simple flag for self-initiated WorkspaceEdits —
-		// see table/editorProvider.ts for the detailed rationale (overlapping
-		// edits would otherwise replace the webview state mid-edit and lose
-		// follow-up input).
+		// Self-initiated WorkspaceEdits are counted, so that the change events
+		// they cause are not taken for external changes (a simple flag would lose
+		// track of overlapping edits). The table editor compares texts instead
+		// (see table/editorProvider.ts): VS Code may merge or split the events of
+		// overlapping edits, and a count then drifts.
 		let selfEditsPending = 0;
 		/** Most recent self-initiated document text — the comparison base while edits are in flight. */
 		let lastQueuedText: string | null = null;
