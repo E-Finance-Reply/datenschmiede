@@ -113,10 +113,6 @@
 	"Preview File": "Datei-Vorschau",
 	"Select the table to preview": "Tabelle für die Vorschau auswählen",
 	"Open": "Öffnen",
-	"No test data projects in this workspace.": "Keine Testdaten-Projekte in diesem Workspace.",
-	"No lookup lists in this workspace.": "Keine Nachschlagelisten in diesem Workspace.",
-	"No table definitions in this workspace.": "Keine Tabellendefinitionen in diesem Workspace.",
-	"No generators in this workspace.": "Keine Generatoren in diesem Workspace.",
 	"No table matches the filter.": "Keine Tabelle passt zum Filter.",
 	"Filter Schema": "Schema filtern",
 	"Show only schemas and tables containing this text.": "Nur Schemas und Tabellen anzeigen, die diesen Text enthalten.",
@@ -144,5 +140,9 @@
 	"This file generator has no name — no table can select it as its file type without one.": "Dieser Dateigenerator hat keinen Namen — ohne ihn kann keine Tabelle ihn als Dateityp wählen.",
 	"Unknown structure \"{0}\" — use \"none\", \"json\" or \"xml\". It is treated as \"none\".": "Unbekannte Struktur „{0}“ — „none“, „json“ oder „xml“ angeben. Sie wird wie „none“ behandelt.",
 	"The file extension \"{0}\" holds characters a file name cannot have — a run replaces them.": "Die Dateiendung „{0}“ enthält Zeichen, die ein Dateiname nicht haben kann — ein Lauf ersetzt sie.",
-	"The write method has no code — every table using this file generator gets an empty file.": "Die write-Methode hat keinen Code — jede Tabelle mit diesem Dateigenerator bekommt eine leere Datei."
+	"The write method has no code — every table using this file generator gets an empty file.": "Die write-Methode hat keinen Code — jede Tabelle mit diesem Dateigenerator bekommt eine leere Datei.",
+	"Workspace folder": "Workspace-Ordner",
+	"Choose another folder…": "Anderen Ordner wählen…",
+	"Folder for the new file": "Ordner für die neue Datei",
+	"Select Folder": "Ordner auswählen"
 }

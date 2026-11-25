@@ -30,14 +30,26 @@ verschoben werden, ohne Referenzen zu brechen; wird dagegen ein *Name*
 geändert oder eine Datei gelöscht, melden alle betroffenen Stellen das als
 Problem (siehe unten).
 
-Die Befehle zum Anlegen stehen in der Befehlspalette und im Kontextmenü des
-Explorers unter **Datenschmiede**. Die eigene **Seitenleiste** (Symbol
-„Datenschmiede“ in der Aktivitätsleiste) zeigt alle Dateien des Workspace in
-vier Ansichten — **Projekte**, **Schema** (die Tabellen als Baum ihrer
-Namensräume, über **„Schema filtern…“** eingrenzbar), **Nachschlagelisten**
-und **Generatoren** (Spalten- und Dateigeneratoren) —, jeweils unter dem Namen
-aus der Datei: der Tooltip zeigt die Beschreibung, ein Klick öffnet den
-Editor.
+Die Befehle zum Anlegen stehen in der Befehlspalette, im Kontextmenü des
+Explorers unter **Datenschmiede** und als **+** in der Titelzeile jeder
+Ansicht der Seitenleiste. Aus dem Explorer heraus landet die neue Datei im
+angeklickten Ordner; sonst fragt der Befehl nach dem Ordner und schlägt
+zuerst die vor, in denen schon Dateien dieser Art liegen (gibt es nur einen
+Ort, entfällt die Frage).
+
+Die eigene **Seitenleiste** (Symbol „Datenschmiede“ in der Aktivitätsleiste)
+zeigt alle Dateien des Workspace in vier Ansichten — **Projekte**, **Schema**
+(die Tabellen als Baum ihrer Namensräume, über **„Schema filtern…“**
+eingrenzbar), **Nachschlagelisten** und **Generatoren** (Spalten- und
+Dateigeneratoren) —, jeweils unter dem Namen aus der Datei: der Tooltip zeigt
+die Beschreibung, ein Klick öffnet den Editor. Ein Projekt lässt sich direkt
+aus seiner Zeile **erzeugen**, eine Tabelle als **Vorschau** öffnen (Symbol in
+der Zeile oder Kontextmenü); das Kontextmenü jeder Datei bietet außerdem
+**„Als Text öffnen“** (die TOML-Datei statt des Editors) und **„Im Explorer
+anzeigen“**. Dieselben beiden Aktionen stehen im Explorer unter
+**Datenschmiede**: „Testdaten generieren“ auf einer `.tdproject`,
+„Datei-Vorschau“ auf einer `.td`. Eine leere Ansicht sagt, wofür sie da ist, und bietet das
+Anlegen der ersten Datei an.
 
 ## Installation
 

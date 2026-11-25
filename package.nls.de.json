@@ -27,5 +27,11 @@
 	"editor.project.displayName": "Projekt-Editor",
 	"editor.lookup.displayName": "Lookup-Editor",
 	"notebook.generator.displayName": "Datenschmiede-Generator",
-	"notebook.filegen.displayName": "Datenschmiede-Dateigenerator"
+	"notebook.filegen.displayName": "Datenschmiede-Dateigenerator",
+	"command.openAsText.title": "Als Text öffnen",
+	"command.revealInExplorer.title": "Im Explorer anzeigen",
+	"viewsWelcome.projects": "Ein Testdatenprojekt bündelt Tabellen mit ihren Datensatzanzahlen und erzeugt die Daten.\n[Neues Testdatenprojekt](command:datenschmiede.newProject)",
+	"viewsWelcome.schema": "Noch keine Tabellendefinitionen in diesem Workspace.\n[Neue Tabelle](command:datenschmiede.newTable)",
+	"viewsWelcome.lookups": "Eine Nachschlageliste hält gewichtete Zeilen zusammengehöriger Werte, etwa ein Land und seine Währung.\n[Neue Nachschlageliste](command:datenschmiede.newLookup)",
+	"viewsWelcome.generators": "Eigene Generatoren in Python: für die Werte einer Spalte oder für eine ganze Datei.\n[Neuer Generator](command:datenschmiede.newGenerator)\n[Neuer Dateigenerator](command:datenschmiede.newFileGenerator)"
 }

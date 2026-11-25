@@ -68,6 +68,16 @@ function invalidIcon(): vscode.ThemeIcon {
 	return new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'));
 }
 
+/**
+ * Context value of an entry — what the `view/item/context` menus in
+ * package.json go by. A file that does not parse gets `.invalid` appended: it
+ * can still be opened as text and found in the explorer, but there is nothing
+ * of it to run or to preview.
+ */
+function contextValueOf(kind: string, valid: boolean): string {
+	return valid ? kind : `${kind}.invalid`;
+}
+
 /** One file in a view. */
 interface FileNode {
 	uri: vscode.Uri;
@@ -79,6 +89,8 @@ interface FileNode {
 	valid: boolean;
 	/** Overrides the view's icon — the generator list mixes two kinds of file. */
 	icon?: string;
+	/** Overrides the view's context value (what the entry's menu offers) for the same reason. */
+	contextValue?: string;
 	/** Markdown description from the file, shown rendered in the tooltip. */
 	description?: string;
 }
@@ -131,6 +143,8 @@ abstract class IndexView<T> implements vscode.TreeDataProvider<T> {
 		const snapshot = await this.index.snapshot();
 		this.roots = this.build(snapshot);
 		if (this.view) {
+			// An empty view shows its welcome text (see `viewsWelcome` in
+			// package.json); a message only where there is something to add to it.
 			this.view.message = this.roots.length === 0 ? this.emptyMessage() : undefined;
 		}
 		return this.roots;
@@ -155,7 +169,8 @@ abstract class IndexView<T> implements vscode.TreeDataProvider<T> {
 	protected abstract build(snapshot: WorkspaceSnapshot): T[];
 	/** Children of an already built entry — always available without the index. */
 	protected abstract childrenOf(element: T): T[];
-	protected abstract emptyMessage(): string;
+	/** What to say on top of the welcome text while the view is empty — `undefined` for nothing. */
+	protected abstract emptyMessage(): string | undefined;
 
 	public abstract getTreeItem(element: T): vscode.TreeItem;
 }
@@ -174,7 +189,6 @@ class FlatFileView extends IndexView<FileNode> {
 			/** Base name of the icon pair in `icons/`. */
 			icon: string;
 			contextValue: string;
-			emptyText: string;
 			items: (snapshot: WorkspaceSnapshot) => FileNode[];
 		},
 	) {
@@ -189,8 +203,8 @@ class FlatFileView extends IndexView<FileNode> {
 		return [];
 	}
 
-	protected emptyMessage(): string {
-		return this.config.emptyText;
+	protected emptyMessage(): undefined {
+		return undefined;
 	}
 
 	public getTreeItem(element: FileNode): vscode.TreeItem {
@@ -198,7 +212,7 @@ class FlatFileView extends IndexView<FileNode> {
 		item.resourceUri = element.uri;
 		item.tooltip = tooltipFor(element.path, element.description);
 		item.command = openCommand(element.uri);
-		item.contextValue = this.config.contextValue;
+		item.contextValue = contextValueOf(element.contextValue ?? this.config.contextValue, element.valid);
 		item.iconPath = element.valid ? fileIcon(this.context, element.icon ?? this.config.icon) : invalidIcon();
 		return item;
 	}
@@ -219,10 +233,10 @@ class SchemaView extends IndexView<SchemaNode> {
 		this.nested = true;
 	}
 
-	protected emptyMessage(): string {
-		return this.filter
-			? vscode.l10n.t('No table matches the filter.')
-			: vscode.l10n.t('No table definitions in this workspace.');
+	protected emptyMessage(): string | undefined {
+		// Without a filter the welcome text speaks; with one, the view is empty
+		// for a reason that text does not know.
+		return this.filter ? vscode.l10n.t('No table matches the filter.') : undefined;
 	}
 
 	/**
@@ -318,7 +332,7 @@ class SchemaView extends IndexView<SchemaNode> {
 		item.resourceUri = node.uri;
 		item.tooltip = tooltipFor(node.path, node.description);
 		item.command = openCommand(node.uri);
-		item.contextValue = 'datenschmiede.table';
+		item.contextValue = contextValueOf('datenschmiede.table', node.valid);
 		item.id = node.id;
 		item.iconPath = node.valid ? fileIcon(this.context, 'td') : invalidIcon();
 		return item;
@@ -400,7 +414,6 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 	const projects = new FlatFileView(context, index, ['tdproject'], {
 		icon: 'tdproject',
 		contextValue: 'datenschmiede.project',
-		emptyText: vscode.l10n.t('No test data projects in this workspace.'),
 		items: (snapshot) =>
 			snapshot.projects.map((entry) => ({
 				uri: entry.uri,
@@ -416,7 +429,6 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 	const lookups = new FlatFileView(context, index, ['lkp'], {
 		icon: 'lookup',
 		contextValue: 'datenschmiede.lookup',
-		emptyText: vscode.l10n.t('No lookup lists in this workspace.'),
 		items: (snapshot) =>
 			snapshot.lookups.map((entry) => ({
 				uri: entry.uri,
@@ -435,7 +447,6 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 	const generators = new FlatFileView(context, index, ['tdgen', 'filegen'], {
 		icon: 'tdgen',
 		contextValue: 'datenschmiede.generator',
-		emptyText: vscode.l10n.t('No generators in this workspace.'),
 		items: (snapshot) => [
 			...snapshot.generators.map((entry) => ({
 				uri: entry.uri,
@@ -451,6 +462,7 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 				path: entry.relativePath,
 				valid: !!entry.file,
 				icon: 'filegen',
+				contextValue: 'datenschmiede.fileGenerator',
 				description: entry.file?.description,
 			})),
 		],

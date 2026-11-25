@@ -23,12 +23,18 @@ export interface NewFileKind {
  * target folder and opens it straight away in its editor.
  */
 export async function createNewFile(target: vscode.Uri | undefined, kind: NewFileKind): Promise<void> {
-	const folder = await resolveTargetFolder(target);
+	let folder = await clickedFolder(target);
 	if (!folder) {
-		void vscode.window.showErrorMessage(
-			vscode.l10n.t('Please open a folder first, or pick a target folder in the Explorer.'),
-		);
-		return;
+		if (!vscode.workspace.workspaceFolders?.length) {
+			void vscode.window.showErrorMessage(
+				vscode.l10n.t('Please open a folder first, or pick a target folder in the Explorer.'),
+			);
+			return;
+		}
+		folder = await chooseFolder(kind);
+		if (!folder) {
+			return;
+		}
 	}
 
 	const input = await vscode.window.showInputBox({
@@ -56,28 +62,100 @@ export async function createNewFile(target: vscode.Uri | undefined, kind: NewFil
 }
 
 /**
- * Resolves the target folder: the folder right-clicked in the explorer — or its
- * parent folder if a file was clicked — and otherwise the first workspace
- * folder.
+ * The folder the command was started on: the folder right-clicked in the
+ * explorer, or the folder of the file that was clicked (in the explorer or in
+ * the sidebar). `undefined` when it was started without one, or on something
+ * that is gone by now.
  */
-async function resolveTargetFolder(target: vscode.Uri | undefined): Promise<vscode.Uri | undefined> {
-	if (target) {
-		try {
-			const stat = await vscode.workspace.fs.stat(target);
-			if (stat.type & vscode.FileType.Directory) {
-				return target;
-			}
-			return vscode.Uri.joinPath(target, '..');
-		} catch {
-			// Target no longer exists -> fall back to the workspace root.
+async function clickedFolder(target: vscode.Uri | undefined): Promise<vscode.Uri | undefined> {
+	if (!target) {
+		return undefined;
+	}
+	try {
+		const stat = await vscode.workspace.fs.stat(target);
+		return stat.type & vscode.FileType.Directory ? target : vscode.Uri.joinPath(target, '..');
+	} catch {
+		return undefined;
+	}
+}
+
+/** Upper bound of the files looked at to find the folders of a kind — far more than a workspace has. */
+const FOLDER_SCAN_LIMIT = 2000;
+
+/**
+ * The folder for a file created without a place to put it (Command Palette,
+ * title bar of a sidebar view, the link in an empty view).
+ *
+ * Offers the folders that already hold files of this kind, the most used
+ * first, then the workspace folders, then any other folder. Where there is
+ * only one place to offer — an empty workspace, or one that keeps all its
+ * tables in a single folder — it is taken without asking.
+ *
+ * @returns The folder, or `undefined` when the question was dismissed.
+ */
+async function chooseFolder(kind: NewFileKind): Promise<vscode.Uri | undefined> {
+	const roots = vscode.workspace.workspaceFolders ?? [];
+	const files = await vscode.workspace.findFiles(`**/*${kind.extension}`, undefined, FOLDER_SCAN_LIMIT);
+	const used = new Map<string, { uri: vscode.Uri; count: number }>();
+	for (const file of files) {
+		const uri = vscode.Uri.joinPath(file, '..');
+		const entry = used.get(uri.toString());
+		if (entry) {
+			entry.count++;
+		} else {
+			used.set(uri.toString(), { uri, count: 1 });
 		}
 	}
 
-	if (vscode.workspace.workspaceFolders?.length) {
-		return vscode.workspace.workspaceFolders[0].uri;
+	interface FolderItem extends vscode.QuickPickItem {
+		uri?: vscode.Uri;
+	}
+	const items: FolderItem[] = [...used.values()]
+		.map((entry) => ({ ...entry, path: folderLabel(entry.uri) }))
+		.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
+		.map((entry) => ({ label: entry.path, description: `${entry.count} × ${kind.extension}`, uri: entry.uri }));
+	for (const root of roots) {
+		if (!used.has(root.uri.toString())) {
+			items.push({ label: folderLabel(root.uri), description: vscode.l10n.t('Workspace folder'), uri: root.uri });
+		}
+	}
+	if (items.length === 1) {
+		return items[0].uri;
 	}
 
-	return undefined;
+	const other: FolderItem = { label: vscode.l10n.t('Choose another folder…') };
+	const picked = await vscode.window.showQuickPick<FolderItem>(
+		[...items, { label: '', kind: vscode.QuickPickItemKind.Separator }, other],
+		{ title: kind.title, placeHolder: vscode.l10n.t('Folder for the new file') },
+	);
+	if (picked !== other) {
+		return picked?.uri;
+	}
+	const chosen = await vscode.window.showOpenDialog({
+		canSelectFiles: false,
+		canSelectFolders: true,
+		canSelectMany: false,
+		defaultUri: roots[0]?.uri,
+		openLabel: vscode.l10n.t('Select Folder'),
+	});
+	return chosen?.[0];
+}
+
+/**
+ * How a folder is called in the choice: its path below the workspace folder,
+ * and the name of the workspace folder for that folder itself (whose relative
+ * path would be empty).
+ */
+function folderLabel(uri: vscode.Uri): string {
+	const root = vscode.workspace.getWorkspaceFolder(uri);
+	if (!root) {
+		return uri.fsPath;
+	}
+	const many = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
+	if (root.uri.toString() === uri.toString()) {
+		return root.name;
+	}
+	return vscode.workspace.asRelativePath(uri, many);
 }
 
 /**

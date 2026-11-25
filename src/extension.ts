@@ -19,6 +19,7 @@ import { checkPython310Available } from './project/python';
 import { disposeOutputChannel } from './outputChannel';
 import { WorkspaceIndex } from './workspaceIndex';
 import { registerSidebar } from './sidebar/views';
+import { registerSidebarCommands, toUri } from './sidebar/commands';
 
 /**
  * Extension entry point: wires up the three custom editors (.td, .tdproject,
@@ -40,24 +41,28 @@ export function activate(context: vscode.ExtensionContext): void {
 	// The sidebar's four views (projects, lookup lists, generators, schema) -
 	// read-only views of the same index.
 	registerSidebar(context, index);
+	registerSidebarCommands(context);
 	// Background validation of every file in the workspace, opened or not.
 	context.subscriptions.push(WorkspaceDiagnostics.register(context, index));
 	// The shared "Datenschmiede" output channel (run logs, Python tracebacks).
 	context.subscriptions.push({ dispose: disposeOutputChannel });
 
-	context.subscriptions.push(vscode.commands.registerCommand('datenschmiede.newTable', newTableCommand));
-	context.subscriptions.push(vscode.commands.registerCommand('datenschmiede.newProject', newProjectCommand));
-	context.subscriptions.push(vscode.commands.registerCommand('datenschmiede.newLookup', newLookupCommand));
-	context.subscriptions.push(vscode.commands.registerCommand('datenschmiede.newGenerator', newGeneratorCommand));
+	// Every command that acts on a file goes through toUri: the explorer hands
+	// over a URI, a sidebar entry itself, the Command Palette nothing.
+	const onFile = (command: (target?: vscode.Uri) => Promise<void>) => (argument: unknown) => command(toUri(argument));
 	context.subscriptions.push(
-		vscode.commands.registerCommand('datenschmiede.newFileGenerator', newFileGeneratorCommand),
+		vscode.commands.registerCommand('datenschmiede.newTable', onFile(newTableCommand)),
+		vscode.commands.registerCommand('datenschmiede.newProject', onFile(newProjectCommand)),
+		vscode.commands.registerCommand('datenschmiede.newLookup', onFile(newLookupCommand)),
+		vscode.commands.registerCommand('datenschmiede.newGenerator', onFile(newGeneratorCommand)),
+		vscode.commands.registerCommand('datenschmiede.newFileGenerator', onFile(newFileGeneratorCommand)),
 	);
 	context.subscriptions.push(
 		vscode.commands.registerCommand('datenschmiede.selectPythonInterpreter', selectPythonInterpreterCommand),
 	);
 	context.subscriptions.push(
-		vscode.commands.registerCommand('datenschmiede.runGeneration', (resource?: vscode.Uri) =>
-			runGenerationCommand(context, resource),
+		vscode.commands.registerCommand('datenschmiede.runGeneration', (argument: unknown) =>
+			runGenerationCommand(context, toUri(argument)),
 		),
 	);
 	// Play button in the table editor's title bar — mirrors the project
@@ -65,8 +70,8 @@ export function activate(context: vscode.ExtensionContext): void {
 	// opens as a virtual, read-only document (see table/previewDocument.ts).
 	context.subscriptions.push(registerPreviewDocuments());
 	context.subscriptions.push(
-		vscode.commands.registerCommand('datenschmiede.previewFile', (resource?: vscode.Uri) =>
-			previewFileCommand(context, index, resource),
+		vscode.commands.registerCommand('datenschmiede.previewFile', (argument: unknown) =>
+			previewFileCommand(context, index, toUri(argument)),
 		),
 	);
 	// Command Palette variant: works without an open project editor by asking
