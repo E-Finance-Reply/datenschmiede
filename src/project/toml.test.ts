@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findTableLineInfo, parseProjectText, serializeProject } from './toml';
+import { findProjectKeyLine, findTableLineInfo, parseProjectText, serializeProject } from './toml';
 import { createEmptyProject } from './model';
 
 test('an empty file is an empty project', () => {
@@ -43,6 +43,39 @@ test('a tables entry without a path is skipped', () => {
 test('optional keys are only written when set', () => {
 	const text = serializeProject(createEmptyProject('p'));
 	assert.equal(text, '# Datenschmiede Testdatenprojekt\nname = "p"\ndescription = ""\n');
+});
+
+test('seed and reference date are written only when set', () => {
+	const project = { ...createEmptyProject('p'), seed: '42', referenceDate: '2026-01-31 14:30' };
+	const text = serializeProject(project);
+	assert.match(text, /\nseed = 42\nreference_date = "2026-01-31 14:30"\n/);
+	const read = parseProjectText(text);
+	assert.equal(read.seed, '42');
+	assert.equal(read.referenceDate, '2026-01-31 14:30');
+});
+
+test('a seed that is no number is kept as text for validation', () => {
+	const project = { ...createEmptyProject('p'), seed: 'abc' };
+	const text = serializeProject(project);
+	assert.match(text, /\nseed = "abc"\n/);
+	assert.equal(parseProjectText(text).seed, 'abc');
+});
+
+test('a hand-written bare TOML date is read as a reference date', () => {
+	assert.equal(parseProjectText('name = "p"\nreference_date = 2026-01-31\n').referenceDate, '2026-01-31');
+});
+
+test('a project from a form that does not know seed and reference date is still written', () => {
+	const project = { name: 'p', description: '', python: null, outputPath: '', requirements: '', tables: [] };
+	// The webview hands the project over as plain JSON, without these fields.
+	const text = serializeProject(project as unknown as Parameters<typeof serializeProject>[0]);
+	assert.equal(text, '# Datenschmiede Testdatenprojekt\nname = "p"\ndescription = ""\n');
+});
+
+test('the line of a project setting is found before the first section only', () => {
+	const text = 'name = "p"\nseed = 7\n\n[[tables]]\npath = "a.td"\nreference_date = "x"\n';
+	assert.equal(findProjectKeyLine(text, 'seed'), 1);
+	assert.equal(findProjectKeyLine(text, 'reference_date'), null);
 });
 
 test('line info is keyed by path', () => {

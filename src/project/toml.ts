@@ -26,8 +26,30 @@ export function parseProjectText(text: string): Project {
 		python,
 		outputPath: toStr(data.output_path),
 		requirements: toStr(data.requirements),
+		seed: toScalarText(data.seed),
+		referenceDate: toScalarText(data.reference_date),
 		tables,
 	};
+}
+
+/**
+ * Reads a value the editor writes as a number or a string, as text. A seed is
+ * written unquoted and a reference date quoted; a hand-edited file may hold
+ * either form — also a bare TOML date (`reference_date = 2026-01-31`), which
+ * the parser hands over as a date object that prints itself as it was written.
+ * An invalid value is kept as text, so that validation can report it.
+ */
+function toScalarText(value: unknown): string {
+	if (typeof value === 'string') {
+		return value.trim();
+	}
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return String(value);
+	}
+	if (value instanceof Date) {
+		return value.toISOString();
+	}
+	return '';
 }
 
 /** Reads one `[[tables]]` block; returns `null` for entries without a usable path. */
@@ -110,6 +132,24 @@ function parseTomlStringLiteral(raw: string): string | null {
 }
 
 /**
+ * 0-based line of a top-level key (`seed`, `reference_date`) — the one before
+ * the first TOML section. `null` when the key is not there.
+ */
+export function findProjectKeyLine(text: string, key: string): number | null {
+	const lines = text.split('\n');
+	const pattern = new RegExp(`^\\s*${key}\\s*=`);
+	for (let index = 0; index < lines.length; index++) {
+		if (/^\s*\[/.test(lines[index])) {
+			break;
+		}
+		if (pattern.test(lines[index])) {
+			return index;
+		}
+	}
+	return null;
+}
+
+/**
  * Writes our project model as TOML text — like toml.ts#serializeTable this
  * deliberately emits a lean, fixed format instead of smol-toml's generic output.
  */
@@ -131,6 +171,19 @@ export function serializeProject(project: Project): string {
 	if (project.requirements.trim()) {
 		// Only written when set — empty means no extra packages are required.
 		lines.push(`requirements = ${tomlString(project.requirements.trim())}`);
+	}
+	// Both may be missing altogether: the project also arrives from the webview,
+	// whose form may predate these fields.
+	const seed = (project.seed ?? '').trim();
+	if (seed) {
+		// Only written when set — without one every run draws its own. A value
+		// that is no TOML integer is written as a string, like `records`.
+		lines.push(`seed = ${tomlInteger(seed) ?? tomlString(seed)}`);
+	}
+	const referenceDate = (project.referenceDate ?? '').trim();
+	if (referenceDate) {
+		// Only written when set — without one "today" is the moment of the run.
+		lines.push(`reference_date = ${tomlString(referenceDate)}`);
 	}
 
 	for (const table of project.tables) {

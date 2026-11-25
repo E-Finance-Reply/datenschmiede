@@ -7,8 +7,8 @@ import { validateTable, findTableCycle, findColumnCycle, OUTPUT_ISSUE_INDEX } fr
 import { TableEntry, toTableOptions } from './table/repository';
 import { buildTableRefEdges } from './table/references';
 import { logicalTableName } from './table/model';
-import { findTableLineInfo } from './project/toml';
-import { buildTableRows, validateProjectRecords } from './project/validation';
+import { findProjectKeyLine, findTableLineInfo } from './project/toml';
+import { buildTableRows, validateProjectRecords, validateProjectSettings } from './project/validation';
 import { findLookupLineInfo } from './lookup/csv';
 import { parseWeight } from './lookup/model';
 import { LookupEntry, toLookupRefs } from './lookup/repository';
@@ -313,17 +313,14 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 
 		const rows = buildTableRows(entry.project, tableEntries);
-		const issues = validateProjectRecords(rows);
+		const issues = [...validateProjectSettings(entry.project), ...validateProjectRecords(rows)];
 		const lineInfoByPath = findTableLineInfo(entry.text);
 
 		return issues.map((issue) => {
-			const info = lineInfoByPath.get(issue.path);
-			return this.diagnostic(
-				this.lineRange(lines, info ? info.pathLine : 0),
-				formatProjectIssueMessage(issue),
-				issue.kind,
-				!!issue.warning,
-			);
+			// A problem of a project setting sits on that setting's own line, one
+			// of a table on the line naming the table.
+			const line = issue.key ? findProjectKeyLine(entry.text, issue.key) : lineInfoByPath.get(issue.path)?.pathLine;
+			return this.diagnostic(this.lineRange(lines, line ?? 0), formatProjectIssueMessage(issue), issue.kind, !!issue.warning);
 		});
 	}
 

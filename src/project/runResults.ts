@@ -17,6 +17,20 @@ export interface RunResult {
 	finishedAt: number;
 	/** Real record count per logical table identity (`schema.name`). */
 	counts: Record<string, number>;
+	/**
+	 * The seed the run used — the project's own, or the one drawn for this run.
+	 * Entering it in the project repeats exactly that run (missing in results
+	 * stored before runs had a seed).
+	 */
+	seed?: number;
+	/** "Today" of that run's generated values (`2026-01-31T14:30:00`) — the other half of what repeats it. */
+	referenceDate?: string;
+}
+
+/** What made a run's values what they are: entered in the project, both repeat the run. */
+export interface RunOrigin {
+	seed?: number;
+	referenceDate?: string;
 }
 
 const STATE_KEY = 'datenschmiede.lastRunResults';
@@ -25,18 +39,25 @@ const emitter = new vscode.EventEmitter<vscode.Uri>();
 /** Fires with the project URI after every stored run result. */
 export const onDidSaveRunResult = emitter.event;
 
-/** Stores the result of a successful run and notifies open project webviews. */
+/**
+ * Stores the result of a successful run and notifies open project webviews.
+ *
+ * @param counts Record count of every table of the run — also of temporary
+ * ones, which write no file but still have rows the diagram shows.
+ */
 export async function saveRunResult(
 	context: vscode.ExtensionContext,
 	projectUri: vscode.Uri,
-	files: { table: string; records: number }[],
+	counts: Record<string, number>,
+	origin: RunOrigin = {},
 ): Promise<void> {
 	const all = { ...context.workspaceState.get<Record<string, RunResult>>(STATE_KEY, {}) };
-	const counts: Record<string, number> = {};
-	for (const file of files) {
-		counts[file.table] = file.records;
-	}
-	all[projectUri.toString()] = { finishedAt: Date.now(), counts };
+	all[projectUri.toString()] = {
+		finishedAt: Date.now(),
+		counts,
+		...(origin.seed !== undefined ? { seed: origin.seed } : {}),
+		...(origin.referenceDate ? { referenceDate: origin.referenceDate } : {}),
+	};
 	await context.workspaceState.update(STATE_KEY, all);
 	emitter.fire(projectUri);
 }

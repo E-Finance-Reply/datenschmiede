@@ -523,6 +523,27 @@ Grundlage für den Generator-Lauf. Der Editor hat drei Tabs:
   Projektname, z. B. `output/{project}_{datetime}`; leer gilt `output`.
   Relative Pfade beziehen sich auf den Ordner der Projektdatei; der
   Projektname ergibt immer genau einen Ordnernamen (ein `/` darin wird zu `_`)
+- **Seed** und **Stichtag** — was einen Lauf wiederholbar macht:
+  - Alle Zufallswerte leiten sich aus dem **Seed** ab (eine ganze Zahl).
+    Dasselbe Projekt mit demselben Seed erzeugt wieder dieselben Datensätze;
+    ohne Seed würfelt jeder Lauf einen eigenen
+  - Der **Stichtag** (`2026-01-31`, auf Wunsch mit Uhrzeit) ist das „Heute“
+    der erzeugten Daten: Datumswerte, die von jetzt aus zurückrechnen (etwa
+    der Standard für `date`-Spalten, „die letzten 365 Tage“), rechnen
+    stattdessen von dort. Leer gilt der Zeitpunkt des Laufs. Die Variablen
+    für Datum und Uhrzeit in Datei- und Ordnernamen zeigen weiterhin den
+    echten Laufzeitpunkt
+  - Unter den Feldern steht, **womit der letzte Lauf lief** — auch dann, wenn
+    Seed oder Stichtag gar nicht gesetzt waren. **„Beide übernehmen“** trägt
+    die Werte ein, womit sich jeder Lauf nachträglich wiederholen lässt;
+    dieselben Angaben stehen im Protokoll des Laufs
+  - Jede Tabelle, jede Spalte und jede Ziehung aus einer Nachschlageliste hat
+    ihren eigenen Zufallsstrom. Eine neue Tabelle oder Spalte lässt die
+    Werte aller übrigen deshalb unverändert
+  - In eigenen Generatoren wiederholen sich `ctx.rng`, `ctx.faker(…)` sowie
+    `numpy.random` und `random`; `uuid.uuid4()` und die Systemzeit nicht.
+    Über verschiedene Versionen von numpy, pandas oder Faker hinweg sind
+    gleiche Werte nicht zugesagt
 - die Übersicht **„Generierte Dateien“**: je ausgewählter Tabelle die
   Dateiname-Vorlage und die aus der Konfiguration **berechnete
   Datensatzanzahl** — bei referenzierten Tabellen die Kardinalität entlang
@@ -638,7 +659,7 @@ Der Fortschritt erscheint als abbrechbare Benachrichtigung mit
 Fortschrittsbalken; das vollständige Protokoll (Tabellen, Spalten,
 `ctx.log`-Ausgaben, Python-Tracebacks) steht im Output-Channel
 **„Datenschmiede“** — dort steht auch, welcher Zwischenspeicher verwendet
-wird. Fehlende Python-Pakete werden mit
+wird und mit welchem Seed und Stichtag der Lauf erzeugt hat. Fehlende Python-Pakete werden mit
 Ein-Klick-Installation in einem sichtbaren Terminal gemeldet — der Dateityp
 Excel braucht zusätzlich `openpyxl`, das erst beim Schreiben geladen wird.
 Solange der Lauf eines Projekts läuft, startet kein zweiter für dasselbe

@@ -40,7 +40,7 @@
 
 	/** @typedef {{path:string,records?:string}} ProjectTable */
 	/** @typedef {{path:string,id?:string}} PythonLink */
-	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,tables:ProjectTable[]}} Project */
+	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,seed:string,referenceDate:string,tables:ProjectTable[]}} Project */
 	/** @typedef {{kind:'group',segment:string,children:ProjectPickerNode[]}} ProjectPickerGroupNode */
 	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string}} ProjectPickerTableNode */
 	/** @typedef {ProjectPickerGroupNode | ProjectPickerTableNode} ProjectPickerNode */
@@ -52,7 +52,7 @@
 	/** @type {ProjectWebviewStrings | null} the strings arrive once via the 'init' message from the extension host */
 	let strings = null;
 	/** @type {Project} */
-	let project = { name: '', description: '', python: null, outputPath: '', requirements: '', tables: [] };
+	let project = { name: '', description: '', python: null, outputPath: '', requirements: '', seed: '', referenceDate: '', tables: [] };
 	/** @type {string | null} */
 	let parseError = null;
 	/** @type {'overview' | 'tables' | 'diagram'} */
@@ -63,6 +63,10 @@
 	let outputFiles = [];
 	/** Time of the last generator run (epoch ms), or undefined if there was none. */
 	let lastRunAt;
+	/** Seed of the last generator run — the project's own or the one drawn for that run. @type {number | undefined} */
+	let lastRunSeed;
+	/** "Today" of the last run's generated values (`2026-01-31T14:30:00`). @type {string | undefined} */
+	let lastRunReferenceDate;
 	/** @type {ProjectDiagram | null} ER diagram of the selected tables (see src/project/diagram.ts), supplied by the extension host. */
 	let diagram = null;
 	/** @type {PythonStatus | null} */
@@ -212,7 +216,53 @@
 	 * elements).
 	 */
 	function hostViewKey() {
-		return activeTab === 'tables' ? JSON.stringify(pickerTree) : JSON.stringify([pickerTree, outputFiles, diagram, lastRunAt]);
+		return activeTab === 'tables'
+			? JSON.stringify(pickerTree)
+			: JSON.stringify([pickerTree, outputFiles, diagram, lastRunAt, lastRunSeed, lastRunReferenceDate]);
+	}
+
+	/**
+	 * Takes over what the extension host knows about the last run (see
+	 * buildDerivedState in src/project/editorProvider.ts).
+	 * @param {any} message
+	 */
+	function readLastRun(message) {
+		lastRunAt = message.lastRunAt;
+		lastRunSeed = typeof message.lastRunSeed === 'number' ? message.lastRunSeed : undefined;
+		lastRunReferenceDate = typeof message.lastRunReferenceDate === 'string' ? message.lastRunReferenceDate : undefined;
+	}
+
+	// Seed and reference date — small counterparts to parseSeed and
+	// parseReferenceDate in src/project/model.ts for immediate input feedback.
+	/** `true` for a seed the run accepts: digits only, exact as a number. @param {string} raw */
+	function isValidSeed(raw) {
+		return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw));
+	}
+
+	/**
+	 * A reference date in the form the runner reports it (`2026-01-31T14:30:00`),
+	 * or `null` for anything that is not a real date or time.
+	 * @param {string} raw
+	 */
+	function normalizeReferenceDate(raw) {
+		const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(raw.trim());
+		if (!match) {
+			return null;
+		}
+		const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part || '0'));
+		const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+		const real =
+			date.getUTCFullYear() === year &&
+			date.getUTCMonth() === month - 1 &&
+			date.getUTCDate() === day &&
+			hour < 24 &&
+			minute < 60 &&
+			second < 60;
+		if (!real) {
+			return null;
+		}
+		const two = (/** @type {number} */ value) => String(value).padStart(2, '0');
+		return `${match[1]}-${match[2]}-${match[3]}T${two(hour)}:${two(minute)}:${two(second)}`;
 	}
 
 	const deferredRender = createDeferredRenderer(() => render());
@@ -499,7 +549,141 @@
 		card.appendChild(toolbar);
 
 		card.appendChild(renderOutputPathField());
+		card.appendChild(renderRepeatFields());
 		return card;
+	}
+
+	/**
+	 * "Seed" and "reference date": what a run generates from. Both empty, every
+	 * run draws other values; both set, the same project produces the same
+	 * records again, on any day. Below them stands what the last run used, with
+	 * a button that enters it — the way to repeat a run after the fact.
+	 */
+	function renderRepeatFields() {
+		const group = el('div', { className: 'field' });
+		const pair = el('div', { className: 'field-pair' });
+		pair.appendChild(
+			renderRepeatInput({
+				label: strings.seedLabel,
+				placeholder: strings.seedPlaceholder,
+				value: project.seed || '',
+				isValid: isValidSeed,
+				errorText: strings.seedInvalidError,
+				clearLabel: strings.seedClearLabel,
+				onChange: (value) => {
+					project.seed = value;
+				},
+			}),
+		);
+		pair.appendChild(
+			renderRepeatInput({
+				label: strings.referenceDateLabel,
+				placeholder: strings.referenceDatePlaceholder,
+				value: project.referenceDate || '',
+				isValid: (value) => normalizeReferenceDate(value) !== null,
+				errorText: strings.referenceDateInvalidError,
+				clearLabel: strings.referenceDateClearLabel,
+				onChange: (value) => {
+					project.referenceDate = value;
+				},
+			}),
+		);
+		group.appendChild(pair);
+		group.appendChild(el('p', { className: 'hint', text: strings.repeatHint }));
+
+		const lastRun = renderLastRunOrigin();
+		if (lastRun) {
+			group.appendChild(lastRun);
+		}
+		return group;
+	}
+
+	/**
+	 * One of the two fields of renderRepeatFields: a text input that marks a
+	 * value the run would refuse, with a button to empty it again.
+	 * @param {{label:string,placeholder:string,value:string,isValid:(value:string)=>boolean,errorText:string,clearLabel:string,onChange:(value:string)=>void}} opts
+	 */
+	function renderRepeatInput(opts) {
+		const field = el('div', { className: 'field' });
+		field.appendChild(el('label', { text: opts.label }));
+
+		const row = el('div', { className: 'filename-row' });
+		const input = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+		input.type = 'text';
+		input.placeholder = opts.placeholder;
+		input.value = opts.value;
+		input.setAttribute('aria-label', opts.label);
+		// An empty field is fine — it means "none"; only a value that is there
+		// and cannot be used is marked.
+		const refreshError = () => {
+			const value = input.value.trim();
+			updateFieldError(input, opts.errorText, value !== '' && !opts.isValid(value));
+		};
+		refreshError();
+		bindText(
+			input,
+			(value) => {
+				opts.onChange(value.trim());
+				refreshError();
+			},
+			postEditDebounced,
+			postEdit,
+		);
+		row.appendChild(input);
+
+		if (opts.value.trim()) {
+			const clearBtn = el('button', { className: 'icon-button icon-button-danger' });
+			clearBtn.type = 'button';
+			clearBtn.title = opts.clearLabel;
+			clearBtn.setAttribute('aria-label', opts.clearLabel);
+			clearBtn.appendChild(el('i', { className: 'codicon codicon-close' }));
+			clearBtn.addEventListener('click', () => {
+				opts.onChange('');
+				postEdit();
+				render();
+			});
+			row.appendChild(clearBtn);
+		}
+
+		field.appendChild(row);
+		return field;
+	}
+
+	/**
+	 * What the last run generated from, with a button that enters both values
+	 * in the project — `null` when there was no run yet, or when the project
+	 * already says exactly that.
+	 */
+	function renderLastRunOrigin() {
+		if (lastRunSeed === undefined || !lastRunReferenceDate) {
+			return null;
+		}
+		const seed = String(lastRunSeed);
+		if ((project.seed || '').trim() === seed && normalizeReferenceDate(project.referenceDate || '') === lastRunReferenceDate) {
+			return null;
+		}
+		// Shown and entered with a space instead of the "T": easier to read, and
+		// read back the same.
+		const referenceDate = lastRunReferenceDate.replace('T', ' ');
+		const row = el('div', { className: 'filename-actions' });
+		row.appendChild(
+			el('span', {
+				className: 'hint',
+				text: strings.lastRunOriginText.replace('{0}', seed).replace('{1}', referenceDate),
+			}),
+		);
+		const adoptBtn = el('button', { className: 'toolbar-btn' });
+		adoptBtn.type = 'button';
+		adoptBtn.appendChild(el('i', { className: 'codicon codicon-pinned' }));
+		adoptBtn.appendChild(document.createTextNode(strings.lastRunOriginAdoptButton));
+		adoptBtn.addEventListener('click', () => {
+			project.seed = seed;
+			project.referenceDate = referenceDate;
+			postEdit();
+			render();
+		});
+		row.appendChild(adoptBtn);
+		return row;
 	}
 
 	/**
@@ -1447,7 +1631,7 @@
 				strings = message.strings;
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
-				lastRunAt = message.lastRunAt;
+				readLastRun(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
 				treeIcons = message.icons || null;
@@ -1463,7 +1647,7 @@
 				project = message.project;
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
-				lastRunAt = message.lastRunAt;
+				readLastRun(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
 				render();
@@ -1481,7 +1665,7 @@
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				if (Array.isArray(message.outputFiles)) {
 					outputFiles = message.outputFiles;
-					lastRunAt = message.lastRunAt;
+					readLastRun(message);
 				}
 				if (message.diagram) {
 					diagram = message.diagram;

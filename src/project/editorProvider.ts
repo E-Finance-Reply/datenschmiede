@@ -517,7 +517,16 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		const lastRun = getRunResult(this.context, document.uri);
 		const outputFiles = buildOutputFiles(project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators));
 		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun);
-		return { pickerTree, outputFiles, diagram, lastRunAt: lastRun?.finishedAt };
+		return {
+			pickerTree,
+			outputFiles,
+			diagram,
+			lastRunAt: lastRun?.finishedAt,
+			// What the last run generated from — the form offers to take both over,
+			// which repeats exactly that run.
+			lastRunSeed: lastRun?.seed,
+			lastRunReferenceDate: lastRun?.referenceDate,
+		};
 	}
 
 	/** Pulls the current index snapshot into the caches the tables tab and the overview are built from. */

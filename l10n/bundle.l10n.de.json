@@ -130,5 +130,7 @@
 	"\"{0}\" was not found — the link points at a file that does not exist.": "„{0}“ wurde nicht gefunden — der Verweis zeigt auf eine Datei, die es nicht gibt.",
 	"\"{0}\" lies outside the workspace — a link in a description only opens files of the workspace.": "„{0}“ liegt außerhalb des Workspace — ein Verweis in einer Beschreibung öffnet nur Dateien des Workspace.",
 	"Cancel": "Abbrechen",
-	"Test data for this project is already being generated.": "Für dieses Projekt werden bereits Testdaten generiert."
+	"Test data for this project is already being generated.": "Für dieses Projekt werden bereits Testdaten generiert.",
+	"Invalid seed \"{0}\" — use a whole number, e.g. \"42\".": "Ungültiger Seed „{0}“ — eine ganze Zahl angeben, z. B. „42“.",
+	"Invalid reference date \"{0}\" — use a date such as \"2026-01-31\", optionally with a time (\"2026-01-31 14:30\").": "Ungültiger Stichtag „{0}“ — ein Datum wie „2026-01-31“ angeben, auf Wunsch mit Uhrzeit („2026-01-31 14:30“)."
 }

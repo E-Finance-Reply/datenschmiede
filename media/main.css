@@ -2027,6 +2027,14 @@ body.vscode-high-contrast-light .records-bar {
 	opacity: 1;
 }
 
+/* Zwei Felder nebeneinander (Seed und Stichtag), die bei wenig Platz
+   untereinander rutschen. */
+.field-pair {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 12px 18px;
+}
+
 /* Aktionszeile unter dem Ausgabeordner-Feld („Dynamischen Wert einfügen“). */
 .filename-actions {
 	display: flex;

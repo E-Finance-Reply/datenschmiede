@@ -36,6 +36,10 @@ das vorab aus und stellt es neben die Zahlen des letzten Laufs.
   Bestellungen daraus liest
 - die **Datei-Vorschau** im Table Editor erzeugt 20 Datensätze und öffnet
   die fertige Datei schreibgeschützt — ganz ohne Projektlauf
+- **Seed** und **Stichtag** sind gesetzt: jeder Lauf erzeugt dieselben
+  Datensätze, an jedem Tag. Wer eines der beiden Felder leert, bekommt beim
+  nächsten Lauf andere Werte — und findet unter den Feldern, womit der
+  letzte Lauf lief
 
 **Voraussetzungen**: ein verknüpfter Python-Interpreter (Übersicht-Tab) und
 die Pakete aus [`requirements.txt`](requirements.txt). Fehlt eines davon,
@@ -43,6 +47,8 @@ bricht der Lauf vorher ab und bietet die Installation an.
 """
 output_path = "output/webshop_{date}"
 requirements = "requirements.txt"
+seed = 20260815
+reference_date = "2026-08-15"
 
 [[tables]]
 path = "tables/core/kunden.td"

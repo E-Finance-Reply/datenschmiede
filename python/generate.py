@@ -20,18 +20,25 @@
 #   4. Write the file in the configured format (see write_output) and resolve
 #      the file name from its {…} template.
 #
-# Progress and result are reported as JSON lines on stdout (events: start /
-# table_start / table_done / done / error) — the extension host translates them
-# into the VS Code progress indicator.
+# Progress and result are reported as JSON lines on stdout (events: start / log /
+# table_start / column_done / table_done / done / preview / error) — the
+# extension host translates them into the VS Code progress indicator.
+#
+# All random values derive from one seed (the plan's, or a fresh one per run that
+# the start event reports): the same plan with the same seed and reference date
+# produces the same records again — see Runner.stream.
 
 import csv as csv_module
 import io
 import json
 import os
+import random
 import re
+import secrets
 import sys
 import tempfile
 import traceback
+import zlib
 from datetime import datetime, timedelta
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 
@@ -75,8 +82,32 @@ if _missing:
          message="Missing Python packages: " + ", ".join(_missing))
     sys.exit(3)
 
-RNG = np.random.default_rng()
+# The moment of the run: what the `{date}`/`{time}` variables of file and folder
+# names show. The random numbers and the "today" of generated dates belong to
+# the run itself (see Runner.stream and Runner.reference).
 RUN_DT = datetime.now()
+
+# Kinds of random stream a run derives from its seed (see Runner.stream). A
+# number of its own per kind keeps e.g. the stream of table "a" apart from the
+# one of a column that happens to hash to the same value.
+STREAM_TABLE = 1
+STREAM_COLUMN = 2
+STREAM_LOOKUP = 3
+
+
+def parse_reference_date(raw):
+    """
+    The reference date of a plan ("2026-01-31" or "2026-01-31T14:30:00") as a
+    datetime, or None if there is none — a value that cannot be read stops the
+    run instead of silently generating relative to today.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace(" ", "T", 1))
+    except ValueError:
+        fail(f'Invalid reference date "{text}" (use e.g. "2026-01-31" or "2026-01-31T14:30:00")')
 
 # The `{…}` variables that stand for the moment of the run — the same in the
 # output folder of a project and in the file or sheet name of a table.
@@ -184,6 +215,10 @@ class DuckStore(TableStore):
         # to save. Anything above the cap spills to the temporary database file;
         # the generation itself (pandas) works outside this budget.
         self._con.execute("SET memory_limit = '256MB'")
+        # Later tables join against a stored column by position (a foreign key
+        # draw, ctx.related), so a column has to come back in the order it went
+        # in. That is DuckDB's default; saying so keeps it from depending on one.
+        self._con.execute("SET preserve_insertion_order = true")
         # The path is spliced into the statement, so its own quotes are doubled:
         # a profile folder like "O'Brien" would otherwise end the string early.
         temp_path = tempdir.name.replace(chr(92), "/").replace("'", "''")
@@ -248,7 +283,10 @@ class Context:
     """The `ctx` object handed to custom generators (see the .tdgen editor)."""
 
     def __init__(self, runner, table, rows=None):
-        self.rng = RNG
+        # The random stream of the column being generated (see Runner.stream):
+        # custom code that draws from it repeats itself in a run with the same
+        # seed.
+        self.rng = runner.rng
         self.np = np
         self.pd = pd
         self._runner = runner
@@ -274,7 +312,9 @@ class Context:
         return pd.Series(values).reset_index(drop=True).iloc[self._rows].reset_index(drop=True)
 
     def faker(self, locale="en_US"):
-        return get_faker(locale)
+        # Seeded from this column's stream, so the values do not depend on which
+        # other column asked for the same locale before.
+        return self._runner.seeded_faker(locale)
 
     def log(self, *args):
         """
@@ -697,6 +737,17 @@ class Runner:
         # pd.Series}}. Finished tables move into the store (see values()), so
         # this never holds more than one table at a time.
         self.data = {}
+        # The seed all random streams of this run derive from. A plan without
+        # one gets a fresh seed per run — it is reported with the start event,
+        # so that any run can be repeated afterwards by entering it in the
+        # project.
+        seed = plan.get("seed")
+        self.seed_fixed = seed is not None
+        self.seed = int(seed) if seed is not None else secrets.randbits(32)
+        # "Today" for generated values (the default date generators count back
+        # from it): the plan's reference date, or the moment of the run.
+        self.reference = parse_reference_date(plan.get("reference_date")) or RUN_DT
+        self.rng = self.stream(STREAM_TABLE, "")
         self.store = open_store(temp_root)
         # label -> row count
         self.row_counts = {}
@@ -708,6 +759,26 @@ class Runner:
         # column values/parsed weights extracted once per list, instead of
         # rebuilding them for every column that draws from the list.
         self._lookup_cache = {}
+
+    def stream(self, kind, *names):
+        """
+        A random stream of its own for one table, column or lookup draw, derived
+        from the run's seed and the given names.
+
+        Every part of the run draws from a stream that depends on nothing but
+        the seed and its own identity — not on what was generated before it. So
+        the same seed repeats the same data, and adding a table or a column to a
+        project leaves the values of all the others as they were. The names are
+        hashed with crc32 rather than hash(): Python salts that one per process.
+        """
+        words = [zlib.crc32(str(name).encode("utf-8")) for name in names]
+        return np.random.default_rng([self.seed, kind, *words])
+
+    def seeded_faker(self, locale):
+        """The Faker instance of a locale, restarted from the current column's stream."""
+        faker = get_faker(locale)
+        faker.seed_instance(int(self.rng.integers(0, 2**32)))
+        return faker
 
     def values(self, label, column):
         """
@@ -894,7 +965,9 @@ class Runner:
         _values, weights = self.lookup_column(name, lookup["columns"][0]) if lookup["columns"] else ([], [])
         total = sum(weights)
         p = [w / total for w in weights] if total > 0 else None
-        indices = RNG.choice(count, size=n, p=p)
+        # A stream of its own per table and list: which column happens to ask
+        # for the row first then makes no difference to what is drawn.
+        indices = self.stream(STREAM_LOOKUP, table["label"], name).choice(count, size=n, p=p)
         self.lookup_row_indices[key] = indices
         return indices
 
@@ -1017,22 +1090,22 @@ class Runner:
                     f'Column {table["label"]}.{column["name"]}: referenced values '
                     f'{ref_table}.{ref_column} are not available'
                 )
-            return pd.Series(RNG.choice(ref_values.to_numpy(), size=n))
+            return pd.Series(self.rng.choice(ref_values.to_numpy(), size=n))
 
         if gen_id == "random-int":
             low = int(params.get("min", "0"))
             high = int(params.get("max", "100"))
-            return pd.Series(RNG.integers(low, high + 1, size=n))
+            return pd.Series(self.rng.integers(low, high + 1, size=n))
 
         if gen_id == "random-float":
             low = float(str(params.get("min", "0")).replace(",", "."))
             high = float(str(params.get("max", "1")).replace(",", "."))
             decimals = int(params.get("decimals", "2") or "2")
-            return pd.Series(np.round(RNG.uniform(low, high, size=n), decimals))
+            return pd.Series(np.round(self.rng.uniform(low, high, size=n), decimals))
 
         if gen_id == "faker":
             provider = params.get("provider", "word")
-            faker = get_faker(params.get("locale", "en_US"))
+            faker = self.seeded_faker(params.get("locale", "en_US"))
             method = getattr(faker, provider, None)
             if method is None:
                 raise RuntimeError(
@@ -1065,6 +1138,11 @@ class Runner:
             if "functions" not in defn:
                 defn["functions"] = build_custom_functions(defn)
             generate, parse_params = defn["functions"]
+            # Custom code may draw from numpy's or Python's global generators
+            # instead of ctx.rng — they are restarted from this column's stream,
+            # so that such code repeats itself with the same seed as well.
+            np.random.seed(int(self.rng.integers(0, 2**32)))
+            random.seed(int(self.rng.integers(0, 2**32)))
             ctx = Context(self, table, rows)
             parsed = parse_params(dict(params))
             series = generate(parsed, n, ctx)
@@ -1086,15 +1164,15 @@ class Runner:
             # A running number — unique out of the box when used as a PK.
             return pd.Series(np.arange(1, n + 1, dtype=np.int64))
         if ctype in ("float", "decimal"):
-            return pd.Series(np.round(RNG.uniform(0, 1000, size=n), 2))
+            return pd.Series(np.round(self.rng.uniform(0, 1000, size=n), 2))
         if ctype == "boolean":
-            return pd.Series(RNG.integers(0, 2, size=n).astype(bool))
+            return pd.Series(self.rng.integers(0, 2, size=n).astype(bool))
         if ctype == "uuid":
             # Vectorized UUID4 from random bytes (much faster than uuid.uuid4
             # per row). The complete buffer is hex-encoded in ONE C call
             # (instead of a Python callback per row, as apply_along_axis would
             # do) and then split into 32-character chunks.
-            b = RNG.integers(0, 256, size=(n, 16), dtype=np.uint8)
+            b = self.rng.integers(0, 256, size=(n, 16), dtype=np.uint8)
             b[:, 6] = (b[:, 6] & 0x0F) | 0x40
             b[:, 8] = (b[:, 8] & 0x3F) | 0x80
             full = b.tobytes().hex()
@@ -1106,16 +1184,16 @@ class Runner:
                 dtype=object,
             )
         if ctype == "date":
-            start = RUN_DT - timedelta(days=365)
-            offsets = RNG.integers(0, 365, size=n)
+            start = self.reference - timedelta(days=365)
+            offsets = self.rng.integers(0, 365, size=n)
             base = pd.Timestamp(start.date())
             return pd.Series(base + pd.to_timedelta(offsets, unit="D")).dt.normalize()
         if ctype == "datetime":
-            seconds = RNG.integers(0, 365 * 24 * 3600, size=n)
-            base = pd.Timestamp(RUN_DT) - pd.Timedelta(days=365)
+            seconds = self.rng.integers(0, 365 * 24 * 3600, size=n)
+            base = pd.Timestamp(self.reference) - pd.Timedelta(days=365)
             return pd.Series(base + pd.to_timedelta(seconds, unit="s"))
         if ctype == "time":
-            seconds = RNG.integers(0, 24 * 3600, size=n)
+            seconds = self.rng.integers(0, 24 * 3600, size=n)
             return pd.Series(pd.to_timedelta(seconds, unit="s"))
         if ctype == "email":
             nums = np.arange(1, n + 1)
@@ -1129,6 +1207,8 @@ class Runner:
         """Generates all rows of one table and returns their count."""
         label = table["label"]
         self.data[label] = {}
+        # The table's own stream decides how many rows each parent gets.
+        self.rng = self.stream(STREAM_TABLE, label)
 
         driving_lookup = table.get("driving_lookup")
         if driving_lookup:
@@ -1153,7 +1233,7 @@ class Runner:
                     f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
                 )
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
-            counts = RNG.integers(lo, hi + 1, size=len(parent_values))
+            counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
             n = int(counts.sum())
             # The driving FK column is produced right during row construction:
             # every record of the referenced table gets `counts` related
@@ -1167,6 +1247,7 @@ class Runner:
         self.row_counts[label] = n
 
         for column in self.sorted_columns(table):
+            self.rng = self.stream(STREAM_COLUMN, label, column["name"])
             self.data[label][column["name"]] = self.generate_column(table, column, n).reset_index(drop=True)
             # Column-by-column progress for the run log (output channel).
             emit("column_done", table=label, column=column["name"], records=n)
@@ -1597,7 +1678,15 @@ class Runner:
         ordered = self.sorted_tables()
         preview = self.plan.get("preview")
         self.out_dir = self.resolve_output_dir()
-        emit("start", tables=len(ordered))
+        # Seed and reference date together are what repeats this run — reported
+        # also when the plan named neither, so they can be entered afterwards.
+        emit(
+            "start",
+            tables=len(ordered),
+            seed=self.seed,
+            seed_fixed=self.seed_fixed,
+            reference_date=self.reference.isoformat(timespec="seconds"),
+        )
         emit("log", table="", message=f"Storing generated tables via {self.store.name}.")
         files = []
         for index, table in enumerate(ordered):

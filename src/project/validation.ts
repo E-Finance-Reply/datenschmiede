@@ -10,7 +10,7 @@
  * (see media/project.js).
  */
 
-import { Project } from './model';
+import { Project, parseReferenceDate, parseSeed } from './model';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, logicalTableName, outgoingFkColumn } from '../table/model';
 
@@ -19,7 +19,11 @@ export type ProjectIssueKind =
 	| 'invalid-records'
 	/** Range written with the wrong separator (e.g. "1-3" or "1.3" instead of "1..3") — gets its own, targeted message. */
 	| 'invalid-records-range-separator'
-	| 'table-missing';
+	| 'table-missing'
+	| ProjectSettingIssueKind;
+
+/** Problems of the project's own settings rather than of one of its tables. */
+export type ProjectSettingIssueKind = 'invalid-seed' | 'invalid-reference-date';
 
 /** A single problem found on one selected table of a project. */
 export interface ProjectIssue {
@@ -32,6 +36,26 @@ export interface ProjectIssue {
 	detail?: string;
 	/** `true` -> warning instead of error in the Problems view. */
 	warning?: boolean;
+	/** TOML key of the affected project setting (settings checks only, see validateProjectSettings). */
+	key?: string;
+}
+
+/**
+ * Checks the settings that make a run repeatable: a seed must be a whole
+ * number, a reference date a real date. Both are optional — only a value that
+ * is there and cannot be used is reported, because the run would refuse it.
+ */
+export function validateProjectSettings(project: Project): ProjectIssue[] {
+	const issues: ProjectIssue[] = [];
+	const seed = project.seed.trim();
+	if (seed !== '' && parseSeed(seed) === null) {
+		issues.push({ path: '', label: '', kind: 'invalid-seed', detail: seed, key: 'seed' });
+	}
+	const referenceDate = project.referenceDate.trim();
+	if (referenceDate !== '' && parseReferenceDate(referenceDate) === null) {
+		issues.push({ path: '', label: '', kind: 'invalid-reference-date', detail: referenceDate, key: 'reference_date' });
+	}
+	return issues;
 }
 
 /** A selected table with what the record check needs to know about it (see buildTableRows). */

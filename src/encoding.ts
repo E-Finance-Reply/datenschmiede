@@ -49,5 +49,8 @@ export function createStreamDecoder(): (chunk: Buffer) => string {
  * without this environment behaves the same way.
  */
 export function pythonEnv(): NodeJS.ProcessEnv {
-	return { ...process.env, PYTHONIOENCODING: 'utf-8' };
+	// PYTHONHASHSEED: Python salts the hash of strings per process, which makes
+	// the order of a set differ from run to run. Custom generator code that
+	// iterates over one would then produce other values with the same seed.
+	return { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONHASHSEED: '0' };
 }

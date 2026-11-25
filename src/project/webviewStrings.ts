@@ -63,6 +63,20 @@ export interface ProjectWebviewStrings {
 	requirementsBrowseLabel: string;
 	requirementsClearLabel: string;
 
+	/** Seed and reference date: what makes a run repeatable. */
+	seedLabel: string;
+	seedPlaceholder: string;
+	seedInvalidError: string;
+	seedClearLabel: string;
+	referenceDateLabel: string;
+	referenceDatePlaceholder: string;
+	referenceDateInvalidError: string;
+	referenceDateClearLabel: string;
+	repeatHint: string;
+	/** What the last run generated from; `{0}` = seed, `{1}` = reference date. */
+	lastRunOriginText: string;
+	lastRunOriginAdoptButton: string;
+
 	outputPathLabel: string;
 	outputPathPlaceholder: string;
 	outputPathHint: string;
@@ -176,6 +190,18 @@ const en: ProjectWebviewStrings = {
 	requirementsPlaceholder: 'e.g. requirements.txt',
 	requirementsBrowseLabel: 'Select requirements file',
 	requirementsClearLabel: 'Remove requirements file',
+	seedLabel: 'Seed',
+	seedPlaceholder: 'random for every run',
+	seedInvalidError: 'Use a whole number, e.g. 42.',
+	seedClearLabel: 'Remove seed',
+	referenceDateLabel: 'Reference date',
+	referenceDatePlaceholder: 'e.g. 2026-01-31 — empty: the moment of the run',
+	referenceDateInvalidError: 'Use a date such as 2026-01-31, optionally with a time (2026-01-31 14:30).',
+	referenceDateClearLabel: 'Remove reference date',
+	repeatHint:
+		'With a seed the same project produces the same records again. The reference date is "today" for generated dates that count back from now. Set both to repeat a run on another day.',
+	lastRunOriginText: 'The last run used seed {0} and reference date {1}.',
+	lastRunOriginAdoptButton: 'Use Both',
 	outputPathLabel: 'Output folder',
 	outputPathPlaceholder: 'output',
 	outputPathHint:
@@ -275,6 +301,18 @@ const de: ProjectWebviewStrings = {
 	requirementsPlaceholder: 'z. B. requirements.txt',
 	requirementsBrowseLabel: 'Requirements-Datei auswählen',
 	requirementsClearLabel: 'Requirements-Datei entfernen',
+	seedLabel: 'Seed',
+	seedPlaceholder: 'bei jedem Lauf zufällig',
+	seedInvalidError: 'Eine ganze Zahl angeben, z. B. 42.',
+	seedClearLabel: 'Seed entfernen',
+	referenceDateLabel: 'Stichtag',
+	referenceDatePlaceholder: 'z. B. 2026-01-31 — leer: der Zeitpunkt des Laufs',
+	referenceDateInvalidError: 'Ein Datum wie 2026-01-31 angeben, auf Wunsch mit Uhrzeit (2026-01-31 14:30).',
+	referenceDateClearLabel: 'Stichtag entfernen',
+	repeatHint:
+		'Mit einem Seed erzeugt dasselbe Projekt wieder dieselben Datensätze. Der Stichtag ist das „Heute“ für erzeugte Datumswerte, die von jetzt aus zurückrechnen. Beides setzen, um einen Lauf an einem anderen Tag zu wiederholen.',
+	lastRunOriginText: 'Der letzte Lauf lief mit Seed {0} und Stichtag {1}.',
+	lastRunOriginAdoptButton: 'Beide übernehmen',
 	outputPathLabel: 'Ausgabeordner',
 	outputPathPlaceholder: 'output',
 	outputPathHint:

@@ -152,6 +152,13 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 			);
 		case 'table-missing':
 			return vscode.l10n.t('Table file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
+		case 'invalid-seed':
+			return vscode.l10n.t('Invalid seed "{0}" — use a whole number, e.g. "42".', issue.detail ?? '');
+		case 'invalid-reference-date':
+			return vscode.l10n.t(
+				'Invalid reference date "{0}" — use a date such as "2026-01-31", optionally with a time ("2026-01-31 14:30").',
+				issue.detail ?? '',
+			);
 		default:
 			return issue.kind;
 	}

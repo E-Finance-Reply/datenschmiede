@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
-import { Project } from './model';
+import { Project, parseReferenceDate, parseSeed } from './model';
 import { parseProjectText, serializeProject } from './toml';
+import { validateProjectSettings } from './validation';
+import { formatProjectIssueMessage } from '../diagnosticMessages';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
 import { parseCardinality, parseCount } from '../table/cardinality';
@@ -14,7 +16,7 @@ import { listLookups } from '../lookup/repository';
 import { listFileGenerators, toPlanFileGenerators } from '../filegen/repository';
 import { checkRequirements, reportRequirements } from './requirements';
 import { runPlanProcess, toPlanOutput, writePlanFile } from './planRunner';
-import { saveRunResult } from './runResults';
+import { RunOrigin, saveRunResult } from './runResults';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
 
 /**
@@ -187,6 +189,10 @@ async function runGeneration(
 			let doneFiles: { table: string; file: string; records: number }[] | null = null;
 			/** Output folder as resolved by the runner (variables substituted), from the done event. */
 			let doneOutputDir = '';
+			/** Record count of every finished table — also of temporary ones, which appear in no file list. */
+			const counts: Record<string, number> = {};
+			/** Seed and reference date as the runner reports them: the project's, or what it took for this run. */
+			const origin: RunOrigin = {};
 
 			// Process start, protocol parsing and the shared `log`/`error`
 			// handling live in the common runner (planRunner.ts) — only the
@@ -201,6 +207,22 @@ async function runGeneration(
 				errorMessage: (message) => vscode.l10n.t('Test data generation failed: {0}', message),
 				onEvent: (event) => {
 					switch (event.event) {
+						case 'start': {
+							if (typeof event.seed === 'number') {
+								origin.seed = event.seed;
+							}
+							if (typeof event.reference_date === 'string') {
+								origin.referenceDate = event.reference_date;
+							}
+							// A drawn seed is worth nothing unless it can be found
+							// again: entered in the project, both values repeat exactly
+							// this run.
+							log(
+								`Seed ${String(origin.seed ?? '?')}${event.seed_fixed ? '' : ' (drawn for this run)'}, ` +
+									`reference date ${origin.referenceDate ?? '?'}${plan.plan.reference_date ? '' : ' (the moment of this run)'}.`,
+							);
+							break;
+						}
 						case 'table_start': {
 							progress.report({ message: String(event.table ?? '') });
 							const total = Number(event.total) || plan.plan.tables.length;
@@ -219,6 +241,9 @@ async function runGeneration(
 								message: `${String(event.table ?? '')} (${Number(event.index) + 1}/${total})`,
 							});
 							log(`  ${String(event.table ?? '')}: ${Number(event.records)} records -> ${String(event.file ?? '')}`);
+							if (typeof event.table === 'string' && typeof event.records === 'number') {
+								counts[event.table] = event.records;
+							}
 							break;
 						}
 						case 'done': {
@@ -237,8 +262,9 @@ async function runGeneration(
 				const files: { table: string; file: string; records: number }[] = doneFiles;
 				const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
 				log(`Run "${projectName}" finished in ${seconds}s: ${files.length} file(s) in ${doneOutputDir || plan.plan.project_dir}`);
-				// Remember the real record counts for the ER diagram (see runResults.ts).
-				await saveRunResult(context, uri, files);
+				// Remember the real record counts for the ER diagram and the seed
+				// that produced them (see runResults.ts).
+				await saveRunResult(context, uri, counts, origin);
 				const openLabel = vscode.l10n.t('Open Output Folder');
 				void vscode.window
 					.showInformationMessage(
@@ -431,6 +457,13 @@ export interface Plan {
 	file_generators: { name: string; extension: string; structure: string; write: string }[];
 	/** Preview mode (see table/preview.ts): write nothing, report this table's rows back instead. */
 	preview?: { table: string; limit: number };
+	/**
+	 * Seed all random values derive from (see Project.seed). Left out, the
+	 * runner draws one per run and reports it with its `start` event.
+	 */
+	seed?: number;
+	/** "Today" for generated values, as `2026-01-31T14:30:00` (see Project.referenceDate); left out, the moment of the run. */
+	reference_date?: string;
 }
 
 /**
@@ -515,7 +548,12 @@ function buildPlan(
 	lookupEntries: Awaited<ReturnType<typeof listLookups>>,
 	fileGeneratorEntries: Awaited<ReturnType<typeof listFileGenerators>>,
 ): { plan: Plan } | { errors: string[] } {
-	const errors: string[] = [];
+	// A seed or reference date that cannot be used stops the run with the
+	// message the Problems view shows for it — silently generating with another
+	// one would defeat what they are for.
+	const errors: string[] = validateProjectSettings(project).map(formatProjectIssueMessage);
+	const seed = parseSeed(project.seed);
+	const referenceDate = parseReferenceDate(project.referenceDate);
 	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
 	const selectedLabels = new Set<string>();
 	for (const projectTable of project.tables) {
@@ -608,6 +646,8 @@ function buildPlan(
 			lookups: toPlanLookups(lookupEntries),
 			custom_generators: toPlanCustomGenerators(usedCustomGenerators),
 			file_generators: toPlanFileGenerators(fileGeneratorEntries),
+			...(seed !== null ? { seed } : {}),
+			...(referenceDate !== null ? { reference_date: referenceDate } : {}),
 		},
 	};
 }
