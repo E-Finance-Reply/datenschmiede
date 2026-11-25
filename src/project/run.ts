@@ -39,15 +39,23 @@ export async function runGenerationCommand(context: vscode.ExtensionContext, res
 	// The run button, the title bar and Ctrl+F5 all end up here, and none of
 	// them is disabled while a run is in progress.
 	const key = uri.toString();
-	if (runningProjects.has(key)) {
-		void vscode.window.showInformationMessage(
-			vscode.l10n.t('Test data for this project is already being generated.'),
-		);
+	if (refusesSecondRun(key)) {
+		return;
+	}
+	const prepared = await prepareRun(context, uri);
+	if (!prepared) {
+		return;
+	}
+	// Asked again, and set without an await in between: preparing takes a moment
+	// and can wait for an answer, and a second click in that time gets this far
+	// too. A project that only waits for such an answer is not marked as running:
+	// the next click has to ask again instead of claiming that a run is going on.
+	if (refusesSecondRun(key)) {
 		return;
 	}
 	runningProjects.add(key);
 	try {
-		await runGeneration(context, uri);
+		await runGeneration(context, uri, prepared.project, prepared.pythonPath);
 	} finally {
 		runningProjects.delete(key);
 	}
@@ -59,8 +67,26 @@ export async function runGenerationCommand(context: vscode.ExtensionContext, res
  */
 const runningProjects = new Set<string>();
 
-/** One generator run of a project, from reading its file to the result message. */
-async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri): Promise<void> {
+/** Says so and returns `true` if the project is being generated right now. */
+function refusesSecondRun(key: string): boolean {
+	if (!runningProjects.has(key)) {
+		return false;
+	}
+	void vscode.window.showInformationMessage(vscode.l10n.t('Test data for this project is already being generated.'));
+	return true;
+}
+
+/**
+ * What a run needs before it starts: the project as its file holds it, a usable
+ * interpreter and the packages the project asks for. Says what is missing, and
+ * offers to link an interpreter or to install the packages.
+ *
+ * @returns Project and interpreter path, or `undefined` if the run cannot start.
+ */
+async function prepareRun(
+	context: vscode.ExtensionContext,
+	uri: vscode.Uri,
+): Promise<{ project: Project; pythonPath: string } | undefined> {
 	let project: Project;
 	try {
 		project = parseProjectText(await readFileText(uri));
@@ -68,12 +94,12 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 		void vscode.window.showErrorMessage(
 			vscode.l10n.t('This project file contains invalid TOML and cannot be updated. Fix it as text first.'),
 		);
-		return;
+		return undefined;
 	}
 
 	if (project.tables.length === 0) {
 		void vscode.window.showErrorMessage(vscode.l10n.t('This project has no tables selected yet.'));
-		return;
+		return undefined;
 	}
 
 	// Resolve the linked interpreter (Python 3.10+, see project/python.ts).
@@ -81,7 +107,7 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 	if (!pythonLink) {
 		const linked = await linkInterpreterForRun(uri, project);
 		if (!linked?.python) {
-			return;
+			return undefined;
 		}
 		project = linked;
 		pythonLink = linked.python;
@@ -91,7 +117,7 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 		void vscode.window.showErrorMessage(
 			vscode.l10n.t('The linked Python interpreter is not usable (missing or older than 3.10): {0}', pythonStatus.path),
 		);
-		return;
+		return undefined;
 	}
 
 	// Extra packages the project declares (custom generators typically import
@@ -99,9 +125,18 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 	// generation would only fail with ModuleNotFoundError.
 	const requirements = await checkRequirements(context, pythonStatus.path, uri, project);
 	if (!(await reportRequirements(requirements, pythonStatus.path))) {
-		return;
+		return undefined;
 	}
+	return { project, pythonPath: pythonStatus.path };
+}
 
+/** One generator run of a prepared project, from building the plan to the result message. */
+async function runGeneration(
+	context: vscode.ExtensionContext,
+	uri: vscode.Uri,
+	project: Project,
+	pythonPath: string,
+): Promise<void> {
 	const [entries, generatorEntries, lookupEntries, fileGeneratorEntries] = await Promise.all([
 		listTables(),
 		listGenerators(),
@@ -128,7 +163,7 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 	// Reveal the run log (without stealing focus) and start with a plan
 	// summary — progress (tables and columns) is appended below it live.
 	channel.show(true);
-	log(`Run "${projectName}" — ${pythonStatus.path}`);
+	log(`Run "${projectName}" — ${pythonPath}`);
 	for (const table of plan.plan.tables) {
 		// A leading lookup list carries `records: 0` in the plan (the runner
 		// ignores it, the list length decides) — printing that zero would claim
@@ -157,7 +192,7 @@ async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri):
 			// handling live in the common runner (planRunner.ts) — only the
 			// run-specific events (progress + result) are handled here.
 			const result = await runPlanProcess({
-				pythonPath: pythonStatus.path,
+				pythonPath,
 				context,
 				planUri,
 				cwd: vscode.Uri.joinPath(uri, '..').fsPath,
