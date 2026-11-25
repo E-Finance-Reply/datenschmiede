@@ -199,10 +199,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 	}
 
-	// ------------------------------------------------------------------
-	// Building blocks
-	// ------------------------------------------------------------------
-
 	/** Range of a 0-based line in the raw text (clamped to valid lines). */
 	private lineRange(lines: string[], line: number): vscode.Range {
 		const index = Math.min(Math.max(0, line), Math.max(0, lines.length - 1));
@@ -232,10 +228,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 		return [];
 	}
-
-	// ------------------------------------------------------------------
-	// .td — table definitions
-	// ------------------------------------------------------------------
 
 	/** Validates one table file and appends its diagnostics to {@link TableCheck.diagnostics}. */
 	private checkTable(
@@ -440,10 +432,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 	}
 
-	// ------------------------------------------------------------------
-	// .tdproject — test data projects
-	// ------------------------------------------------------------------
-
 	/** Validates one project file (record counts, missing table files). */
 	private checkProject(entry: ProjectEntry, tableEntries: TableEntry[]): vscode.Diagnostic[] {
 		const lines = entry.text.split('\n');
@@ -493,10 +481,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 	}
 
-	// ------------------------------------------------------------------
-	// .lkp — lookup lists
-	// ------------------------------------------------------------------
-
 	/** Validates one lookup list: every row needs a parseable weight. */
 	private checkLookup(entry: LookupEntry): vscode.Diagnostic[] {
 		const lines = entry.text.split('\n');
@@ -527,10 +511,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		});
 		return diagnostics;
 	}
-
-	// ------------------------------------------------------------------
-	// .tdgen — Python syntax check of the code cells
-	// ------------------------------------------------------------------
 
 	/**
 	 * Resolved interpreter for the syntax check. A failure is deliberately NOT
@@ -796,10 +776,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 			child.stdin.end();
 		});
 	}
-
-	// ------------------------------------------------------------------
-	// .tdgen — custom generators
-	// ------------------------------------------------------------------
 
 	/** Validates one generator file: name, parameter list and the code cells' contract. */
 	private checkGenerator(check: GeneratorCheck): void {

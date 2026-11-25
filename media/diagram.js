@@ -26,10 +26,8 @@
 
 	const SVG_NS = 'http://www.w3.org/2000/svg';
 
-	// ---------------------------------------------------------------------
 	// Geometry — row height and header height must match the font sizes of the
 	// .er-* classes in main.css (see FONT_* below).
-	// ---------------------------------------------------------------------
 
 	const ROW_H = 22;
 	const HEAD_H = 46;
@@ -42,11 +40,9 @@
 	/** X position of the column names — leaves room on the left for the PK/FK icon. */
 	const COL_TEXT_X = 30;
 
-	// ---------------------------------------------------------------------
 	// Text widths: measured once via a canvas, using the same font sizes as the
 	// .er-* classes in main.css — only then do box width and truncation match
 	// the actual rendering.
-	// ---------------------------------------------------------------------
 
 	const measureCtx = /** @type {CanvasRenderingContext2D} */ (document.createElement('canvas').getContext('2d'));
 
@@ -148,11 +144,9 @@
 		parent.appendChild(title);
 	}
 
-	// ---------------------------------------------------------------------
 	// Automatic layout (Sugiyama approach) — a port of the layout from the MLA
 	// lineage diagram (lineage_svg.py): layering, barycenter ordering, vertical
 	// relaxation.
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Longest-path layering: referenced (parent) tables on the left, referencing
@@ -362,10 +356,6 @@
 			height: height + PAD,
 		};
 	}
-
-	// ---------------------------------------------------------------------
-	// Drawing
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Cubic Bézier edge between two anchors; `dir` states, per side, in which

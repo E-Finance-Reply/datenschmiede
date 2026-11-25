@@ -4,9 +4,9 @@
  * inclusive). It is maintained in the project (the records field of referenced
  * tables in the project editor), no longer in the `.td` file.
  *
- * Deliberately free of any vscode dependency (easy to test); used both by
- * project/editorProvider.ts (diagnostics) and — as a small, standalone
- * counterpart — by media/project.js for immediate input feedback.
+ * Deliberately free of any vscode dependency (easy to test); used by the
+ * project validation, the run and the project editor — and, as a small,
+ * standalone counterpart, by media/project.js for immediate input feedback.
  */
 export interface Cardinality {
 	min: number;

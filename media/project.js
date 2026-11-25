@@ -24,6 +24,7 @@
 		renderSearchField,
 		renderAutoSizeColumnsButton,
 		debounce,
+		renderTabButton: renderTabButtonCommon,
 		renderTextField: renderTextFieldCommon,
 		renderLabeledMarkdownField,
 		renderErrorState,
@@ -39,7 +40,7 @@
 
 	/** @typedef {{path:string,records?:string}} ProjectTable */
 	/** @typedef {{path:string,id?:string}} PythonLink */
-	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,tables:ProjectTable[]}} Project */
+	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,tables:ProjectTable[]}} Project */
 	/** @typedef {{kind:'group',segment:string,children:ProjectPickerNode[]}} ProjectPickerGroupNode */
 	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string,records?:string}} ProjectPickerTableNode */
 	/** @typedef {ProjectPickerGroupNode | ProjectPickerTableNode} ProjectPickerNode */
@@ -51,7 +52,7 @@
 	/** @type {ProjectWebviewStrings | null} the strings arrive once via the 'init' message from the extension host */
 	let strings = null;
 	/** @type {Project} */
-	let project = { name: '', description: '', python: null, outputPath: '', tables: [] };
+	let project = { name: '', description: '', python: null, outputPath: '', requirements: '', tables: [] };
 	/** @type {string | null} */
 	let parseError = null;
 	/** @type {'overview' | 'tables' | 'diagram'} */
@@ -156,13 +157,11 @@
 
 	const postEditDebounced = debounce(postEdit, 250);
 
-	// ---------------------------------------------------------------------
 	// Anti-flicker: tree/overview broadcasts from the extension host (after file
 	// changes in the workspace) no longer trigger an immediate re-render —
 	// unchanged payloads are ignored, and for real changes the re-render is
 	// deferred while an input has focus. For the mechanism see
 	// createDeferredRenderer in common.js.
-	// ---------------------------------------------------------------------
 
 	/** Last processed tree/overview state (JSON), used to ignore unchanged broadcasts. */
 	let lastBroadcastJson = '';
@@ -201,10 +200,6 @@
 		}
 	}
 
-	// ---------------------------------------------------------------------
-	// Header area: tabs (as in table.js)
-	// ---------------------------------------------------------------------
-
 	function renderTabs() {
 		const bar = el('div', { className: 'tabbar' });
 		bar.setAttribute('role', 'tablist');
@@ -214,24 +209,17 @@
 		return bar;
 	}
 
-	/** Switches to the given tab and re-renders. @param {'overview'|'tables'|'diagram'} tab */
+	/** @param {'overview'|'tables'|'diagram'} tab @param {string} label */
 	function renderTabButton(tab, label) {
-		const btn = el('button', { className: 'tab' + (activeTab === tab ? ' active' : ''), text: label });
-		btn.type = 'button';
-		btn.setAttribute('role', 'tab');
-		btn.setAttribute('aria-selected', String(activeTab === tab));
-		btn.addEventListener('click', () => {
-			if (activeTab !== tab) {
+		return renderTabButtonCommon(
+			label,
+			() => activeTab === tab,
+			() => {
 				activeTab = tab;
 				render();
-			}
-		});
-		return btn;
+			},
+		);
 	}
-
-	// ---------------------------------------------------------------------
-	// "Overview" tab: name / description / Python interpreter
-	// ---------------------------------------------------------------------
 
 	function renderOverviewTab() {
 		const stack = el('div', { className: 'tab-panel overview-stack' });
@@ -246,7 +234,7 @@
 				(v) => {
 					project.name = v;
 				},
-				// Large title font as in the generator editor.
+				// Large title font, the same in all three editors.
 				'title-input',
 			),
 		);
@@ -259,10 +247,6 @@
 
 		return stack;
 	}
-
-	// ---------------------------------------------------------------------
-	// Overview: output files + output folder + the generator run's start button
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Display name of a `{…}` variable — labels shared with the table editor's
@@ -314,11 +298,6 @@
 		return wrap;
 	}
 
-	/**
-	 * The "output folder" field: a tag field like the file name in the table
-	 * editor — constant text plus dynamic variables (date, timestamp, project
-	 * name, …). Relative to the project file; empty -> "output".
-	 */
 	/**
 	 * "Additional Python packages": path to a requirements.txt listing what this
 	 * project's custom generators import beyond the built-ins. The run checks
@@ -375,6 +354,11 @@
 		return field;
 	}
 
+	/**
+	 * The "output folder" field: a tag field like the file name in the table
+	 * editor — constant text plus dynamic variables (date, timestamp, project
+	 * name, …). Relative to the project file; empty -> "output".
+	 */
 	function renderOutputPathField() {
 		const field = el('div', { className: 'field' });
 		field.appendChild(el('label', { text: strings.outputPathLabel }));
@@ -440,12 +424,6 @@
 	}
 
 	/**
-	 * The "generated files" card: the generator run's start button plus a
-	 * read-only overview of which file the run will produce for each selected
-	 * table (td file, name, file name, record count) — editing happens in the
-	 * table editor or on the tables tab.
-	 */
-	/**
 	 * "Generate test data": the start button and where the files land. Next to
 	 * the button stands the time of the last run, so it is visible without
 	 * switching to the diagram whether what one sees below is fresh.
@@ -474,6 +452,11 @@
 		return card;
 	}
 
+	/**
+	 * The "generated files" card: a read-only overview of which file the run
+	 * will produce for each selected table (td file, name, file name, record
+	 * count) — editing happens in the table editor or on the tables tab.
+	 */
 	function renderOutputFilesCard() {
 		const card = el('section', { className: 'field-group card' });
 		card.appendChild(el('h3', { className: 'card-title', text: strings.outputFilesTitle }));
@@ -627,7 +610,6 @@
 		);
 	}
 
-	/** Linked Python interpreter: status text + icon, plus a button to (re-)link it (see project/python.ts). */
 	/**
 	 * "Python environment": the linked interpreter and the requirements.txt that
 	 * says what it has to provide. Both describe the same thing — where the run
@@ -642,6 +624,7 @@
 		return card;
 	}
 
+	/** Linked Python interpreter: status text + icon, plus a button to (re-)link it (see project/python.ts). */
 	function renderPythonField() {
 		const field = el('div', { className: 'field' });
 		field.appendChild(el('label', { text: strings.pythonSectionLabel }));
@@ -679,11 +662,7 @@
 		return field;
 	}
 
-	// ---------------------------------------------------------------------
-	// "Tables" tab: picker tree (namespaces + checkboxes) + record counts
-	// ---------------------------------------------------------------------
-
-	/** Whether the tree contains any table node at all. @param {ProjectPickerNode[]} nodes */
+	/** Number of tables in the tree that belong to the project. @param {ProjectPickerNode[]} nodes */
 	function countCheckedTables(nodes) {
 		let count = 0;
 		for (const node of nodes) {
@@ -915,11 +894,9 @@
 		return renderThemedIcon(pair, 'tree-file-icon');
 	}
 
-	// ---------------------------------------------------------------------
 	// Context menu of the namespace rows: webviews have no native VS Code
 	// context menu, so this is a custom one styled via the menu theme variables
 	// (see .context-menu in main.css).
-	// ---------------------------------------------------------------------
 
 	/** Tears down the currently open context menu (at most one at a time). @type {(() => void) | null} */
 	let closeContextMenu = null;
@@ -1213,7 +1190,7 @@
 		if (!node.found) {
 			recordsTd.appendChild(el('span', { className: 'missing-file-note', text: strings.tablesMissingFileText }));
 		} else if (!node.checked) {
-			// Noch nicht Teil des Projekts -> keine Datensatzanzahl relevant.
+			// Not part of the project yet -> no record count to show.
 		} else {
 			// The icon in front of the value marks the kind of table: primary (a
 			// fixed total), referenced/secondary (a count per record of the
@@ -1284,7 +1261,7 @@
 	 *
 	 * Empty is an error in both cases (mandatory value) — the same rule that
 	 * produces the Problems diagnostics in the extension host (see
-	 * buildRecordsDiagnostics in project/editorProvider.ts).
+	 * validateProjectRecords in src/project/validation.ts).
 	 * @param {ProjectPickerTableNode} node
 	 */
 	function renderRecordsInput(node) {
@@ -1372,10 +1349,8 @@
 		return input;
 	}
 
-	// ---------------------------------------------------------------------
 	// "ER Diagram" tab: read-only ER diagram of the selected tables (automatic
 	// layout and SVG rendering live in media/diagram.js)
-	// ---------------------------------------------------------------------
 
 	function renderDiagramTab() {
 		const section = el('section', { className: 'tab-panel diagram-section' });
@@ -1399,10 +1374,6 @@
 		);
 		return section;
 	}
-
-	// ---------------------------------------------------------------------
-	// Nachrichten vom Extension-Host
-	// ---------------------------------------------------------------------
 
 	window.addEventListener('message', (event) => {
 		const message = event.data;

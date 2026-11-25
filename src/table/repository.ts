@@ -10,12 +10,12 @@ import { KnownTableRef } from '../generator/types';
  * A `.td` file in the workspace, read raw and parsed — the shared basis for
  * everything that scans the workspace for tables: the FK "referenced
  * table"/"referenced column" pickers in the table editor (see
- * toTableOptions below), the project editor's table picker (grouped by schema,
- * grouped by schema) and the FK dependency resolution there (which needs the
- * full columns including `fk`/`fk_table`, not just their names).
+ * toTableOptions below), the project editor's table picker (grouped by
+ * schema) and the FK dependency resolution there (which needs the full columns
+ * including `fk`/`fk_table`, not just their names).
  */
 export interface TableEntry {
-	/** Absolute URI of the file — for opening it (e.g. from the project table tree) or re-reading it. */
+	/** Absolute URI of the file — for opening it (e.g. from the project editor's table picker) or re-reading it. */
 	uri: vscode.Uri;
 	/** Workspace-relative path (POSIX separators), via `vscode.workspace.asRelativePath`. */
 	relativePath: string;

@@ -6,7 +6,7 @@
  * project/toml.ts) and serializes it back to TOML after every change.
  */
 
-/** One of the tables belonging to this project (selected via the table tree, see project/tree.ts). */
+/** One of the tables belonging to this project (selected on the tables tab of the project editor). */
 export interface ProjectTable {
 	/** Workspace-relative path (POSIX separators) of the associated `.td` file. */
 	path: string;
@@ -16,8 +16,8 @@ export interface ProjectTable {
 	 * tables with an outgoing foreign key (referenced, i.e. secondary tables)
 	 * the count per record of the referenced table — a fixed number ("5") or a
 	 * range ("1..3"), see table/cardinality.ts. Mandatory for every selected
-	 * table; if the value is missing the project editor reports it in the
-	 * Problems view (see buildRecordsDiagnostics in project/editorProvider.ts).
+	 * table; a missing value is reported in the Problems view (see
+	 * validateProjectRecords in project/validation.ts).
 	 */
 	records?: string;
 }
@@ -48,7 +48,7 @@ export interface Project {
 	 * generators need beyond the built-in ones — relative to the project file
 	 * (absolute paths allowed). Before a run the linked interpreter is checked
 	 * against it, and anything missing is offered for installation (see
-	 * checkRequirements in project/run.ts). Empty -> nothing extra is required.
+	 * checkRequirements in project/requirements.ts). Empty -> nothing extra is required.
 	 */
 	requirements: string;
 	tables: ProjectTable[];

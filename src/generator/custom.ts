@@ -12,9 +12,9 @@ import { CUSTOM_GENERATOR_PREFIX } from './types';
  *
  * Display, TOML part, validation and required references all come from the base
  * class's generic implementations — driven by the parameter list declared in
- * the .tdgen file. The file's Python code (generate/parse_params/display_value)
- * only runs during a generator run (see python/generate.py), never in the
- * extension host.
+ * the .tdgen file. The file's Python code never runs in the extension host: a
+ * generator run executes it (see python/generate.py), the notebook its cells,
+ * and the background validation the `validate` cell (see src/diagnostics.ts).
  */
 export class CustomGenerator extends GeneratorBase {
 	public readonly file: GeneratorFile;

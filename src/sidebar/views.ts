@@ -160,10 +160,6 @@ abstract class IndexView<T> implements vscode.TreeDataProvider<T> {
 	public abstract getTreeItem(element: T): vscode.TreeItem;
 }
 
-// ---------------------------------------------------------------------------
-// Flat views: projects, lookup lists, generators
-// ---------------------------------------------------------------------------
-
 /**
  * A flat list of files. The three flat views differ only in where their
  * entries come from and what they are called, so everything else lives here
@@ -207,10 +203,6 @@ class FlatFileView extends IndexView<FileNode> {
 		return item;
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Schema: namespace tree with the tables underneath, filterable
-// ---------------------------------------------------------------------------
 
 type SchemaNode =
 	| { kind: 'schema'; id: string; segment: string; children: SchemaNode[] }
@@ -402,8 +394,6 @@ class SchemaView extends IndexView<SchemaNode> {
 		return toNodes(root, '');
 	}
 }
-
-// ---------------------------------------------------------------------------
 
 /** Registers all sidebar views and their commands; call once during activation. */
 export function registerSidebar(context: vscode.ExtensionContext, index: WorkspaceIndex): void {

@@ -67,6 +67,46 @@
 	}
 
 	/**
+	 * One button of a tab bar. The three editors differ only in which tabs they
+	 * have, so the caller says whether this one is the active tab and what
+	 * selecting it does.
+	 * @param {string} label
+	 * @param {() => boolean} isActive
+	 * @param {() => void} onSelect Called when the tab is clicked while it is not the active one.
+	 */
+	function renderTabButton(label, isActive, onSelect) {
+		const btn = el('button', { className: 'tab' + (isActive() ? ' active' : ''), text: label });
+		btn.type = 'button';
+		btn.setAttribute('role', 'tab');
+		btn.setAttribute('aria-selected', String(isActive()));
+		btn.addEventListener('click', () => {
+			if (!isActive()) {
+				onSelect();
+			}
+		});
+		return btn;
+	}
+
+	/**
+	 * Toolbar button with a codicon and a label.
+	 * @param {string} icon codicon name without the prefix, e.g. "add"
+	 * @param {string} label
+	 * @param {() => void} onClick
+	 * @param {string} [title]
+	 */
+	function renderToolbarButton(icon, label, onClick, title) {
+		const btn = /** @type {HTMLButtonElement} */ (el('button', { className: 'toolbar-btn' }));
+		btn.type = 'button';
+		if (title) {
+			btn.title = title;
+		}
+		btn.appendChild(el('i', { className: `codicon codicon-${icon}` }));
+		btn.appendChild(document.createTextNode(label));
+		btn.addEventListener('click', onClick);
+		return btn;
+	}
+
+	/**
 	 * Labelled text input (name, schema, …) — the shared basis of the overview
 	 * tabs of the table, project and lookup editors.
 	 * @param {string} id
@@ -270,13 +310,11 @@
 		textarea.style.height = `${textarea.scrollHeight}px`;
 	}
 
-	// ---------------------------------------------------------------------
 	// Markdown: a very small, deliberately restricted renderer for the
 	// description fields. It first escapes every piece of HTML in the raw text
 	// consistently and only then applies a small, safe subset of markdown
 	// syntax (bold, italic, code, links, lists, paragraphs) — raw HTML is never
 	// let through.
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Escapes every HTML-significant character; applied before any markdown.
@@ -599,7 +637,6 @@
 		}
 	}
 
-	// ---------------------------------------------------------------------
 	// Grid column widths: shared resize logic for table.js (the column grid)
 	// and project.js (the table picker tree) — both grids start with
 	// table-layout: auto so that columns without a manually set width settle on
@@ -607,7 +644,6 @@
 	// really in the DOM can the width actually needed be measured (see
 	// fixColumnWidths) and the table switched to table-layout: fixed — only
 	// then does a manually dragged <col> width reliably take effect.
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Builds the <colgroup> for a grid: one <col> per column in `order`, plus an
@@ -867,12 +903,10 @@
 		}
 	}
 
-	// ---------------------------------------------------------------------
 	// Floating menu: shared basis for "insert dynamic value" (file name/output
 	// folder in table.js/project.js). Webviews have no native VS Code menu, so
 	// this is a custom one styled via the menu theme variables (see
 	// .context-menu in main.css) — at most one open at a time.
-	// ---------------------------------------------------------------------
 
 	/** @type {(() => void) | null} */
 	let closeFloatingMenu = null;
@@ -954,13 +988,11 @@
 		};
 	}
 
-	// ---------------------------------------------------------------------
 	// Tag field (Power-Automate style): constant text is directly editable,
 	// while dynamic `{…}` variables appear as atomic tags — deletable with
 	// Backspace/Delete like a single character, and a click on a tag removes
 	// it. Used for the per-table file name (table.js) and the per-project
 	// output folder (project.js).
-	// ---------------------------------------------------------------------
 
 	/**
 	 * Builds the tag field; `labelFor`/`iconFor` supply the display of a `{…}`
@@ -1132,6 +1164,8 @@
 		keepTabScroll,
 		renderMarkdownText,
 		renderMarkdownField,
+		renderTabButton,
+		renderToolbarButton,
 		renderTextField,
 		renderLabeledMarkdownField,
 		renderErrorState,

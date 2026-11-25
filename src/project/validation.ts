@@ -5,7 +5,7 @@
  * for referenced ones), and its `.td` file must still exist.
  *
  * Deliberately free of any vscode dependency (easy to test); the caller
- * (project/editorProvider.ts) translates the messages for the Problems view via
+ * (src/diagnostics.ts) translates the messages for the Problems view via
  * vscode.l10n, while the webview surfaces the same rules inline on the field
  * (see media/project.js).
  */

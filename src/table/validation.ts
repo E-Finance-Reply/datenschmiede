@@ -8,7 +8,7 @@ import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef } f
  * syntactically valid (table/toml.ts/parseTableText already covers that).
  *
  * Deliberately free of any vscode dependency (easy to test); the caller
- * (table/editorProvider.ts) translates the messages for the Problems view via
+ * (src/diagnostics.ts) translates the messages for the Problems view via
  * vscode.l10n, while the webview surfaces the same rules inline on the field
  * (see media/table.js).
  *

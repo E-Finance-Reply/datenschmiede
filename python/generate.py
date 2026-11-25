@@ -24,9 +24,13 @@
 # table_start / table_done / done / error) — the extension host translates them
 # into the VS Code progress indicator.
 
+import csv as csv_module
+import io
 import json
+import os
 import re
 import sys
+import tempfile
 import traceback
 from datetime import datetime, timedelta
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
@@ -71,10 +75,17 @@ if _missing:
          message="Missing Python packages: " + ", ".join(_missing))
     sys.exit(3)
 
-import csv as csv_module
-
 RNG = np.random.default_rng()
 RUN_DT = datetime.now()
+
+# The `{…}` variables that stand for the moment of the run — the same in the
+# output folder of a project and in the file or sheet name of a table.
+RUN_TIME_VARIABLES = {
+    "date": lambda: RUN_DT.strftime("%Y%m%d"),
+    "time": lambda: RUN_DT.strftime("%H%M%S"),
+    "datetime": lambda: RUN_DT.strftime("%Y%m%d_%H%M%S"),
+    "timestamp": lambda: str(int(RUN_DT.timestamp())),
+}
 
 # Placeholder `{column}` in a generator parameter value: the parameter then
 # carries not one fixed value but one per record, taken from another column of
@@ -165,8 +176,6 @@ class DuckStore(TableStore):
     name = "duckdb"
 
     def __init__(self, duckdb_module, tempdir):
-        import os
-
         self._duckdb = duckdb_module
         self._dir = tempdir
         self._con = duckdb_module.connect(os.path.join(tempdir.name, "run.duckdb"))
@@ -224,8 +233,6 @@ def open_store(temp_root=None):
     database goes below it, so the host can remove what a killed run leaves
     behind — cancelling ends the process without it ever reaching close().
     """
-    import tempfile
-
     try:
         import duckdb
     except ImportError:
@@ -383,13 +390,6 @@ def indent_body(body):
     return "\n".join("    " + line for line in (body or "pass").split("\n"))
 
 
-def os_path_stem(path):
-    """File name of a path without its extension (for ctx.file_name)."""
-    import os
-
-    return os.path.splitext(os.path.basename(path))[0]
-
-
 class FileContext:
     """
     The `ctx` object handed to a custom file generator's `write` method (see the
@@ -449,15 +449,13 @@ class FileContext:
 
     def as_excel(self, df, sheet_name=None):
         """The records as an Excel workbook — returns bytes, ready to be returned from write()."""
-        import io as _io
-
         try:
             import openpyxl  # noqa: F401 — only needed as the pandas engine
         except ImportError:
             emit("error", code="missing-packages", packages=["openpyxl"],
                  message="Missing Python package: openpyxl (required for Excel output)")
             sys.exit(3)
-        buffer = _io.BytesIO()
+        buffer = io.BytesIO()
         with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
             df.to_excel(writer, sheet_name=sanitize_sheet_name(sheet_name or self.table_name), index=False)
         return buffer.getvalue()
@@ -711,10 +709,6 @@ class Runner:
         # rebuilding them for every column that draws from the list.
         self._lookup_cache = {}
 
-    # ------------------------------------------------------------------
-    # Ordering
-    # ------------------------------------------------------------------
-
     def values(self, label, column):
         """
         Values of one column of any table of the run: from the table currently
@@ -801,8 +795,7 @@ class Runner:
             generator = column.get("generator")
             if not generator:
                 return set()
-            deps = set(generator.get("own_column_refs", []))
-            return deps
+            return set(generator.get("own_column_refs", []))
 
         remaining = {c["name"]: c for c in columns}
         # The declared column order as an index map, built once (calling
@@ -827,10 +820,6 @@ class Runner:
             ordered.append(column)
             del remaining[column["name"]]
         return ordered
-
-    # ------------------------------------------------------------------
-    # Lookup lists
-    # ------------------------------------------------------------------
 
     def lookup_column(self, name, column):
         """Values and weights of one lookup list column (cached per list)."""
@@ -908,10 +897,6 @@ class Runner:
         indices = RNG.choice(count, size=n, p=p)
         self.lookup_row_indices[key] = indices
         return indices
-
-    # ------------------------------------------------------------------
-    # Generators
-    # ------------------------------------------------------------------
 
     def resolve_param_template(self, table, column, template, n):
         """
@@ -1140,10 +1125,6 @@ class Runner:
         # string / text / anything unknown
         return pd.Series([f"{name}_{i}" for i in range(1, n + 1)], dtype=object)
 
-    # ------------------------------------------------------------------
-    # Table run
-    # ------------------------------------------------------------------
-
     def run_table(self, table):
         """Generates all rows of one table and returns their count."""
         label = table["label"]
@@ -1192,10 +1173,6 @@ class Runner:
 
         return n
 
-    # ------------------------------------------------------------------
-    # Output
-    # ------------------------------------------------------------------
-
     def resolve_output_dir(self):
         """
         Resolves the plan's output folder: the template's `{…}` variables
@@ -1203,20 +1180,12 @@ class Runner:
         segment is sanitized; relative paths are resolved against the folder of
         the project file. Empty -> `output`.
         """
-        import os
-
         template = (self.plan.get("output_path") or "").strip() or "output"
 
         def replace(match):
             token = match.group(1).strip()
-            if token == "date":
-                return RUN_DT.strftime("%Y%m%d")
-            if token == "time":
-                return RUN_DT.strftime("%H%M%S")
-            if token == "datetime":
-                return RUN_DT.strftime("%Y%m%d_%H%M%S")
-            if token == "timestamp":
-                return str(int(RUN_DT.timestamp()))
+            if token in RUN_TIME_VARIABLES:
+                return RUN_TIME_VARIABLES[token]()
             if token == "project":
                 # One folder name at most: a "/" or ".." in the project name
                 # must not add path segments of its own and lead out of the
@@ -1243,14 +1212,8 @@ class Runner:
 
         def replace(match):
             token = match.group(1).strip()
-            if token == "date":
-                return RUN_DT.strftime("%Y%m%d")
-            if token == "time":
-                return RUN_DT.strftime("%H%M%S")
-            if token == "datetime":
-                return RUN_DT.strftime("%Y%m%d_%H%M%S")
-            if token == "timestamp":
-                return str(int(RUN_DT.timestamp()))
+            if token in RUN_TIME_VARIABLES:
+                return RUN_TIME_VARIABLES[token]()
             if token == "schema":
                 return (table.get("schema") or "").strip()
             if token == "table":
@@ -1324,8 +1287,6 @@ class Runner:
         file created — or None for the "temp" file type, which generates the
         records without writing anything.
         """
-        import os
-
         fmt = (table["output"].get("format") or "csv").strip().lower()
         if fmt == "temp":
             # Temporary table: the records stay in memory for other tables to
@@ -1346,8 +1307,6 @@ class Runner:
 
     def output_path(self, table, n, out, extension):
         """Full path of the file to write, from the resolved file name template."""
-        import os
-
         return os.path.join(self.out_dir, self.resolve_filename(table, n, out) + "." + extension)
 
     def write_csv(self, table, df, n):
@@ -1454,10 +1413,6 @@ class Runner:
             handle.write(text)
         return path
 
-    # ------------------------------------------------------------------
-    # Custom file generators (.filegen)
-    # ------------------------------------------------------------------
-
     def custom_writer(self, name):
         """Compiles a `.filegen` write method from the code shipped in the plan (once per run)."""
         defn = self.file_generators.get(name)
@@ -1493,7 +1448,8 @@ class Runner:
         extension = sanitize_filename((defn.get("extension") or "txt").strip().lstrip(".") or "txt")
         path = self.output_path(table, n, out, extension)
 
-        ctx = FileContext(self, table, n, os_path_stem(path))
+        # ctx.file_name: the resolved name without its extension.
+        ctx = FileContext(self, table, n, os.path.splitext(os.path.basename(path))[0])
         result = write(out, ctx)
         if isinstance(result, (bytes, bytearray)):
             with open(path, "wb") as handle:
@@ -1503,10 +1459,6 @@ class Runner:
             with open(path, "w", encoding=encoding, newline="") as handle:
                 handle.write("" if result is None else str(result))
         return path
-
-    # ------------------------------------------------------------------
-    # Fixed length: field layout
-    # ------------------------------------------------------------------
 
     def fixed_fields(self, table, cfg):
         """
@@ -1541,10 +1493,6 @@ class Runner:
                 "".join(pad_fixed(fixed_text(row.get(str(f.get("column") or "")), decimal), f, truncate) for f in fields)
             )
         return "".join(line + newline for line in lines)
-
-    # ------------------------------------------------------------------
-    # JSON/XML: target structure + mapping
-    # ------------------------------------------------------------------
 
     def structure_nodes(self, table, cfg, leaf_kind="value"):
         """

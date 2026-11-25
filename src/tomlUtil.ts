@@ -8,12 +8,12 @@
 import { parse, TomlError } from 'smol-toml';
 
 /**
- * Thrown when the TOML text of a .td/.tdproject file cannot be parsed (for
- * example because the file was hand-edited into an invalid state).
+ * Thrown when the text of a project file cannot be parsed (for example because
+ * it was hand-edited into an invalid state) — TOML, and the CSV of a `.lkp`.
  *
- * Deliberately free of any vscode dependency so it stays easy to test; the
- * caller (table/editorProvider.ts, project/editorProvider.ts) is responsible
- * for translating and formatting the message via vscode.l10n.
+ * Deliberately free of any vscode dependency so it stays easy to test;
+ * translating and formatting the message via vscode.l10n is the job of the
+ * caller (formatParseError in editorWebview.ts, src/diagnostics.ts).
  */
 export class ParseError extends Error {
 	/** 1-based line the error occurred on, if known. */

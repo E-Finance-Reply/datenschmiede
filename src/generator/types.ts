@@ -92,7 +92,7 @@ export interface GeneratorContext {
 	lookups: KnownLookupRef[];
 }
 
-/** Kinds of validation result for a generator configuration — the caller (table/editorProvider.ts) translates them via vscode.l10n. */
+/** Kinds of validation result for a generator configuration — the caller (src/diagnostics.ts) translates them via vscode.l10n. */
 export type GeneratorIssueKind =
 	| 'gen-param-missing'
 	| 'gen-param-invalid'

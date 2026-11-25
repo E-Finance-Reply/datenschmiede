@@ -27,6 +27,8 @@
 		renderMarkdownText,
 		keepTabScroll,
 		renderMarkdownField,
+		renderTabButton: renderTabButtonCommon,
+		renderToolbarButton,
 		renderTextField: renderTextFieldCommon,
 		renderLabeledMarkdownField,
 		renderErrorState,
@@ -97,7 +99,7 @@
 	/** @typedef {{name:string,columns:string[]}} LookupOption */
 	/** @typedef {import('../src/table/webviewStrings').WebviewStrings} WebviewStrings */
 
-	/** @type {WebviewStrings | null} strings kommen einmalig per 'init'-Message vom Extension-Host */
+	/** @type {WebviewStrings | null} the strings arrive once via the 'init' message from the extension host */
 	let strings = null;
 	/** @type {Table} */
 	let state = { schema: '', name: '', description: '', drivingLookup: '', columns: [], output: defaultOutput() };
@@ -326,7 +328,6 @@
 		return schema ? `${schema}.${name}` : name;
 	}
 
-	// ---------------------------------------------------------------------
 	// Anti-flicker: option broadcasts from the extension host (after every file
 	// change in the workspace) no longer trigger an immediate re-render.
 	// Unchanged lists are ignored entirely; for real changes the re-render is
@@ -334,7 +335,6 @@
 	// otherwise the field would lose focus and cursor on every broadcast (the
 	// former "flicker"). For the mechanism see createDeferredRenderer in
 	// common.js.
-	// ---------------------------------------------------------------------
 
 	/** Last processed picker lists (JSON), used to ignore unchanged broadcasts. */
 	let lastOptionsJson = '';
@@ -384,10 +384,6 @@
 		vscode.postMessage({ type: 'openRelative', target });
 	}
 
-	// ---------------------------------------------------------------------
-	// Header area: tabs (SQL-Developer-style object navigation)
-	// ---------------------------------------------------------------------
-
 	function renderTabs() {
 		const bar = el('div', { className: 'tabbar' });
 		bar.setAttribute('role', 'tablist');
@@ -427,24 +423,17 @@
 		}
 	}
 
-	/** @param {'overview'|'columns'|'structure'|'fixed'} tab */
+	/** @param {'overview'|'columns'|'structure'|'fixed'} tab @param {string} label */
 	function renderTabButton(tab, label) {
-		const btn = el('button', { className: 'tab' + (activeTab === tab ? ' active' : ''), text: label });
-		btn.type = 'button';
-		btn.setAttribute('role', 'tab');
-		btn.setAttribute('aria-selected', String(activeTab === tab));
-		btn.addEventListener('click', () => {
-			if (activeTab !== tab) {
+		return renderTabButtonCommon(
+			label,
+			() => activeTab === tab,
+			() => {
 				activeTab = tab;
 				render();
-			}
-		});
-		return btn;
+			},
+		);
 	}
-
-	// ---------------------------------------------------------------------
-	// "Overview" tab: name / schema / description + output (file name, CSV)
-	// ---------------------------------------------------------------------
 
 	function renderOverviewTab() {
 		const stack = el('div', { className: 'tab-panel overview-stack' });
@@ -459,7 +448,7 @@
 				(v) => {
 					state.name = v;
 				},
-				// Large title font as in the generator editor.
+				// Large title font, the same in all three editors.
 				'title-input',
 			),
 		);
@@ -542,11 +531,7 @@
 		return renderTextFieldCommon(id, labelText, value, placeholder, onChange, postEditDebounced, postEdit, extraClass);
 	}
 
-	// ---------------------------------------------------------------------
-	// Overview: output card — file name as a tag field + CSV settings
-	// ---------------------------------------------------------------------
-
-	/** Anzeigename einer Dateinamen-Variable (`{…}`-Token ohne Klammern) — gemeinsame Beschriftungen, siehe common.js. @param {string} token */
+	/** Display name of a file name variable (the `{…}` token without braces) — the labels are shared, see common.js. @param {string} token */
 	function variableLabel(token) {
 		return variableLabelCommon(strings, token);
 	}
@@ -1081,15 +1066,12 @@
 		showFloatingMenu(x, y, entries);
 	}
 
-
-	// ---------------------------------------------------------------------
 	// "Structure" tab: the JSON/XML target structure AND the value mapping of
 	// its leaves in ONE indented tree grid — shape and mapping belong to the
 	// same node, so keeping them in separate tabs only meant switching back and
 	// forth to see which column fills which element. The tree describes ONE
 	// record; the writer repeats it for every generated row (see
 	// python/generate.py).
-	// ---------------------------------------------------------------------
 
 	/** Indentation per nesting level (px) in the grid's name column. */
 	const STRUCTURE_INDENT = 24;
@@ -1452,16 +1434,6 @@
 		}
 	}
 
-	/** Toolbar button with a codicon (structure toolbar). */
-	function renderToolbarButton(icon, label, onClick) {
-		const btn = /** @type {HTMLButtonElement} */ (el('button', { className: 'toolbar-btn' }));
-		btn.type = 'button';
-		btn.appendChild(el('i', { className: `codicon codicon-${icon}` }));
-		btn.appendChild(document.createTextNode(label));
-		btn.addEventListener('click', onClick);
-		return btn;
-	}
-
 	/** Empty state of the structure tab (same layout as the columns tab's). */
 	function renderStructureEmptyState(icon, text, actionLabel, onAction) {
 		const empty = el('div', { className: 'empty-state' });
@@ -1508,12 +1480,10 @@
 		return wrapSelectWithChevron(select);
 	}
 
-	// ---------------------------------------------------------------------
 	// "Record layout" tab: the fixed-length field list. The fields sit next to
 	// each other without a separator, so their order and widths alone decide
 	// where a value starts and ends — which is why the grid also shows each
 	// field's start offset and the resulting record length.
-	// ---------------------------------------------------------------------
 
 	/** Fixed column widths (px) of the layout grid — see STRUCTURE_COLUMN_WIDTHS. */
 	const FIXED_COLUMN_WIDTHS = { column: 260, start: 80, width: 110, align: 130, pad: 140, actions: 118 };
@@ -1794,11 +1764,9 @@
 		return input;
 	}
 
-	// ---------------------------------------------------------------------
 	// Generators: display text + warning checks (a small counterpart to
 	// GeneratorBase.displayString/validate in src/generator/base.ts — the
 	// webview works without module bundling, hence the duplication)
-	// ---------------------------------------------------------------------
 
 	/** @param {string} template @param {Record<string,string>} params */
 	function fillDisplayTemplate(template, params) {
@@ -1829,7 +1797,7 @@
 		return generatorOptions.find((o) => o.id === id) || null;
 	}
 
-	/** Anzeige-Text der Generator-Konfiguration einer Spalte (leer ohne Generator). @param {Column} column */
+	/** Display text of a column's generator configuration (empty without a generator). @param {Column} column */
 	function generatorDisplayString(column) {
 		const config = column.generator;
 		// FK columns show WHAT they reference — the grid has no reference columns
@@ -2031,10 +1999,6 @@
 		}
 		return null;
 	}
-
-	// ---------------------------------------------------------------------
-	// "Columns" tab: toolbar + grid
-	// ---------------------------------------------------------------------
 
 	/** Fixed column order of the grid, for buildColGroup (see common.js). */
 	const COLUMN_ORDER = ['num', 'name', 'type', 'desc', 'pk', 'fk', 'gen', 'actions'];
@@ -2278,10 +2242,6 @@
 		return row;
 	}
 
-	// ---------------------------------------------------------------------
-	// Generator-Zelle: Auswahl + Stift (Parameter-Dialog) + Warnungs-Anzeige
-	// ---------------------------------------------------------------------
-
 	/**
 	 * Builds a column's generator cell: a select over all applicable generators
 	 * (the selected option shows the configuration's display text rather than
@@ -2405,8 +2365,8 @@
 			}
 			postEdit();
 			refresh();
-			// Direkt den Parameter-Dialog anbieten, wenn der neue Generator
-			// Parameter hat — spart den zweiten Klick auf den Stift.
+			// Offer the parameter dialog right away if the new generator has
+			// parameters — it saves the second click on the pencil.
 			const option = id ? findGeneratorOption(id) : null;
 			if (option && option.parameters.length > 0) {
 				openParamDialog(column, option, refresh, { restore: before, onRestored: rebuild });
@@ -2578,9 +2538,9 @@
 		}
 
 		/**
-		 * Zum Datentyp passendes Eingabefeld eines Parameters.
+		 * The input field matching a parameter's data type.
 		 * @param {GeneratorParameter} parameter
-		 * @param {boolean} asText Freies Textfeld erzwingen (Vorlage mit `{spalte}`) statt Auswahl/Datumsfeld.
+		 * @param {boolean} asText Forces a free text field (a template with `{column}`) instead of a picker or date field.
 		 */
 		function buildParamControl(parameter, asText) {
 			const commit = (value, immediate) => {
@@ -2799,7 +2759,6 @@
 		return checkbox;
 	}
 
-	// ---------------------------------------------------------------------
 	// Foreign key picker: the referenced table AND column are chosen together
 	// in one dialog, opened by the FK checkbox (and re-opened by the pencil of
 	// the generator cell). The grid therefore no longer carries two reference
@@ -2809,7 +2768,6 @@
 	// their schema (`shop.core.customers` -> shop > core > customers), the same
 	// grouping the project editor's table picker uses; below each table sit its
 	// columns, and picking one completes the reference.
-	// ---------------------------------------------------------------------
 
 	/** Tears down an open FK picker (at most one at a time). @type {((picked: boolean) => void) | null} */
 	let closeFkPicker = null;
@@ -3111,11 +3069,9 @@
 		search.input.focus();
 	}
 
-	// ---------------------------------------------------------------------
 	// Preview: has the extension host (the Python runner) generate 20 records
 	// with the current configuration — including every column, even those
 	// hidden via the eye toggle — and shows them in a table inside a dialog.
-	// ---------------------------------------------------------------------
 
 	/** `true` while a preview generation is running (the button then shows a spinner). */
 	let previewRunning = false;
@@ -3353,10 +3309,6 @@
 			btn.focus();
 		}
 	}
-
-	// ---------------------------------------------------------------------
-	// Nachrichten vom Extension-Host
-	// ---------------------------------------------------------------------
 
 	window.addEventListener('message', (event) => {
 		const message = event.data;

@@ -1,14 +1,13 @@
 /**
  * Data model of a .tdgen file (a custom generator).
  *
- * As in table/model.ts this model is the "truth" the generator editor webview
- * works with; the extension host builds it from the TOML text (see
- * generator/toml.ts) and serializes it back to TOML after every change.
+ * This model is what the generator notebook works with: its serializer builds
+ * it from the TOML text (see generator/toml.ts) and writes it back as TOML when
+ * the notebook is saved (see generator/notebookCells.ts for the cells).
  *
  * The actual generation code lives in `code` as Python method bodies: the
- * signatures are fixed (see the *_SIGNATURE constants) and are shown in the
- * editor as a read-only header above the editable body — like the fixed cells
- * of a Jupyter notebook.
+ * signatures are fixed (see the *_SIGNATURE constants) and form the first line
+ * of the respective notebook cell, above the editable body.
  */
 
 import { GeneratorParameter } from './types';

@@ -26,6 +26,8 @@
 		bindText,
 		debounce,
 		keepTabScroll,
+		renderTabButton: renderTabButtonCommon,
+		renderToolbarButton,
 		renderTextField: renderTextFieldCommon,
 		renderLabeledMarkdownField,
 		renderErrorState,
@@ -64,10 +66,8 @@
 
 	const postEditDebounced = debounce(postEdit, 250);
 
-	// ---------------------------------------------------------------------
 	// Weights: a copy of the vscode-free helpers from src/lookup/model.ts — the
 	// webview works without module bundling and cannot import them.
-	// ---------------------------------------------------------------------
 
 	/** Parses a weight; `null` for empty or invalid input. @param {string} raw @returns {number | null} */
 	function parseWeight(raw) {
@@ -125,10 +125,6 @@
 		}
 	}
 
-	// ---------------------------------------------------------------------
-	// Header area: tabs
-	// ---------------------------------------------------------------------
-
 	function renderTabs() {
 		const bar = el('div', { className: 'tabbar' });
 		bar.setAttribute('role', 'tablist');
@@ -139,22 +135,15 @@
 
 	/** @param {'overview'|'values'} tab @param {string} label */
 	function renderTabButton(tab, label) {
-		const btn = el('button', { className: 'tab' + (activeTab === tab ? ' active' : ''), text: label });
-		btn.type = 'button';
-		btn.setAttribute('role', 'tab');
-		btn.setAttribute('aria-selected', String(activeTab === tab));
-		btn.addEventListener('click', () => {
-			if (activeTab !== tab) {
+		return renderTabButtonCommon(
+			label,
+			() => activeTab === tab,
+			() => {
 				activeTab = tab;
 				render();
-			}
-		});
-		return btn;
+			},
+		);
 	}
-
-	// ---------------------------------------------------------------------
-	// "Overview" tab: name / description + distribution chart
-	// ---------------------------------------------------------------------
 
 	function renderOverviewTab() {
 		const wrap = el('section', { className: 'tab-panel overview-stack' });
@@ -169,7 +158,7 @@
 				(v) => {
 					state.name = v;
 				},
-				// Large title font as in the generator editor.
+				// Large title font, the same in all three editors.
 				'title-input',
 			),
 		);
@@ -247,18 +236,14 @@
 		return card;
 	}
 
-	// ---------------------------------------------------------------------
-	// "Values" tab: toolbar + grid
-	// ---------------------------------------------------------------------
-
 	function renderValuesTab() {
 		const section = el('section', { className: 'tab-panel columns-section' });
 
 		const toolbar = el('div', { className: 'toolbar' });
-		toolbar.appendChild(renderToolbarButton('codicon-add', strings.addRowButton, addRow));
-		toolbar.appendChild(renderToolbarButton('codicon-split-horizontal', strings.addColumnButton, () => addColumn('')));
+		toolbar.appendChild(renderToolbarButton('add', strings.addRowButton, addRow));
+		toolbar.appendChild(renderToolbarButton('split-horizontal', strings.addColumnButton, () => addColumn('')));
 		const evenButton = renderToolbarButton(
-			'codicon-law',
+			'law',
 			strings.distributeEvenlyButton,
 			distributeWeightsEvenly,
 			strings.distributeEvenlyTooltip,
@@ -268,7 +253,7 @@
 		// Starts disabled; once the total row exists (rows > 0), updateTotalRow
 		// sets the state according to the current sum.
 		normalizeButton = renderToolbarButton(
-			'codicon-percentage',
+			'percentage',
 			strings.normalizeWeightsButton,
 			normalizeWeights,
 			strings.normalizeWeightsTooltip,
@@ -361,19 +346,6 @@
 		pendingColumnSizing = () => fixColumnWidths(table, resizable, resizableHeaders, cols, columnWidths);
 
 		return section;
-	}
-
-	/** Toolbar button with a codicon and a label. @param {string} icon @param {string} label @param {() => void} onClick @param {string} [title] */
-	function renderToolbarButton(icon, label, onClick, title) {
-		const btn = /** @type {HTMLButtonElement} */ (el('button', { className: 'toolbar-btn' }));
-		btn.type = 'button';
-		if (title) {
-			btn.title = title;
-		}
-		btn.appendChild(el('i', { className: `codicon ${icon}` }));
-		btn.appendChild(document.createTextNode(label));
-		btn.addEventListener('click', onClick);
-		return btn;
 	}
 
 	/** Header cell of a value column: rename input plus "remove column". @param {number} index */
@@ -610,10 +582,6 @@
 		render();
 	}
 
-	// ---------------------------------------------------------------------
-	// Weight commands of the toolbar
-	// ---------------------------------------------------------------------
-
 	/**
 	 * Distributes 100 % evenly across all rows. The rounding difference at 2
 	 * decimal places (e.g. 3 × 33.33 = 99.99) is absorbed by the last row so
@@ -657,10 +625,6 @@
 		postEdit();
 		render();
 	}
-
-	// ---------------------------------------------------------------------
-	// Messages from the extension host
-	// ---------------------------------------------------------------------
 
 	window.addEventListener('message', (event) => {
 		const message = event.data;
