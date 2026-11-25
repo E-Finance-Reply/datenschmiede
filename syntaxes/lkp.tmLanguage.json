@@ -1,0 +1,47 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "Datenschmiede .lkp",
+	"scopeName": "source.datenschmiede.lkp",
+	"patterns": [
+		{
+			"match": "^\\s*(#)\\s*(name|description)\\s*(:)(.*)$",
+			"captures": {
+				"1": {
+					"name": "punctuation.definition.comment.lkp"
+				},
+				"2": {
+					"name": "support.type.property-name.lkp"
+				},
+				"3": {
+					"name": "keyword.operator.assignment.lkp"
+				},
+				"4": {
+					"name": "string.unquoted.lkp"
+				}
+			}
+		},
+		{
+			"match": "^\\s*#.*$",
+			"name": "comment.line.number-sign.lkp"
+		},
+		{
+			"begin": "\"",
+			"end": "\"(?!\")",
+			"name": "string.quoted.double.lkp",
+			"patterns": [
+				{
+					"match": "\"\"",
+					"name": "constant.character.escape.lkp"
+				}
+			]
+		},
+		{
+			"match": ";",
+			"name": "punctuation.separator.lkp"
+		},
+		{
+			"match": "(?<=;|^)\\s*-?\\d+(?:[.,]\\d+)?\\s*(?=;|$)",
+			"name": "constant.numeric.lkp"
+		}
+	]
+}

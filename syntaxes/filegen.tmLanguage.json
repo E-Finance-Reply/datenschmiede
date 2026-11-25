@@ -1,0 +1,41 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "Datenschmiede .filegen",
+	"scopeName": "source.datenschmiede.filegen",
+	"patterns": [
+		{
+			"include": "#code"
+		},
+		{
+			"include": "source.datenschmiede.toml"
+		}
+	],
+	"repository": {
+		"code": {
+			"begin": "^\\s*(parameters|generate|parse_params|display_value|validate|scratch|write)\\s*(=)\\s*(\"\"\")",
+			"beginCaptures": {
+				"1": {
+					"name": "support.type.property-name.toml"
+				},
+				"2": {
+					"name": "keyword.operator.assignment.toml"
+				},
+				"3": {
+					"name": "string.quoted.triple.basic.block.toml"
+				}
+			},
+			"end": "\"\"\"(?!\")",
+			"endCaptures": {
+				"0": {
+					"name": "string.quoted.triple.basic.block.toml"
+				}
+			},
+			"contentName": "meta.embedded.block.python",
+			"patterns": [
+				{
+					"include": "source.python"
+				}
+			]
+		}
+	}
+}

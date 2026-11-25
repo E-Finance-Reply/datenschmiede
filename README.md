@@ -10,7 +10,10 @@ beliebig viele Ebenen.
 Alle Dateitypen sind unter der Haube normale Klartext-Dateien (TOML bzw.
 CSV) und damit git-freundlich; die Extension stellt dafür grafische Custom
 Editoren bereit. Wer lieber den Rohtext bearbeitet, öffnet jede Datei per
-Rechtsklick auf den Tab → **„Reopen Editor With…“** als Text.
+Rechtsklick auf den Tab → **„Reopen Editor With…“** als Text — mit
+Syntaxhervorhebung (auch in Diffs und bei Merge-Konflikten): Abschnitte,
+Schlüssel, Werte und `{platzhalter}` in den TOML-Dateien, der Python-Code der
+Generatoren als Python.
 
 | Dateityp | Inhalt | Anlegen über Befehl |
 | --- | --- | --- |

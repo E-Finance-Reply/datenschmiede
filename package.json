@@ -71,6 +71,7 @@
 				"extensions": [
 					".td"
 				],
+				"configuration": "./language-configuration/toml.json",
 				"icon": {
 					"light": "./icons/td-light.svg",
 					"dark": "./icons/td-dark.svg"
@@ -85,6 +86,7 @@
 				"extensions": [
 					".tdproject"
 				],
+				"configuration": "./language-configuration/toml.json",
 				"icon": {
 					"light": "./icons/tdproject-light.svg",
 					"dark": "./icons/tdproject-dark.svg"
@@ -99,6 +101,7 @@
 				"extensions": [
 					".lkp"
 				],
+				"configuration": "./language-configuration/lkp.json",
 				"icon": {
 					"light": "./icons/lookup-light.svg",
 					"dark": "./icons/lookup-dark.svg"
@@ -113,6 +116,7 @@
 				"extensions": [
 					".tdgen"
 				],
+				"configuration": "./language-configuration/toml.json",
 				"icon": {
 					"light": "./icons/tdgen-light.svg",
 					"dark": "./icons/tdgen-dark.svg"
@@ -127,10 +131,48 @@
 				"extensions": [
 					".filegen"
 				],
+				"configuration": "./language-configuration/toml.json",
 				"icon": {
 					"light": "./icons/filegen-light.svg",
 					"dark": "./icons/filegen-dark.svg"
 				}
+			}
+		],
+		"grammars": [
+			{
+				"scopeName": "source.datenschmiede.toml",
+				"path": "./syntaxes/datenschmiede-toml.tmLanguage.json"
+			},
+			{
+				"language": "td",
+				"scopeName": "source.datenschmiede.td",
+				"path": "./syntaxes/td.tmLanguage.json"
+			},
+			{
+				"language": "tdproject",
+				"scopeName": "source.datenschmiede.tdproject",
+				"path": "./syntaxes/tdproject.tmLanguage.json"
+			},
+			{
+				"language": "tdgen",
+				"scopeName": "source.datenschmiede.tdgen",
+				"path": "./syntaxes/tdgen.tmLanguage.json",
+				"embeddedLanguages": {
+					"meta.embedded.block.python": "python"
+				}
+			},
+			{
+				"language": "filegen",
+				"scopeName": "source.datenschmiede.filegen",
+				"path": "./syntaxes/filegen.tmLanguage.json",
+				"embeddedLanguages": {
+					"meta.embedded.block.python": "python"
+				}
+			},
+			{
+				"language": "lkp",
+				"scopeName": "source.datenschmiede.lkp",
+				"path": "./syntaxes/lkp.tmLanguage.json"
 			}
 		],
 		"customEditors": [

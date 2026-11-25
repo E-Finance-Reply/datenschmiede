@@ -1,0 +1,10 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "Datenschmiede .td",
+	"scopeName": "source.datenschmiede.td",
+	"patterns": [
+		{
+			"include": "source.datenschmiede.toml"
+		}
+	]
+}
