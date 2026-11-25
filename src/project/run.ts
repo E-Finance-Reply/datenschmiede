@@ -36,6 +36,31 @@ export async function runGenerationCommand(context: vscode.ExtensionContext, res
 		return;
 	}
 
+	// The run button, the title bar and Ctrl+F5 all end up here, and none of
+	// them is disabled while a run is in progress.
+	const key = uri.toString();
+	if (runningProjects.has(key)) {
+		void vscode.window.showInformationMessage(
+			vscode.l10n.t('Test data for this project is already being generated.'),
+		);
+		return;
+	}
+	runningProjects.add(key);
+	try {
+		await runGeneration(context, uri);
+	} finally {
+		runningProjects.delete(key);
+	}
+}
+
+/**
+ * Projects (by URI) whose run is in progress. A second run of the same project
+ * would write the same output files at the same time.
+ */
+const runningProjects = new Set<string>();
+
+/** One generator run of a project, from reading its file to the result message. */
+async function runGeneration(context: vscode.ExtensionContext, uri: vscode.Uri): Promise<void> {
 	let project: Project;
 	try {
 		project = parseProjectText(await readFileText(uri));
