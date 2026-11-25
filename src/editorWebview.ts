@@ -27,6 +27,17 @@ export function replaceDocumentText(document: vscode.TextDocument, newText: stri
 }
 
 /**
+ * A text with LF line endings, for comparing what a serializer wrote with what
+ * a document holds. VS Code rewrites the line breaks of every edit to the
+ * document's own, so the document of a file with CRLF endings (a checkout with
+ * git's autocrlf, for instance) never holds the serializer's characters — only
+ * the same text.
+ */
+function withLf(text: string): string {
+	return text.replace(/\r\n?/g, '\n');
+}
+
+/**
  * Tells the changes a custom editor made to its own document from those that
  * came from outside (undo, git, the text editor).
  *
@@ -37,25 +48,30 @@ export function replaceDocumentText(document: vscode.TextDocument, newText: stri
  * commit is still running) into one change event, or report one as two. A
  * counter then drifts: the next own edit is taken for an external change and
  * the form is rebuilt mid-input, or a real external change is swallowed.
+ *
+ * Texts are compared without regard to their line endings (see withLf): taken
+ * literally, no edit of a file with CRLF endings would be recognised as the
+ * editor's own, and a field that was only entered and left would rewrite the
+ * document.
  */
 export class SelfEdits {
-	/** The text the webview currently shows. */
+	/** The text the webview currently shows, with LF line endings. */
 	private webviewText: string;
 	/**
-	 * Texts of own edits that are still in flight. Needed on top of
-	 * `webviewText`: when two edits overlap, the intermediate state can arrive
-	 * as an event of its own, and that one is ours too even though it is no
-	 * longer what the webview shows.
+	 * Texts (with LF line endings) of own edits that are still in flight. Needed
+	 * on top of `webviewText`: when two edits overlap, the intermediate state can
+	 * arrive as an event of its own, and that one is ours too even though it is
+	 * no longer what the webview shows.
 	 */
 	private readonly pending = new Set<string>();
 
 	constructor(private readonly document: vscode.TextDocument) {
-		this.webviewText = document.getText();
+		this.webviewText = withLf(document.getText());
 	}
 
 	/** To be called when the webview is sent the document as it is now. */
 	public showsDocument(): void {
-		this.webviewText = this.document.getText();
+		this.webviewText = withLf(this.document.getText());
 	}
 
 	/**
@@ -64,16 +80,17 @@ export class SelfEdits {
 	 * own text: the document itself lags behind while edits are in flight.
 	 */
 	public async write(newText: string): Promise<void> {
-		if (newText === this.webviewText) {
+		const text = withLf(newText);
+		if (text === this.webviewText) {
 			return;
 		}
-		this.webviewText = newText;
-		this.pending.add(newText);
+		this.webviewText = text;
+		this.pending.add(text);
 		const applied = await replaceDocumentText(this.document, newText);
 		if (!applied) {
 			// Nothing was written - go back to what is really in the file.
-			this.pending.delete(newText);
-			this.webviewText = this.document.getText();
+			this.pending.delete(text);
+			this.webviewText = withLf(this.document.getText());
 		}
 	}
 
@@ -83,7 +100,7 @@ export class SelfEdits {
 	 * still queued is void.
 	 */
 	public isOwnChange(): boolean {
-		const text = this.document.getText();
+		const text = withLf(this.document.getText());
 		if (text === this.webviewText) {
 			// The final state landed - anything queued before it is done.
 			this.pending.clear();
