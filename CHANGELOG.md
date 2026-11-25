@@ -17,7 +17,7 @@ Eigene Seitenleiste bietet fünf Ansichten für Projekte, Schema, Nachschlagelis
 
 Eigene Dateigeneratoren (`.filegen`) schreiben die Ausgabedatei komplett selbst,
 Dateityp „Temporäre Tabelle“ generiert Datensätze direkt, ohne eine physische Datei anzulegen.
-Führende Nachschlagelistn steuern die Tabellen so, dass pro Listenzeile exakt ein Datensatz entsteht.
+Führende Nachschlagelisten steuern die Tabellen so, dass pro Listenzeile exakt ein Datensatz entsteht.
 
 ## 0.8.0
 

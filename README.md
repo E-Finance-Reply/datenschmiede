@@ -27,6 +27,15 @@ verschoben werden, ohne Referenzen zu brechen; wird dagegen ein *Name*
 geändert oder eine Datei gelöscht, melden alle betroffenen Stellen das als
 Problem (siehe unten).
 
+Die Befehle zum Anlegen stehen in der Befehlspalette und im Kontextmenü des
+Explorers unter **Datenschmiede**. Die eigene **Seitenleiste** (Symbol
+„Datenschmiede“ in der Aktivitätsleiste) zeigt alle Dateien des Workspace in
+vier Ansichten — **Projekte**, **Schema** (die Tabellen als Baum ihrer
+Namensräume, über **„Schema filtern…“** eingrenzbar), **Nachschlagelisten**
+und **Generatoren** (Spalten- und Dateigeneratoren) —, jeweils unter dem Namen
+aus der Datei: der Tooltip zeigt die Beschreibung, ein Klick öffnet den
+Editor.
+
 ## Installation
 
 Die Extension wird nicht über den Marketplace verteilt, sondern als
@@ -99,13 +108,13 @@ Tabs; die Dateitypen JSON, XML und feste Satzlänge bringen je einen dritten
 mit (siehe [Zielstruktur](#zielstruktur-json--xml) und
 [Satzaufbau](#satzaufbau-feste-satzlänge)).
 
-Dazu je eine eigenständige Tabelle für die übrigen Dateitypen — alle ohne
-Fremdschlüssel, also direkt über die **Vorschau** ausprobierbar.
-
 **Übersicht**: **Schema**, **Name** und **Beschreibung** — Beschreibungen
 unterstützen überall in der Extension Markdown (fett, kursiv, Code, Links,
-Listen), werden standardmäßig gerendert angezeigt und per Klick als Rohtext
-bearbeitet. Dazu die Karte **„Ausgabe“**:
+Listen, Tabellen), werden standardmäßig gerendert angezeigt und per Klick als
+Rohtext bearbeitet. Ein Link mit relativem Ziel
+(`[laender](../../lookups/laender.lkp)`) öffnet die Datei in ihrem Editor: das
+Ziel wird relativ zur Datei mit der Beschreibung aufgelöst und muss im
+Workspace liegen. Dazu die Karte **„Ausgabe“**:
 
 - **Dateiname** als Tag-Feld (an Power Automate angelehnt): fester Text
   frei editierbar, dynamische Teile als klickbare Tags — Datum/Uhrzeit,
@@ -141,7 +150,10 @@ bearbeitet. Dazu die Karte **„Ausgabe“**:
 Ellipsis), **PK**/**FK**-Checkboxen sowie der **Spaltengenerator** (siehe
 unten). Zeilen lassen sich hinzufügen, verschieben und entfernen;
 Spaltenbreiten passen sich dem Inhalt an und sind per Ziehgriff einstellbar
-(geräteweit gemerkt).
+(geräteweit gemerkt). Das **Auge** in den Zeilenaktionen nimmt eine Spalte aus
+der Ausgabedatei heraus: ihre Werte werden weiterhin generiert — als
+Fremdschlüssel-Ziel, für andere Generatoren oder für den Dateinamen —, aber
+nicht geschrieben (in der Datei `hidden = true`).
 
 Ein Klick auf die **FK-Checkbox** öffnet den Dialog **„Referenzierte Tabelle
 und Spalte“**: eine **Live-Suche** über alle Tabellen und Spalten des
@@ -488,7 +500,7 @@ mehrstufig), `positionssumme` (Aggregation `SUM(...) GROUP BY`) und
 
 Ein Testdatenprojekt bündelt eine Auswahl von Tabellen mit Datensatzanzahl
 je Tabelle, verknüpftem Python-Interpreter und Ausgabeordner — die
-Grundlage für den Generator-Lauf. Der Editor hat zwei Tabs:
+Grundlage für den Generator-Lauf. Der Editor hat drei Tabs:
 
 **Übersicht**: Name und Beschreibung, die Zeile für den verknüpften
 **Python-Interpreter** (Status samt Version, **„Ändern…“**-Knopf), der
@@ -509,11 +521,14 @@ Grundlage für den Generator-Lauf. Der Editor hat zwei Tabs:
 - **Ausgabeordner** als Tag-Feld — fester Text (auch per
   Ordner-Auswahldialog) plus Variablen wie Datum, Uhrzeit, Zeitstempel und
   Projektname, z. B. `output/{project}_{datetime}`; leer gilt `output`.
-  Relative Pfade beziehen sich auf den Ordner der Projektdatei
+  Relative Pfade beziehen sich auf den Ordner der Projektdatei; der
+  Projektname ergibt immer genau einen Ordnernamen (ein `/` darin wird zu `_`)
 - die Übersicht **„Generierte Dateien“**: je ausgewählter Tabelle die
   Dateiname-Vorlage und die aus der Konfiguration **berechnete
   Datensatzanzahl** — bei referenzierten Tabellen die Kardinalität entlang
-  der FK-Kette multipliziert (z. B. `100 × 1..3 → 100..300`)
+  der FK-Kette multipliziert (z. B. `100 × 1..3 → 100..300`) —, daneben unter
+  **„Letzter Lauf“** die Anzahl, die der letzte Lauf wirklich erzeugt hat,
+  mit einem Balken zum Größenvergleich
 
 **Tabellen**: alle `.td`-Tabellen des Workspace als Baum-Tabelle,
 gruppiert nach den **Punkt-getrennten Segmenten ihres `schema`-Felds**
@@ -533,6 +548,13 @@ und „Alle auf-/zuklappen“ für seinen Teilbaum. Jede Tabellenzeile hat:
   Anzahl **je Datensatz** der referenzierten Tabelle — als feste Zahl
   (`5`) oder Bereich (`1..3`)
 - einen Knopf zum direkten **Öffnen** der `.td`-Datei
+
+**ER-Diagramm**: die ausgewählten Tabellen als Kästen mit ihren
+Schlüsselspalten (Primär- und Fremdschlüssel) und den
+Fremdschlüssel-Beziehungen als Kanten — automatisch angeordnet und rein
+lesend. Jeder Kasten zeigt die berechnete Datensatzanzahl und nach einem Lauf
+die des letzten Laufs; die Beziehung, die die Anzahl bestimmt, trägt ihre
+Kardinalität. Ein Klick auf einen Kasten öffnet die `.td`-Datei.
 
 ### Python-Interpreter
 
@@ -619,6 +641,8 @@ Fortschrittsbalken; das vollständige Protokoll (Tabellen, Spalten,
 wird. Fehlende Python-Pakete werden mit
 Ein-Klick-Installation in einem sichtbaren Terminal gemeldet — der Dateityp
 Excel braucht zusätzlich `openpyxl`, das erst beim Schreiben geladen wird.
+Solange der Lauf eines Projekts läuft, startet kein zweiter für dasselbe
+Projekt: ein weiterer Start meldet nur, dass bereits generiert wird.
 
 ## Dateiformat (`.td`)
 
@@ -633,6 +657,15 @@ Beispieltabelle für Bestellungen.
 [output]
 file_name = "{schema}_{table}_{date}"
 format = "csv"
+
+[output.csv]
+delimiter = ";"
+quote_all = true
+decimal = "."
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%d %H:%M:%S"
+include_header = true
+encoding = "utf-8"
 
 [[columns]]
 name = "id"
@@ -654,9 +687,9 @@ description = "Verweist auf den Kunden"
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
 referenziert die logische Identität `schema.name`. Generator und
 Parameter einer Spalte stehen als `generator = "…"` plus
-`[columns.generator_params]` am Ende ihres Blocks. `.tdproject` und
-`.tdgen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von den
-Editoren in einem festen, git-diff-freundlichen Layout geschrieben.
+`[columns.generator_params]` am Ende ihres Blocks. `.tdproject`, `.tdgen`
+und `.filegen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von
+den Editoren in einem festen, git-diff-freundlichen Layout geschrieben.
 
 Die Einstellungen eines Dateityps stehen in einem eigenen Block
 (`[output.csv]`, `[output.xlsx]`, `[output.json]`, `[output.xml]`,
@@ -673,6 +706,9 @@ root_element = "Orders"
 record_element = "Order"
 indent = 2
 declaration = true
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%dT%H:%M:%S"
+encoding = "utf-8"
 
 [[output.xml.nodes]]
 name = "OrderId"
