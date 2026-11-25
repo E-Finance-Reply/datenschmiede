@@ -1,5 +1,3 @@
-import { uiLanguage } from '../util';
-
 /**
  * Texts of the import review (media/import.js), in the language of the VS Code
  * interface. Messages that come as a code — the notes of a draft, the problems
@@ -377,6 +375,7 @@ const de: ImportWebviewStrings = {
 	},
 };
 
-export function getImportWebviewStrings(): ImportWebviewStrings {
-	return uiLanguage() === 'de' ? de : en;
+/** The texts for a VS Code display language (`vscode.env.language`); English for any language without a catalog. */
+export function getImportWebviewStrings(vscodeLanguage: string): ImportWebviewStrings {
+	return vscodeLanguage.toLowerCase().split('-')[0] === 'de' ? de : en;
 }

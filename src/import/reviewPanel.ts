@@ -96,7 +96,7 @@ function fitToWorkspace(draft: ImportDraft, existing: ExistingWorkspace): void {
 
 /** Opens the review for a draft. Resolves once the panel is open; the import itself happens when the user presses the button. */
 export async function openImportReview(context: vscode.ExtensionContext, index: WorkspaceIndex, request: ReviewRequest): Promise<void> {
-	const strings = getImportWebviewStrings();
+	const strings = getImportWebviewStrings(vscode.env.language);
 	const { folder } = request;
 	let draft = request.draft;
 	const start = existingWorkspace(await index.snapshot(), folder);
