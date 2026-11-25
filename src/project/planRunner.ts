@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { StructureNode, Table } from '../table/model';
+import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions } from '../table/model';
 import type { Plan, PlanOutput, PlanStructureNode } from './run';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
 import { createStreamDecoder, encodeUtf8, pythonEnv } from '../encoding';
@@ -21,6 +21,10 @@ import { installWithPip } from './requirements';
 /** A table's output configuration in plan format (counterpart to Table.output, snake_case for Python). */
 export function toPlanOutput(table: Table): PlanOutput {
 	const { csv, xlsx, json, xml, fixed } = table.output;
+	// A table handed over by a form that predates these two blocks has none.
+	const sql = { ...createDefaultSqlOptions(), ...(table.output.sql ?? {}) };
+	const parquet = { ...createDefaultParquetOptions(), ...(table.output.parquet ?? {}) };
+	const decimalScale = (parquet.decimalScale ?? '').trim();
 	return {
 		file_name: table.output.fileName,
 		format: table.output.format || 'csv',
@@ -83,6 +87,21 @@ export function toPlanOutput(table: Table): PlanOutput {
 				align: field.align || 'left',
 				pad: field.pad || ' ',
 			})),
+		},
+		sql: {
+			dialect: sql.dialect || 'ansi',
+			table_name: sql.tableName,
+			create_table: sql.createTable || 'none',
+			constraints: sql.constraints,
+			batch_size: Math.max(0, Math.trunc(sql.batchSize) || 0),
+			transaction: sql.transaction,
+			line_ending: sql.lineEnding || 'lf',
+			encoding: sql.encoding || 'utf-8',
+		},
+		parquet: {
+			compression: parquet.compression || 'snappy',
+			timestamp_unit: parquet.timestampUnit || 'us',
+			decimal_scale: /^\d+$/.test(decimalScale) ? Number(decimalScale) : null,
 		},
 	};
 }

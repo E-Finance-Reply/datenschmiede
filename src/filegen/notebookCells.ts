@@ -52,8 +52,8 @@ const CELL_DOCS: Record<string, { en: string; de: string }> = {
 		en: '*__Test values.__ This free cell builds a small `df` for test-running the write cell below — adjust and execute. The generation run ignores it; additional custom cells are moved here on save.*',
 	},
 	write: {
-		de: '*__write — Pflicht.__ Baut den Dateiinhalt aus den fertigen Datensätzen und gibt ihn als `str` (oder `bytes`) zurück. Fertige Renderings: `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`, `ctx.as_excel(df)`. Zum Lauf: `ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns`, `ctx.log(...)`.*',
-		en: '*__write — required.__ Builds the file contents from the finished records and returns them as `str` (or `bytes`). Ready-made renderings: `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`, `ctx.as_excel(df)`. About the run: `ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns`, `ctx.log(...)`.*',
+		de: '*__write — Pflicht.__ Baut den Dateiinhalt aus den fertigen Datensätzen und gibt ihn als `str` (oder `bytes`) zurück. Fertige Renderings: `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`, `ctx.as_excel(df)`, `ctx.as_sql()`, `ctx.as_parquet()`. Zum Lauf: `ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns`, `ctx.log(...)`.*',
+		en: '*__write — required.__ Builds the file contents from the finished records and returns them as `str` (or `bytes`). Ready-made renderings: `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`, `ctx.as_excel(df)`, `ctx.as_sql()`, `ctx.as_parquet()`. About the run: `ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns`, `ctx.log(...)`.*',
 	},
 };
 

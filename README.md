@@ -3,9 +3,9 @@
 Eine VS-Code-Extension für **synthetische Testdaten**: Tabellen visuell
 definieren, Spalten mit Generatoren belegen, Tabellen zu Projekten bündeln
 und die Daten vektorisiert über **pandas/numpy** erzeugen — als **CSV,
-Excel, JSON, XML, mit fester Satzlänge oder über einen eigenen
-Dateigenerator**, mit konsistenten Fremdschlüssel-Beziehungen über beliebig
-viele Ebenen.
+Excel, JSON, XML, SQL-Skript, Parquet, mit fester Satzlänge oder über einen
+eigenen Dateigenerator**, mit konsistenten Fremdschlüssel-Beziehungen über
+beliebig viele Ebenen.
 
 Alle Dateitypen sind unter der Haube normale Klartext-Dateien (TOML bzw.
 CSV) und damit git-freundlich; die Extension stellt dafür grafische Custom
@@ -66,7 +66,7 @@ npm run vsix
 ## Beispielprojekt
 
 Unter [`samples/`](samples/) liegen **zwei Beispielprojekte**, die zusammen
-jede Funktion der Erweiterung zeigen — 14 Tabellen, 5 Nachschlagelisten, 7
+jede Funktion der Erweiterung zeigen — 16 Tabellen, 5 Nachschlagelisten, 7
 eigene Generatoren und 2 eigene Dateigeneratoren, jede Datei mit einer
 ausführlichen Markdown-Beschreibung, welche Funktion sie demonstriert.
 
@@ -100,6 +100,11 @@ Fremdschlüssel und damit direkt über die **Vorschau** ausprobierbar:
   [`json_umschlag.filegen`](samples/filegen/json_umschlag.filegen) — ein
   eigener Dateigenerator **mit Zielstruktur**: die Nutzlast wird im Table
   Editor gepflegt, der Generator legt nur den Umschlag darum
+- [`artikelstamm.td`](samples/tables/export/artikelstamm.td) — ein
+  **SQL-Skript** für BigQuery: `CREATE TABLE` mit Primärschlüssel, danach
+  `INSERT` in Blöcken, die Werte typgerecht und leere als `NULL`
+- [`messwerte.td`](samples/tables/export/messwerte.td) — **Parquet**: jede
+  Spalte in ihrem Datentyp, exakte Dezimalzahlen, Zstandard-Kompression
 
 ## Tabellen (`.td`)
 
@@ -148,6 +153,21 @@ Workspace liegen. Dazu die Karte **„Ausgabe“**:
   - **Feste Satzlänge**: Zeilenende (LF/CRLF), Dezimaltrenner, Kopfzeile,
     „zu lange Werte abschneiden“, Datums-/Zeitstempelformat, Encoding —
     der Satzaufbau selbst steht im eigenen Tab (siehe unten)
+  - **SQL**: ein Skript mit `INSERT`-Anweisungen, auf Wunsch davor
+    `CREATE TABLE` (oder `DROP` und `CREATE`). Die **Datenbank** bestimmt,
+    wie Namen und Texte gequotet, Wahrheits- und Datumswerte geschrieben
+    und die Datentypen genannt werden: neutrales Standard-SQL, **BigQuery**,
+    **PostgreSQL**, **SQL Server** oder **MySQL/MariaDB**. Dazu der
+    Tabellenname im Skript (Vorlage mit denselben `{…}`-Variablen wie der
+    Dateiname, Punkte trennen Schema und Tabelle), Datensätze je `INSERT`
+    (ohne Angabe passend zur Datenbank), Transaktion, Zeilenende,
+    Encoding. Die Werte stehen typgerecht im Skript, leere als `NULL`
+  - **Parquet**: jede Spalte in ihrem Datentyp — ein Datum als Datum, eine
+    Ganzzahl als Ganzzahl, leere Werte als leer. Einstellbar sind die
+    Kompression (Snappy, Zstandard, Gzip, keine), die Auflösung der
+    Zeitstempel und die Nachkommastellen von `decimal`-Spalten: mit einer
+    Zahl werden sie als exakte Dezimalzahlen geschrieben (wie eine
+    `NUMERIC`-Spalte sie lädt), sonst als Gleitkommazahlen
   - **Temporäre Tabelle**: die Datensätze entstehen wie gewohnt — andere
     Tabellen können sie über Fremdschlüssel referenzieren, Generatoren sie
     lesen —, es wird aber **keine Datei** geschrieben
@@ -227,8 +247,9 @@ Lauf und beide mit 20 Datensätzen inklusive aller referenzierten Tabellen:
   auch CSV — und öffnet sie als **schreibgeschützten Vorschau-Editor**,
   benannt nach der Datei, die der Lauf schreiben würde. Damit lässt sich das
   Ergebnis lesen, durchsuchen und kopieren wie jede andere Datei; geschrieben
-  wird nichts, und beim Schließen fragt nichts nach dem Speichern. Excel entfällt hier, da eine Binärdatei
-  sich nicht als Text anzeigen lässt
+  wird nichts, und beim Schließen fragt nichts nach dem Speichern. Excel und
+  Parquet entfallen hier, da eine Binärdatei sich nicht als Text anzeigen
+  lässt; ein SQL-Skript öffnet mit SQL-Hervorhebung
 
 Derselbe Befehl funktioniert auch aus der Befehlspalette heraus, ohne dass
 eine Tabelle offen ist: Er nimmt dann den Table Editor im Vordergrund — und
@@ -390,8 +411,17 @@ persistenten Python-Prozess:
 Der `ctx` bietet die eingebauten Schreiber als fertige Renderings an, damit
 ein Generator, der die Datensätze nur *umhüllt*, sie nicht nachbauen muss:
 `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`,
-`ctx.as_excel(df)` — dazu `ctx.table_name`, `ctx.schema`, `ctx.label`,
-`ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns` und `ctx.log(…)`.
+`ctx.as_excel(df)`, `ctx.as_sql()` und `ctx.as_parquet()` — dazu
+`ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`,
+`ctx.now`, `ctx.columns` und `ctx.log(…)`. Die beiden letzten Renderings
+arbeiten ohne Argument auf den Datensätzen in ihren **Datentypen** (das `df`
+der `write`-Methode enthält Datumswerte bereits als formatierten Text);
+einzelne Einstellungen lassen sich überschreiben, etwa
+`ctx.as_sql(dialect="postgres")`.
+
+Im Notebook ruft das Ausführen der `write`-Zelle die Methode mit dem `df` der
+Testwerte-Zelle auf und zeigt das Ergebnis darunter — gerendert wie im
+echten Lauf, mit den Standardeinstellungen einer Tabelle.
 
 In der Ausgabe-Karte der Tabelle erscheinen alle Dateigeneratoren des
 Workspace unter **„Eigene Dateigeneratoren“**; die **Datei-Vorschau**
@@ -674,7 +704,8 @@ Kardinalität. Ein Klick auf einen Kasten öffnet die `.td`-Datei.
 ### Python-Interpreter
 
 Der Lauf braucht **Python 3.10 oder neuer** mit `pandas`/`numpy` (und
-`faker` für den Faker-Generator, `openpyxl` für den Dateityp Excel).
+`faker` für den Faker-Generator, `openpyxl` für den Dateityp Excel,
+`pyarrow` für Parquet).
 Optional, aber bei großen Projekten empfohlen: **`duckdb`** als
 Zwischenspeicher der fertigen Tabellen (siehe [Generator-Lauf](#generator-lauf)). Die Extension nutzt die offizielle API
 der [Python-Extension](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
@@ -712,9 +743,20 @@ Ablauf des Laufs:
    führenden Nachschlageliste ergibt sich die Anzahl stattdessen aus der
    Liste (ein Datensatz je Zeile)
 3. **Schreiben**: eine Datei je Tabelle im konfigurierten Dateityp (CSV,
-   Excel, JSON, XML, feste Satzlänge oder ein eigener Dateigenerator) in den
-   aufgelösten Ausgabeordner des Projekts — temporäre Tabellen werden
-   erzeugt, aber nicht geschrieben
+   Excel, JSON, XML, SQL, Parquet, feste Satzlänge oder ein eigener
+   Dateigenerator) in den aufgelösten Ausgabeordner des Projekts —
+   temporäre Tabellen werden erzeugt, aber nicht geschrieben
+4. **Ladeskript**: sobald mindestens eine Tabelle als SQL geschrieben
+   wurde, entsteht zusätzlich `load_order.sql` (bei mehreren Datenbanken
+   eines je Datenbank). Es nennt die Reihenfolge, in der die SQL-Dateien
+   geladen werden — Eltern zuerst, wo die Datenbank es kennt als
+   Einbindung (`\i`, `SOURCE`, `:r`) —, und fügt danach die
+   **Fremdschlüssel** hinzu. Die Tabellen-Skripte selbst enthalten keine:
+   so lassen sie sich in beliebiger Reihenfolge laden, und eine Tabelle
+   darf sogar auf sich selbst verweisen. Ein Fremdschlüssel entsteht nur
+   zwischen Tabellen, die beide per Skript angelegt werden, und nur auf
+   eine Spalte, die Primärschlüssel oder eindeutig ist; alles andere steht
+   als Kommentar im Skript, damit nichts stillschweigend fehlt
 
 Dasselbe Kürzel gilt in beiden Editoren — es ist VS Codes gewohntes „Starten
 ohne Debugging“ und startet hier immer das, worum es im gerade offenen Editor
@@ -755,7 +797,8 @@ Fortschrittsbalken; das vollständige Protokoll (Tabellen, Spalten,
 **„Datenschmiede“** — dort steht auch, welcher Zwischenspeicher verwendet
 wird und mit welchem Seed und Stichtag der Lauf erzeugt hat. Fehlende Python-Pakete werden mit
 Ein-Klick-Installation in einem sichtbaren Terminal gemeldet — der Dateityp
-Excel braucht zusätzlich `openpyxl`, das erst beim Schreiben geladen wird.
+Excel braucht zusätzlich `openpyxl`, Parquet `pyarrow`; beide werden erst
+beim Schreiben geladen.
 Solange der Lauf eines Projekts läuft, startet kein zweiter für dasselbe
 Projekt: ein weiterer Start meldet nur, dass bereits generiert wird.
 
@@ -811,7 +854,7 @@ den Editoren in einem festen, git-diff-freundlichen Layout geschrieben.
 
 Die Einstellungen eines Dateityps stehen in einem eigenen Block
 (`[output.csv]`, `[output.xlsx]`, `[output.json]`, `[output.xml]`,
-`[output.fixed]`).
+`[output.fixed]`, `[output.sql]`, `[output.parquet]`).
 `[output.csv]` wird immer geschrieben; die übrigen nur, wenn der Dateityp
 ausgewählt ist oder vom Standard abweicht — eine reine CSV-Tabelle bleibt
 also so schlank wie bisher. Die JSON-/XML-Zielstruktur liegt als **flache**
@@ -908,7 +951,3 @@ Release hochladen.
 Ein manueller Start (**Actions → VSIX → Run workflow**) baut die `.vsix`
 ebenfalls, legt sie aber nur als Workflow-Artefakt ab, ohne ein Release
 anzulegen.
-
-## Roadmap
-
-- Weitere Ausgabeformate (z. B. SQL-Inserts, Parquet)

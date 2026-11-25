@@ -153,6 +153,52 @@ test('json and xml name how they treat a missing value only when it is not the d
 	assert.equal(parseTableText(serializeTable(table)).output.xml.nullHandling, 'nil');
 });
 
+test('the sql block is written once the file type is chosen, and read back', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	assert.doesNotMatch(serializeTable(table), /output\.sql|output\.parquet/);
+
+	table.output.format = 'sql';
+	assert.match(
+		serializeTable(table),
+		/\n\[output\.sql\]\ndialect = "ansi"\ntable_name = ""\ncreate_table = "none"\nconstraints = true\nbatch_size = 0\ntransaction = false\nline_ending = "lf"\nencoding = "utf-8"\n/,
+	);
+
+	Object.assign(table.output.sql, { dialect: 'bigquery', tableName: 'staging.{table}', createTable: 'drop_create', batchSize: 250, transaction: true });
+	assert.deepEqual(parseTableText(serializeTable(table)).output.sql, table.output.sql);
+
+	// Switched back to CSV, the block stays: its settings are not the defaults.
+	table.output.format = 'csv';
+	assert.match(serializeTable(table), /\[output\.sql\]\ndialect = "bigquery"/);
+});
+
+test('the parquet block names the scale of decimals only when one is set', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'parquet';
+	assert.match(serializeTable(table), /\n\[output\.parquet\]\ncompression = "snappy"\ntimestamp_unit = "us"\n\n\[\[columns\]\]/);
+
+	table.output.parquet = { compression: 'zstd', timestampUnit: 'ms', decimalScale: '4' };
+	const text = serializeTable(table);
+	assert.match(text, /compression = "zstd"\ntimestamp_unit = "ms"\ndecimal_scale = 4\n/);
+	assert.deepEqual(parseTableText(text).output.parquet, table.output.parquet);
+
+	// A scale that is no number is kept as text for validation.
+	table.output.parquet.decimalScale = 'two';
+	assert.equal(parseTableText(serializeTable(table)).output.parquet.decimalScale, 'two');
+});
+
+test('a table from a form that predates sql and parquet is written like a plain one', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	const { fileName, format, csv, xlsx, json, xml, fixed } = table.output;
+	table.output = { fileName, format, csv, xlsx, json, xml, fixed } as Table['output'];
+	assert.equal(serializeTable(table), PLAIN);
+});
+
+test('unknown names of a dialect or a compression fall back to the defaults', () => {
+	const text = PLAIN.replace('\n[[columns]]', '\n[output.sql]\ndialect = "Oracle"\ncreate_table = "always"\n\n[output.parquet]\ncompression = "lz4"\n\n[[columns]]');
+	const output = parseTableText(text).output;
+	assert.deepEqual([output.sql.dialect, output.sql.createTable, output.parquet.compression], ['ansi', 'none', 'snappy']);
+});
+
 test('unknown values of the new settings fall back to their defaults', () => {
 	const text = PLAIN.replace('encoding = "utf-8"\n', 'encoding = "utf-8"\nline_ending = "cr"\n');
 	assert.equal(parseTableText(text).output.csv.lineEnding, '');

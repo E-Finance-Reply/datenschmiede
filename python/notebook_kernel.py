@@ -1,6 +1,7 @@
-# Datenschmiede — persistent Python kernel for the generator notebook.
+# Datenschmiede — persistent Python kernel for the generator notebooks.
 #
-# One process per open .tdgen notebook (see generator/notebook.ts): executes
+# One process per open .tdgen or .filegen notebook (see generator/notebook.ts
+# and filegen/notebook.ts): executes
 # cells in ONE shared namespace — variables, functions and imports survive
 # between executions (full Python, as in a Jupyter kernel). Protocol: JSON
 # lines on stdin/stdout.
@@ -123,6 +124,54 @@ def dumps(value):
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
+def file_context(frame):
+    """
+    The `ctx` of a file generator for a test run: the run's own (see FileContext
+    in generate.py), over a table made up from the test frame — its columns
+    named and typed as the frame has them, with every setting at its default.
+    So ctx.as_csv(df), ctx.as_sql() and the others render here as in a run;
+    only a structure of the JSON/XML tab does not exist in a notebook, and the
+    flat fallback is rendered instead.
+    """
+    import generate
+
+    def type_of(series):
+        if pd.api.types.is_bool_dtype(series.dtype):
+            return "boolean"
+        if pd.api.types.is_integer_dtype(series.dtype):
+            return "integer"
+        if pd.api.types.is_float_dtype(series.dtype):
+            return "float"
+        if pd.api.types.is_datetime64_any_dtype(series.dtype):
+            return "datetime"
+        if pd.api.types.is_timedelta64_dtype(series.dtype):
+            return "time"
+        return "string"
+
+    table = {
+        "path": "",
+        "schema": "",
+        "name": "test",
+        "label": "test",
+        "records": len(frame),
+        "driving_fk": None,
+        "driving_fk_column": None,
+        "driving_lookup": None,
+        "columns": [
+            {"name": str(name), "type": type_of(frame[name]), "pk": False, "fk": False, "fk_table": "", "fk_column": "",
+             "hidden": False, "generator": None}
+            for name in frame.columns
+        ],
+        "output": {"file_name": "", "format": "csv"},
+    }
+    plan = {"project_dir": ".", "output_path": "", "project_name": "", "tables": [table], "lookups": [],
+            "custom_generators": [], "file_generators": []}
+    context = generate.FileContext(generate.Runner(plan, store=generate.MemoryStore()), table, len(frame), "test", typed=frame)
+    # Log lines belong under the cell, not into the run's event protocol.
+    context.log = CTX.log
+    return context
+
+
 def auto_call(role, outputs):
     """Calls the method just defined with the current test values."""
     params = dict(NAMESPACE.get("params") or {})
@@ -151,6 +200,31 @@ def auto_call(role, outputs):
         if callable(fn):
             warnings = [str(m) for m in (fn(params) or []) if str(m).strip()]
             outputs.append(dumps(warnings))
+        return
+
+    if role == "write":
+        # The write cell of a file generator: called with the frame the test
+        # values cell built, and a ctx that renders like the run's.
+        fn = NAMESPACE.get("write")
+        if not callable(fn):
+            return
+        frame = NAMESPACE.get("df")
+        if pd is None or not isinstance(frame, pd.DataFrame):
+            outputs.append('Define a pandas DataFrame named "df" in the test values cell to try write(df, ctx).')
+            return
+        try:
+            result = fn(frame, file_context(frame))
+        except SystemExit:
+            # A rendering whose Python package is missing ends a run this way —
+            # the kernel has to stay alive.
+            raise RuntimeError("A Python package this cell needs is not installed (openpyxl for Excel, pyarrow for Parquet).") from None
+        if isinstance(result, (bytes, bytearray)):
+            outputs.append(f"<{len(result)} bytes>")
+        else:
+            lines = ("" if result is None else str(result)).split("\n")
+            outputs.extend(lines[:50])
+            if len(lines) > 50:
+                outputs.append(f"… ({len(lines)} lines)")
         return
 
     if role == "generate":

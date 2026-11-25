@@ -137,6 +137,11 @@ function formatOutputIssueMessage(issue: Issue): string {
 			);
 		case 'output-format-unknown':
 			return vscode.l10n.t('Unknown file type "{0}" — a run cannot write this table.', issue.detail ?? '');
+		case 'output-parquet-scale':
+			return vscode.l10n.t(
+				'Invalid number of decimal places "{0}" for Parquet — use a whole number from 0 to 38, or leave it empty.',
+				issue.detail ?? '',
+			);
 		case 'output-field-column-not-found':
 			return vscode.l10n.t(
 				'Fixed-length field "{0}" uses column "{1}", which does not exist in this table. It may have been renamed or removed.',

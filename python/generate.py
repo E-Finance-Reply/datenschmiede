@@ -83,6 +83,10 @@ if _missing:
          message="Missing Python packages: " + ", ".join(_missing))
     sys.exit(3)
 
+# The SQL writer lives in a file of its own next to this one (it needs pandas
+# too, hence only after the check above).
+import sql_writer  # noqa: E402
+
 # The moment of the run: what the `{date}`/`{time}` variables of file and folder
 # names show. The random numbers and the "today" of generated dates belong to
 # the run itself (see Runner.stream and Runner.reference).
@@ -575,9 +579,14 @@ class FileContext:
     header block in front of a CSV, say — does not have to re-implement them.
     """
 
-    def __init__(self, runner, table, records, file_name):
+    def __init__(self, runner, table, records, file_name, typed=None):
         self._runner = runner
         self._table = table
+        # The written columns with the types they were generated in — what
+        # as_sql and as_parquet work on. The frame handed to write() holds
+        # dates as formatted text, which is right for a text file and wrong
+        # for a typed one.
+        self._typed = typed
         self.pd = pd
         self.np = np
         self.records = records
@@ -630,6 +639,34 @@ class FileContext:
         with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
             df.to_excel(writer, sheet_name=sanitize_sheet_name(sheet_name or self.table_name), index=False)
         return buffer.getvalue()
+
+    def _typed_frame(self, df):
+        """The frame a typed rendering works on: the given one, or the records as they were generated."""
+        if df is not None:
+            return df
+        if self._typed is None:
+            raise RuntimeError("ctx: the typed records are not available here — pass a frame")
+        return self._typed
+
+    def as_sql(self, df=None, **overrides):
+        """
+        The records as an SQL script (INSERT statements, optionally with CREATE
+        TABLE), using the table's SQL settings; individual ones can be
+        overridden (dialect, table_name, create_table, constraints, batch_size,
+        transaction, line_ending). Without a frame the records are taken with
+        the types they were generated in, so that a date is written as a date.
+        """
+        cfg = {**(self._table["output"].get("sql") or {}), **overrides}
+        return self._runner.render_sql(self._table, self._typed_frame(df), cfg)
+
+    def as_parquet(self, df=None, **overrides):
+        """
+        The records as a Parquet file — returns bytes, ready to be returned
+        from write(). Settings of the table's Parquet block can be overridden
+        (compression, timestamp_unit, decimal_scale).
+        """
+        cfg = {**(self._table["output"].get("parquet") or {}), **overrides}
+        return self._runner.parquet_bytes(self._table, self._typed_frame(df), cfg)
 
 
 def build_custom_functions(defn):
@@ -878,7 +915,12 @@ def xml_element(name, children, row, depth, step, newline, nulls="empty"):
 class Runner:
     """Executes one plan: ordering, generation and writing of all tables."""
 
-    def __init__(self, plan, temp_root=None):
+    def __init__(self, plan, temp_root=None, store=None):
+        """
+        `store` is where finished tables are kept; without one it is chosen by
+        what is installed (see open_store). The notebook kernel hands one in:
+        a test run of a single cell needs no database on disk.
+        """
         self.plan = plan
         self.tables = {t["label"]: t for t in plan["tables"]}
         self.lookups = {l["name"]: l for l in plan.get("lookups", [])}
@@ -905,7 +947,7 @@ class Runner:
         # from it): the plan's reference date, or the moment of the run.
         self.reference = parse_reference_date(plan.get("reference_date")) or RUN_DT
         self.rng = self.stream(STREAM_TABLE, "")
-        self.store = open_store(temp_root)
+        self.store = store if store is not None else open_store(temp_root)
         # label -> row count
         self.row_counts = {}
         # (table_label, list_name) -> the lookup list row indices drawn per
@@ -917,6 +959,9 @@ class Runner:
         self.unique_lookups = set()
         # Columns of the table being generated whose empty values are already set.
         self.nulled = set()
+        # label -> what the load script needs to know about a table written as
+        # SQL (see write_sql), in the order the tables were written.
+        self.sql_tables = {}
         # list_name -> {"values": {column: [...]}, "weights": [...]} — the
         # column values/parsed weights extracted once per list, instead of
         # rebuilding them for every column that draws from the list.
@@ -2063,11 +2108,195 @@ class Runner:
             return self.write_xml(table, df, n)
         if fmt == "fixed":
             return self.write_fixed(table, df, n)
+        if fmt == "sql":
+            return self.write_sql(table, df, n)
+        if fmt == "parquet":
+            return self.write_parquet(table, df, n)
         if fmt == "csv":
             return self.write_csv(table, df, n)
         # Not silently as CSV: a file of another type than the one asked for is
         # worse than no file.
         raise RuntimeError(f'Table {table["label"]}: unknown file type "{fmt}"')
+
+    # --- SQL -------------------------------------------------------------------
+
+    def sql_target(self, table, df, cfg):
+        """
+        Dialect and name of the table an SQL script is for: `(dialect, name as
+        the script writes it, plain table name)`. The name is the table's schema
+        and name unless the settings give one of their own — a template with
+        the variables of the file name, its dots separating the parts.
+        """
+        dialect = sql_writer.dialect_of(cfg)
+        schema, name = (table.get("schema") or "").strip(), table["name"]
+        template = str(cfg.get("table_name") or "").strip()
+        if template:
+            parts = [part.strip() for part in self.resolve_template(table, len(df), df, template).split(".") if part.strip()]
+            if parts:
+                schema, name = ".".join(parts[:-1]), parts[-1]
+        return dialect, sql_writer.qualified_name(dialect, sql_writer.table_parts(dialect, schema, name)), name
+
+    def sql_lines(self, table, df, cfg):
+        """The lines of a table's SQL script, from its written columns and their typed values."""
+        dialect, name, short_name = self.sql_target(table, df, cfg)
+        columns = [c for c in table["columns"] if not c.get("hidden") and c["name"] in df.columns]
+        return sql_writer.script(dialect, name, short_name, columns, df, cfg)
+
+    def render_sql(self, table, df, cfg=None):
+        """A table's SQL script as text (the preview, and ctx.as_sql of a file generator)."""
+        cfg = table["output"].get("sql", {}) if cfg is None else cfg
+        newline = "\r\n" if str(cfg.get("line_ending") or "lf").lower() == "crlf" else "\n"
+        return "".join(line + newline for line in self.sql_lines(table, df, cfg))
+
+    def write_sql(self, table, df, n):
+        """
+        Writes one table as an SQL script and returns the path of the file
+        created. The script is written line by line as it is rendered — it is
+        the largest of the text formats per record.
+        """
+        cfg = table["output"].get("sql", {})
+        path = self.output_path(table, n, self.format_dataframe(table, df, cfg), "sql")
+        newline = "\r\n" if str(cfg.get("line_ending") or "lf").lower() == "crlf" else "\n"
+        with open(path, "w", encoding=cfg.get("encoding") or "utf-8", newline="") as handle:
+            for line in self.sql_lines(table, df, cfg):
+                handle.write(line + newline)
+        dialect, name, short_name = self.sql_target(table, df, cfg)
+        # Remembered for the load script, which is written once all tables are (see write_load_scripts).
+        self.sql_tables[table["label"]] = {
+            "table": table,
+            "dialect": dialect,
+            "name": name,
+            "short_name": short_name,
+            "file": os.path.basename(path),
+            "creates": str(cfg.get("create_table") or "none").strip().lower() != "none" and bool(cfg.get("constraints", True)),
+        }
+        return path
+
+    def write_load_scripts(self):
+        """
+        Writes, per SQL dialect used in this run, one script that says in which
+        order the table files load (parents first) and then adds the foreign
+        keys — after the data, so that the files themselves can be loaded in
+        any order and a table may even reference itself. Returns the paths.
+
+        A foreign key is only added between two tables that were both written
+        as SQL in the same dialect and created by their scripts, and only onto a
+        column the database can reference (a primary key or a unique column);
+        anything else is named in a comment, so nothing is left out unnoticed.
+        """
+        by_dialect = {}
+        for entry in self.sql_tables.values():
+            by_dialect.setdefault(entry["dialect"].name, []).append(entry)
+        paths = []
+        for dialect_name, entries in by_dialect.items():
+            dialect = entries[0]["dialect"]
+            lines = [f"-- Load order of the tables written as SQL ({dialect_name}): parents first.", ""]
+            for number, entry in enumerate(entries, start=1):
+                lines.append(dialect.include.format(entry["file"]) if dialect.include else f"-- {number}. {entry['file']}")
+            constraints = []
+            for entry in entries:
+                if not entry["creates"]:
+                    continue
+                table = entry["table"]
+                for column in table["columns"]:
+                    if not column.get("fk") or column.get("hidden") or not column.get("fk_table"):
+                        continue
+                    parent = self.sql_tables.get(column["fk_table"])
+                    reference = f'{table["label"]}.{column["name"]} -> {column["fk_table"]}.{column.get("fk_column")}'
+                    if parent is None or parent["dialect"].name != dialect_name:
+                        constraints.append(f"-- {reference}: not added, the referenced table is not part of these scripts.")
+                        continue
+                    single, _key = self.unique_plan(parent["table"])
+                    if column.get("fk_column") not in single:
+                        constraints.append(f"-- {reference}: not added, the referenced column is neither the primary key nor unique.")
+                        continue
+                    constraints.append(
+                        sql_writer.foreign_key(
+                            dialect, entry["name"], entry["short_name"], column["name"], parent["name"], column["fk_column"]
+                        )
+                    )
+            if constraints:
+                lines += ["", "-- Foreign keys, once every table is loaded.", *constraints]
+            name = "load_order.sql" if len(by_dialect) == 1 else f"load_order_{dialect_name}.sql"
+            path = os.path.join(self.out_dir, name)
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write("\n".join(lines) + "\n")
+            paths.append(path)
+        return paths
+
+    # --- Parquet ---------------------------------------------------------------
+
+    def parquet_bytes(self, table, df, cfg):
+        """
+        The written columns of a table as a Parquet file in memory, each in the
+        type its column declares — a date as a date, not as text. A column whose
+        values do not fit that type (a custom generator returning words for an
+        integer column) is written as text, and the log says so.
+        """
+        try:
+            import pyarrow as pa
+            import pyarrow.parquet as pq
+        except ImportError:
+            emit("error", code="missing-packages", packages=["pyarrow"],
+                 message="Missing Python package: pyarrow (required for Parquet output)")
+            sys.exit(3)
+
+        unit = str(cfg.get("timestamp_unit") or "us").strip().lower()
+        unit = unit if unit in ("s", "ms", "us", "ns") else "us"
+        scale = cfg.get("decimal_scale")
+        scale = int(scale) if str(scale if scale is not None else "").strip().lstrip("-").isdigit() else None
+
+        def typed(series, ctype):
+            if ctype == "integer":
+                return pa.array(series, type=pa.int64(), from_pandas=True)
+            if ctype == "float" or (ctype == "decimal" and scale is None):
+                return pa.array(series, type=pa.float64(), from_pandas=True)
+            if ctype == "decimal":
+                rounded = pa.array(pd.to_numeric(series).astype(float).round(scale), type=pa.float64(), from_pandas=True)
+                return rounded.cast(pa.decimal128(38, scale))
+            if ctype == "boolean":
+                return pa.array(series, type=pa.bool_(), from_pandas=True)
+            if ctype == "date":
+                days = pd.to_datetime(series).dt.normalize()
+                return pa.array(days, type=pa.timestamp("ns"), from_pandas=True).cast(pa.date32())
+            if ctype == "datetime":
+                moments = pa.array(pd.to_datetime(series), type=pa.timestamp("ns"), from_pandas=True)
+                return moments.cast(pa.timestamp(unit), safe=False)
+            if ctype == "time" and pd.api.types.is_timedelta64_dtype(series.dtype):
+                micros = (series.dt.total_seconds() * 1_000_000).round().astype("Int64")
+                return pa.array(micros, type=pa.int64(), from_pandas=True).cast(pa.time64("us"))
+            return as_text(series)
+
+        def as_text(series):
+            values = [None if is_missing(value) else str(value) for value in series]
+            return pa.array(values, type=pa.string())
+
+        arrays, names = [], []
+        for column in table["columns"]:
+            name = column["name"]
+            if column.get("hidden") or name not in df.columns:
+                continue
+            series = pd.Series(df[name]).reset_index(drop=True)
+            try:
+                arrays.append(typed(series, column.get("type") or "string"))
+            except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, ValueError, TypeError):
+                emit("log", table=table["label"],
+                     message=f'Column {name}: its values do not fit the data type {column.get("type")} — written as text.')
+                arrays.append(as_text(series))
+            names.append(name)
+
+        compression = str(cfg.get("compression") or "snappy").strip().lower()
+        buffer = io.BytesIO()
+        pq.write_table(pa.Table.from_arrays(arrays, names=names), buffer, compression=None if compression == "none" else compression)
+        return buffer.getvalue()
+
+    def write_parquet(self, table, df, n):
+        """Writes one table as a Parquet file and returns the path of the file created."""
+        cfg = table["output"].get("parquet", {})
+        path = self.output_path(table, n, self.format_dataframe(table, df, cfg), "parquet")
+        with open(path, "wb") as handle:
+            handle.write(self.parquet_bytes(table, df, cfg))
+        return path
 
     def output_path(self, table, n, out, extension):
         """Full path of the file to write, from the resolved file name template."""
@@ -2254,7 +2483,7 @@ class Runner:
         path = self.output_path(table, n, out, extension)
 
         # ctx.file_name: the resolved name without its extension.
-        ctx = FileContext(self, table, n, os.path.splitext(os.path.basename(path))[0])
+        ctx = FileContext(self, table, n, os.path.splitext(os.path.basename(path))[0], typed=self.visible_frame(table, df))
         result = write(out, ctx)
         if isinstance(result, (bytes, bytearray)):
             with open(path, "wb") as handle:
@@ -2380,6 +2609,8 @@ class Runner:
             csv_cfg = table["output"].get("csv", {})
             out = self.visible_frame(table, self.format_dataframe(table, df, csv_cfg))
             return self.csv_text(out, csv_cfg)
+        if fmt == "sql":
+            return self.render_sql(table, df)
         if fmt.startswith("custom:"):
             # Run the custom writer over the preview records so its output can be
             # checked without writing anything.
@@ -2387,7 +2618,8 @@ class Runner:
             if name not in self.file_generators:
                 return None
             out = self.visible_frame(table, self.format_dataframe(table, df, table["output"].get("csv", {})))
-            result = self.custom_writer(name)(out, FileContext(self, table, len(out), "preview"))
+            ctx = FileContext(self, table, len(out), "preview", typed=self.visible_frame(table, df))
+            result = self.custom_writer(name)(out, ctx)
             if isinstance(result, (bytes, bytearray)):
                 # A binary format has nothing readable to show — report its size
                 # instead of dumping raw bytes into the dialog.
@@ -2473,7 +2705,10 @@ class Runner:
             # the record counts of the ER diagram stay complete.
             emit("table_done", table=table["label"], file=path or "", records=n, index=index, total=len(ordered))
         if not preview:
-            emit("done", files=files, output_dir=self.out_dir)
+            # Files that belong to the run as a whole rather than to one table —
+            # reported apart from `files`, which holds one entry per table.
+            extra_files = self.write_load_scripts()
+            emit("done", files=files, output_dir=self.out_dir, extra_files=extra_files)
 
 
 # The built-in generators with parameters of their own, by the `id` a table

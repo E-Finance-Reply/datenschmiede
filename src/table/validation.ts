@@ -63,6 +63,7 @@ export type OutputIssueKind =
 	| 'output-field-column-not-found'
 	| 'output-filegen-not-found'
 	| 'output-format-unknown'
+	| 'output-parquet-scale'
 	| 'driving-lookup-not-found';
 
 /** `Issue.columnIndex` of a problem that concerns the output configuration, not a column. */
@@ -356,6 +357,12 @@ function validateOutputStructure(table: Table, knownFileGenerators: string[] = [
 		nodes = table.output.json.nodes;
 	} else if (format === 'xml') {
 		nodes = table.output.xml.nodes;
+	} else if (format === 'parquet') {
+		// The scale of exact decimals is typed in: it has to be a small whole number.
+		const scale = (table.output.parquet?.decimalScale ?? '').trim();
+		return scale === '' || (/^\d+$/.test(scale) && Number(scale) <= 38)
+			? []
+			: [{ columnIndex: OUTPUT_ISSUE_INDEX, columnName: '', kind: 'output-parquet-scale', detail: scale }];
 	} else if ((OUTPUT_FORMATS as readonly string[]).includes(format)) {
 		return [];
 	} else {

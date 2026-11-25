@@ -249,6 +249,12 @@ async function runGeneration(
 						case 'done': {
 							doneFiles = Array.isArray(event.files) ? (event.files as typeof doneFiles) : [];
 							doneOutputDir = typeof event.output_dir === 'string' ? event.output_dir : '';
+							// Files of the run as a whole rather than of one table (the
+							// load order of SQL scripts) — named in the log, not counted
+							// among the table files.
+							for (const extra of Array.isArray(event.extra_files) ? event.extra_files : []) {
+								log(`  also written: ${String(extra)}`);
+							}
 							break;
 						}
 					}
@@ -442,6 +448,22 @@ export interface PlanOutput {
 		decimal: string;
 		encoding: string;
 		fields: { column: string; width: number; align: string; pad: string }[];
+	};
+	sql: {
+		dialect: string;
+		table_name: string;
+		create_table: string;
+		constraints: boolean;
+		batch_size: number;
+		transaction: boolean;
+		line_ending: string;
+		encoding: string;
+	};
+	parquet: {
+		compression: string;
+		timestamp_unit: string;
+		/** Scale of exact decimals, or `null` to write `decimal` columns as floating point numbers. */
+		decimal_scale: number | null;
 	};
 }
 

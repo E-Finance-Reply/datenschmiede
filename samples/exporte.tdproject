@@ -1,13 +1,13 @@
 # Datenschmiede Testdatenprojekt
 name = "Exportformate"
 description = """
-**Das Format-Beispiel**: sieben unabhängige Tabellen, je eine pro
+**Das Format-Beispiel**: neun unabhängige Tabellen, je eine pro
 Ausgabeform. Beziehungen spielen hier keine Rolle — jede Tabelle ist primär
 und hat eine feste Datensatzanzahl. Wer sich für Fremdschlüssel und
 Kardinalitäten interessiert, findet sie im Schwesterprojekt
 [Webshop](webshop.tdproject).
 
-**Ein Lauf schreibt sieben Dateien**
+**Ein Lauf schreibt neun Dateien** (und zum SQL-Skript die `load_order.sql`)
 
 | Tabelle | Dateityp | zeigt |
 | --- | --- | --- |
@@ -18,6 +18,8 @@ Kardinalitäten interessiert, findet sie im Schwesterprojekt
 | `ereignisstrom` | JSON Lines | ein Datensatz je Zeile, ASCII-Maskierung, leere Struktur |
 | `partnerexport` | eigener Dateigenerator | CSV hinter einem Kopfblock, Kopfzeile auf Zeile 20 |
 | `api_lieferung` | eigener Dateigenerator | JSON-Umschlag um eine im Editor gepflegte Nutzlast |
+| `artikelstamm` | SQL | `CREATE TABLE` und `INSERT` für BigQuery, typgerechte Werte, `NULL` |
+| `messwerte` | Parquet | jede Spalte in ihrem Datentyp, exakte Dezimalzahlen, Kompression |
 
 **Was sich hier ausprobieren lässt**
 
@@ -25,7 +27,7 @@ Kardinalitäten interessiert, findet sie im Schwesterprojekt
   XML, ohne dass ein Lauf nötig wäre
 - die **Datei-Vorschau** über den Play-Knopf im Table Editor erzeugt 20
   Datensätze und öffnet die Datei schreibgeschützt — für jeden Dateityp außer
-  Excel, das als Binärdatei nicht sinnvoll darstellbar ist
+  Excel und Parquet, die als Binärdateien nicht sinnvoll darstellbar sind
 - der Tab **Satzaufbau** von `zahlungsavis` rechnet Startpositionen und
   Satzlänge aus den Feldbreiten aus
 - die beiden `.filegen`-Dateien öffnen sich als **Notebook** mit
@@ -34,7 +36,7 @@ Kardinalitäten interessiert, findet sie im Schwesterprojekt
 
 **Voraussetzungen**: ein verknüpfter Python-Interpreter (Übersicht-Tab) und
 die Pakete aus [`requirements.txt`](requirements.txt) — für Excel wird
-`openpyxl` gebraucht.
+`openpyxl` gebraucht, für Parquet `pyarrow`.
 """
 output_path = "output/exporte_{datetime}"
 requirements = "requirements.txt"
@@ -66,3 +68,11 @@ records = 300
 [[tables]]
 path = "tables/export/api_lieferung.td"
 records = 120
+
+[[tables]]
+path = "tables/export/artikelstamm.td"
+records = 1200
+
+[[tables]]
+path = "tables/export/messwerte.td"
+records = 5000

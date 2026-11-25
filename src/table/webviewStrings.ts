@@ -228,6 +228,35 @@ export interface WebviewStrings {
 
 	/** Fixed-length settings + the record layout grid. */
 	outputFixedSectionLabel: string;
+	/** SQL settings. */
+	outputSqlSectionLabel: string;
+	sqlDialectLabel: string;
+	sqlDialectAnsi: string;
+	sqlCreateTableLabel: string;
+	sqlCreateNone: string;
+	sqlCreateCreate: string;
+	sqlCreateDropCreate: string;
+	sqlTableNameLabel: string;
+	sqlTableNamePlaceholder: string;
+	sqlTableNameHint: string;
+	sqlBatchSizeLabel: string;
+	sqlBatchSizePlaceholder: string;
+	sqlBatchSizeHint: string;
+	sqlConstraintsLabel: string;
+	sqlTransactionLabel: string;
+	sqlLoadOrderHint: string;
+	/** Parquet settings. */
+	outputParquetSectionLabel: string;
+	parquetCompressionLabel: string;
+	parquetCompressionNone: string;
+	parquetTimestampUnitLabel: string;
+	parquetTimestampMicros: string;
+	parquetTimestampMillis: string;
+	parquetTimestampNanos: string;
+	parquetDecimalScaleLabel: string;
+	parquetDecimalScalePlaceholder: string;
+	parquetDecimalScaleHint: string;
+	parquetHint: string;
 	fixedIncludeHeaderLabel: string;
 	fixedTruncateLabel: string;
 	fixedLineEndingLabel: string;
@@ -476,6 +505,33 @@ const en: WebviewStrings = {
 	schemaMoveNodeDownLabel: 'Move node down',
 
 	outputFixedSectionLabel: 'Fixed-length settings',
+	outputSqlSectionLabel: 'SQL settings',
+	sqlDialectLabel: 'Database',
+	sqlDialectAnsi: 'Standard SQL (neutral)',
+	sqlCreateTableLabel: 'Table',
+	sqlCreateNone: 'Fill only (INSERT)',
+	sqlCreateCreate: 'Create, then fill (CREATE TABLE)',
+	sqlCreateDropCreate: 'Drop, create, then fill',
+	sqlTableNameLabel: 'Table name in the script',
+	sqlTableNamePlaceholder: 'schema and name of this table',
+	sqlTableNameHint: 'Dots separate schema and table, e.g. "staging.{table}". Empty uses this table\'s own schema and name.',
+	sqlBatchSizeLabel: 'Records per INSERT',
+	sqlBatchSizePlaceholder: 'as suits the database',
+	sqlBatchSizeHint: 'Empty: 1 for standard SQL, 500 for BigQuery, 1000 otherwise. SQL Server accepts 1000 at most.',
+	sqlConstraintsLabel: 'Write primary key and unique constraints (foreign keys go into the load script)',
+	sqlTransactionLabel: 'Wrap the INSERT statements in one transaction',
+	sqlLoadOrderHint: 'A run also writes load_order.sql: the order in which the SQL files load (parents first) and, for tables the scripts create, the foreign keys — added after the data, so the files themselves load in any order.',
+	outputParquetSectionLabel: 'Parquet settings',
+	parquetCompressionLabel: 'Compression',
+	parquetCompressionNone: 'None',
+	parquetTimestampUnitLabel: 'Timestamp resolution',
+	parquetTimestampMicros: 'Microseconds',
+	parquetTimestampMillis: 'Milliseconds',
+	parquetTimestampNanos: 'Nanoseconds',
+	parquetDecimalScaleLabel: 'Decimal places of decimal columns',
+	parquetDecimalScalePlaceholder: 'floating point',
+	parquetDecimalScaleHint: 'With a number, decimal columns are written as exact decimals of that scale (what a NUMERIC column loads); empty writes floating point numbers.',
+	parquetHint: 'Every column is written in its data type — a date as a date, not as text. Needs the Python package pyarrow. A binary file: the file preview cannot show it, the value preview can.',
 	fixedIncludeHeaderLabel: 'Write header line (column names, padded the same way)',
 	fixedTruncateLabel: 'Cut values that do not fit their field',
 	fixedLineEndingLabel: 'Line ending',
@@ -726,6 +782,33 @@ const de: WebviewStrings = {
 	schemaMoveNodeDownLabel: 'Knoten nach unten verschieben',
 
 	outputFixedSectionLabel: 'Einstellungen für feste Satzlänge',
+	outputSqlSectionLabel: 'SQL-Einstellungen',
+	sqlDialectLabel: 'Datenbank',
+	sqlDialectAnsi: 'Standard-SQL (neutral)',
+	sqlCreateTableLabel: 'Tabelle',
+	sqlCreateNone: 'Nur füllen (INSERT)',
+	sqlCreateCreate: 'Anlegen, dann füllen (CREATE TABLE)',
+	sqlCreateDropCreate: 'Löschen, anlegen, dann füllen',
+	sqlTableNameLabel: 'Tabellenname im Skript',
+	sqlTableNamePlaceholder: 'Schema und Name dieser Tabelle',
+	sqlTableNameHint: 'Punkte trennen Schema und Tabelle, z. B. „staging.{table}“. Leer gilt Schema und Name dieser Tabelle.',
+	sqlBatchSizeLabel: 'Datensätze je INSERT',
+	sqlBatchSizePlaceholder: 'passend zur Datenbank',
+	sqlBatchSizeHint: 'Leer: 1 bei Standard-SQL, 500 bei BigQuery, sonst 1000. SQL Server nimmt höchstens 1000.',
+	sqlConstraintsLabel: 'Primärschlüssel und Eindeutigkeit als Constraints schreiben (Fremdschlüssel stehen im Ladeskript)',
+	sqlTransactionLabel: 'INSERT-Anweisungen in eine Transaktion fassen',
+	sqlLoadOrderHint: 'Ein Lauf schreibt zusätzlich load_order.sql: die Reihenfolge, in der die SQL-Dateien geladen werden (Eltern zuerst), und für Tabellen, die die Skripte anlegen, die Fremdschlüssel — nach den Daten, sodass sich die Dateien selbst in beliebiger Reihenfolge laden lassen.',
+	outputParquetSectionLabel: 'Parquet-Einstellungen',
+	parquetCompressionLabel: 'Kompression',
+	parquetCompressionNone: 'Keine',
+	parquetTimestampUnitLabel: 'Auflösung der Zeitstempel',
+	parquetTimestampMicros: 'Mikrosekunden',
+	parquetTimestampMillis: 'Millisekunden',
+	parquetTimestampNanos: 'Nanosekunden',
+	parquetDecimalScaleLabel: 'Nachkommastellen von decimal-Spalten',
+	parquetDecimalScalePlaceholder: 'Gleitkomma',
+	parquetDecimalScaleHint: 'Mit einer Zahl werden decimal-Spalten als exakte Dezimalzahlen mit so vielen Stellen geschrieben (wie eine NUMERIC-Spalte sie lädt); leer als Gleitkommazahlen.',
+	parquetHint: 'Jede Spalte wird in ihrem Datentyp geschrieben — ein Datum als Datum, nicht als Text. Braucht das Python-Paket pyarrow. Eine Binärdatei: die Datei-Vorschau kann sie nicht zeigen, die Werte-Vorschau schon.',
 	fixedIncludeHeaderLabel: 'Kopfzeile schreiben (Spaltennamen, gleich aufgefüllt)',
 	fixedTruncateLabel: 'Werte abschneiden, die nicht ins Feld passen',
 	fixedLineEndingLabel: 'Zeilenende',

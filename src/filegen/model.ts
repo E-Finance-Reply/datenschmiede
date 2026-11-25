@@ -63,6 +63,8 @@ const DEFAULT_WRITE_BODY = [
 	'#   ctx.as_xml(df)                                       -> str  (uses the XML structure tab)',
 	'#   ctx.as_excel(df)                                     -> bytes',
 	'#   ctx.as_fixed(df)                                     -> str  (uses the record layout)',
+	'#   ctx.as_sql(dialect="postgres")                       -> str  (INSERT statements; typed values)',
+	'#   ctx.as_parquet()                                     -> bytes (typed values)',
 	'#',
 	'# About the run:',
 	'#   ctx.table_name / ctx.schema / ctx.label   the table',

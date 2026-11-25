@@ -15,6 +15,9 @@ faker>=24.0
 # Excel-Ausgabe (Dateityp "Excel", siehe tables/export/vertriebsbericht.td).
 openpyxl>=3.1
 
+# Parquet-Ausgabe (Dateityp "Parquet", siehe tables/export/messwerte.td).
+pyarrow>=15.0
+
 # Optional: legt den Zwischenspeicher grosser Laeufe in eine temporaere
 # Datenbank statt in den Arbeitsspeicher - deutlich geringerer Speicherbedarf.
 duckdb>=1.0

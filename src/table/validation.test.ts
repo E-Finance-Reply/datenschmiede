@@ -115,6 +115,24 @@ test('only the foreign key that decides the rows cannot have empty values', () =
 	assert.deepEqual(kinds(table), []);
 });
 
+test('the scale of parquet decimals has to be a small whole number', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'parquet';
+	for (const [scale, expected] of [
+		['', []],
+		['4', []],
+		['38', []],
+		['39', ['output-parquet-scale']],
+		['two', ['output-parquet-scale']],
+	] as [string, string[]][]) {
+		table.output.parquet.decimalScale = scale;
+		assert.deepEqual(kinds(table), expected, `scale ${JSON.stringify(scale)}`);
+	}
+	// Only checked while the table is written as Parquet.
+	table.output.format = 'sql';
+	assert.deepEqual(kinds(table), []);
+});
+
 test('an unknown file type is reported', () => {
 	const table = tableWith([column({ name: 'id' })]);
 	table.output.format = 'parquett';

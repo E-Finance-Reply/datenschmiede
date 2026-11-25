@@ -169,6 +169,8 @@ function previewLanguage(format: string): string {
 			return 'json';
 		case 'xml':
 			return 'xml';
+		case 'sql':
+			return 'sql';
 		default:
 			return 'plaintext';
 	}

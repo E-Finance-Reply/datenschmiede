@@ -8,12 +8,18 @@ import {
 	FixedOptions,
 	JsonOptions,
 	OutputConfig,
+	PARQUET_COMPRESSIONS,
+	PARQUET_TIMESTAMP_UNITS,
+	ParquetOptions,
+	SQL_CREATE_MODES,
+	SQL_DIALECTS,
 	STRUCTURE_NODE_KINDS,
 	STRUCTURE_SOURCE_KINDS,
 	STRUCTURE_VALUE_TYPES,
 	StructureNode,
 	StructureNodeKind,
 	StructureSourceKind,
+	SqlOptions,
 	Table,
 	XML_NULL_HANDLINGS,
 	XlsxOptions,
@@ -22,6 +28,8 @@ import {
 	createDefaultFixedOptions,
 	createDefaultJsonOptions,
 	createDefaultOutput,
+	createDefaultParquetOptions,
+	createDefaultSqlOptions,
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
 	parseNullPercent,
@@ -84,7 +92,40 @@ function toOutput(raw: unknown): OutputConfig {
 	output.json = toJson(subTable(o.json));
 	output.xml = toXml(subTable(o.xml));
 	output.fixed = toFixed(subTable(o.fixed));
+	output.sql = toSql(subTable(o.sql));
+	output.parquet = toParquet(subTable(o.parquet));
 	return output;
+}
+
+/** One of the given values as the file names it (case-insensitive); anything else is the fallback. */
+function toChoice(value: unknown, choices: readonly string[], fallback: string): string {
+	const text = toStr(value).trim().toLowerCase();
+	return choices.includes(text) ? text : fallback;
+}
+
+/** Reads the `[output.sql]` block. */
+function toSql(raw: Record<string, unknown>): SqlOptions {
+	const defaults = createDefaultSqlOptions();
+	return {
+		dialect: toChoice(raw.dialect, SQL_DIALECTS, defaults.dialect),
+		tableName: toStr(raw.table_name),
+		createTable: toChoice(raw.create_table, SQL_CREATE_MODES, defaults.createTable),
+		constraints: toBool(raw.constraints, defaults.constraints),
+		batchSize: toInt(raw.batch_size, defaults.batchSize),
+		transaction: toBool(raw.transaction, defaults.transaction),
+		lineEnding: toChoice(raw.line_ending, CSV_LINE_ENDINGS, defaults.lineEnding),
+		encoding: toStr(raw.encoding) || defaults.encoding,
+	};
+}
+
+/** Reads the `[output.parquet]` block. */
+function toParquet(raw: Record<string, unknown>): ParquetOptions {
+	const defaults = createDefaultParquetOptions();
+	return {
+		compression: toChoice(raw.compression, PARQUET_COMPRESSIONS, defaults.compression),
+		timestampUnit: toChoice(raw.timestamp_unit, PARQUET_TIMESTAMP_UNITS, defaults.timestampUnit),
+		decimalScale: toNumberText(raw.decimal_scale),
+	};
 }
 
 /** Reads the `[output.csv]` block. */
@@ -396,7 +437,46 @@ function serializeOutput(output: OutputConfig): string[] {
 	if (format === 'fixed' || !isDefaultOptions(output.fixed, createDefaultFixedOptions())) {
 		lines.push(...serializeFixed(output.fixed));
 	}
+	// The two below may be missing altogether in what the form hands over (a
+	// form that predates them), which counts as their defaults.
+	const sql = { ...createDefaultSqlOptions(), ...(output.sql ?? {}) };
+	if (format === 'sql' || !isDefaultOptions(sql, createDefaultSqlOptions())) {
+		lines.push(...serializeSql(sql));
+	}
+	const parquet = { ...createDefaultParquetOptions(), ...(output.parquet ?? {}) };
+	if (format === 'parquet' || !isDefaultOptions(parquet, createDefaultParquetOptions())) {
+		lines.push(...serializeParquet(parquet));
+	}
 	return lines;
+}
+
+/** Writes the `[output.sql]` block. */
+function serializeSql(sql: SqlOptions): string[] {
+	return [
+		'',
+		'[output.sql]',
+		`dialect = ${tomlString(sql.dialect || 'ansi')}`,
+		`table_name = ${tomlString(sql.tableName)}`,
+		`create_table = ${tomlString(sql.createTable || 'none')}`,
+		`constraints = ${sql.constraints ? 'true' : 'false'}`,
+		`batch_size = ${Math.max(0, Math.trunc(sql.batchSize) || 0)}`,
+		`transaction = ${sql.transaction ? 'true' : 'false'}`,
+		`line_ending = ${tomlString(sql.lineEnding || 'lf')}`,
+		`encoding = ${tomlString(sql.encoding)}`,
+	];
+}
+
+/** Writes the `[output.parquet]` block; the scale of decimals only when one is set. */
+function serializeParquet(parquet: ParquetOptions): string[] {
+	const scale = (parquet.decimalScale ?? '').trim();
+	return [
+		'',
+		'[output.parquet]',
+		`compression = ${tomlString(parquet.compression || 'snappy')}`,
+		`timestamp_unit = ${tomlString(parquet.timestampUnit || 'us')}`,
+		// A number where it is one, otherwise as text for validation to report.
+		...(scale ? [`decimal_scale = ${/^\d+$/.test(scale) ? String(Number(scale)) : tomlString(scale)}`] : []),
+	];
 }
 
 /** Writes the `[output.fixed]` block plus its layout as `[[output.fixed.fields]]` tables. */

@@ -185,6 +185,104 @@ def test_excel_leaves_the_cell_of_a_missing_value_empty(tmp_path):
     assert [cell.value for cell in sheet[3]] == [None, None, None, None, None]
 
 
+def typed_table(parquet):
+    return table(
+        "shop.typed",
+        [
+            column("id", "integer"),
+            column("name"),
+            column("amount", "decimal"),
+            column("active", "boolean"),
+            column("day", "date"),
+            column("at", "datetime"),
+            column("clock", "time"),
+            column("secret", hidden=True),
+        ],
+        output={"format": "parquet", "parquet": parquet},
+    )
+
+
+def typed_frame():
+    return pd.DataFrame(
+        {
+            "id": pd.array([1, None], dtype="Int64"),
+            "name": pd.Series(["Ann", None], dtype=object),
+            "amount": [1.25, float("nan")],
+            "active": pd.array([True, None], dtype="boolean"),
+            "day": pd.to_datetime(["2026-01-31", None]),
+            "at": pd.to_datetime(["2026-01-31 10:15:00", None]),
+            "clock": pd.to_timedelta([10 * 3600 + 15 * 60, None], unit="s"),
+            "secret": ["x", "y"],
+        }
+    )
+
+
+def test_parquet_keeps_the_type_of_every_column(tmp_path):
+    pq = pytest.importorskip("pyarrow.parquet")
+    import datetime
+    import decimal
+
+    definition = typed_table({"compression": "zstd", "timestamp_unit": "ms", "decimal_scale": 2})
+    path = runner_for(tmp_path, definition).write_output(definition, typed_frame(), 2)
+
+    assert path.endswith("shop_typed.parquet")
+    written = pq.read_table(path)
+    assert {field.name: str(field.type) for field in written.schema} == {
+        "id": "int64",
+        "name": "string",
+        "amount": "decimal128(38, 2)",
+        "active": "bool",
+        "day": "date32[day]",
+        "at": "timestamp[ms]",
+        "clock": "time64[us]",
+    }
+    first, second = written.to_pylist()
+    assert first == {
+        "id": 1,
+        "name": "Ann",
+        "amount": decimal.Decimal("1.25"),
+        "active": True,
+        "day": datetime.date(2026, 1, 31),
+        "at": datetime.datetime(2026, 1, 31, 10, 15),
+        "clock": datetime.time(10, 15),
+    }
+    assert set(second.values()) == {None}
+    assert pq.ParquetFile(path).metadata.row_group(0).column(0).compression == "ZSTD"
+
+
+def test_parquet_writes_decimals_as_floats_unless_a_scale_is_given(tmp_path):
+    pq = pytest.importorskip("pyarrow.parquet")
+    definition = typed_table({})
+    path = runner_for(tmp_path, definition).write_output(definition, typed_frame(), 2)
+
+    schema = pq.read_table(path).schema
+    assert str(schema.field("amount").type) == "double"
+    # Microseconds unless asked otherwise: what the common loaders read.
+    assert str(schema.field("at").type) == "timestamp[us]"
+
+
+def test_parquet_writes_a_column_as_text_when_its_values_do_not_fit(tmp_path, capsys):
+    pq = pytest.importorskip("pyarrow.parquet")
+    definition = table("shop.odd", [column("count", "integer"), column("name")], output={"format": "parquet"})
+    frame = pd.DataFrame({"count": ["many", "few"], "name": ["a", "b"]})
+    path = runner_for(tmp_path, definition).write_output(definition, frame, 2)
+
+    written = pq.read_table(path)
+    assert str(written.schema.field("count").type) == "string"
+    assert written.column("count").to_pylist() == ["many", "few"]
+    assert "Column count: its values do not fit the data type integer" in capsys.readouterr().out
+
+
+def test_a_file_generator_can_return_parquet(tmp_path):
+    pq = pytest.importorskip("pyarrow.parquet")
+    wrapper = {"name": "typed", "extension": "parquet", "structure": "none", "write": "return ctx.as_parquet()"}
+    definition = table("shop.days", [column("day", "date")], output={"format": "custom:typed"})
+    runner = runner_for(tmp_path, definition, file_generators=[wrapper])
+    path = runner.write_output(definition, pd.DataFrame({"day": pd.to_datetime(["2026-01-31"])}), 1)
+
+    assert str(pq.read_table(path).schema.field("day").type) == "date32[day]"
+
+
 def test_an_unknown_file_type_stops_instead_of_writing_csv(tmp_path):
     definition = people({"format": "parquett"})
 

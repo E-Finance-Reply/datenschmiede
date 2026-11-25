@@ -91,7 +91,9 @@
 	 * @typedef {{column:string,width:number,align:'left'|'right',pad:string}} FixedField
 	 */
 	/** @typedef {{includeHeader:boolean,truncate:boolean,lineEnding:string,dateFormat:string,datetimeFormat:string,decimal:string,encoding:string,fields:FixedField[]}} FixedOptions */
-	/** @typedef {{fileName:string,format:string,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions}} OutputConfig */
+	/** @typedef {{dialect:string,tableName:string,createTable:string,constraints:boolean,batchSize:number,transaction:boolean,lineEnding:string,encoding:string}} SqlOptions */
+	/** @typedef {{compression:string,timestampUnit:string,decimalScale:string}} ParquetOptions */
+	/** @typedef {{fileName:string,format:string,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions,sql:SqlOptions,parquet:ParquetOptions}} OutputConfig */
 	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig}} Table */
 	/** @typedef {{label:string,columns:string[]}} TableOption */
 	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string}} GeneratorParameter */
@@ -153,11 +155,13 @@
 		{ value: 'json', label: 'JSON' },
 		{ value: 'xml', label: 'XML' },
 		{ value: 'fixed', labelKey: 'outputFormatFixed' },
+		{ value: 'sql', label: 'SQL' },
+		{ value: 'parquet', label: 'Parquet' },
 		{ value: 'temp', labelKey: 'outputFormatTemp' },
 	];
 
 	/** File extension per format (counterpart to outputExtension in src/table/model.ts). */
-	const OUTPUT_EXTENSIONS = { csv: 'csv', xlsx: 'xlsx', json: 'json', xml: 'xml', fixed: 'txt', temp: '' };
+	const OUTPUT_EXTENSIONS = { csv: 'csv', xlsx: 'xlsx', json: 'json', xml: 'xml', fixed: 'txt', sql: 'sql', parquet: 'parquet', temp: '' };
 
 	/** Default width of a derived fixed-length field (see FIXED_DEFAULT_WIDTH in src/table/model.ts). */
 	const FIXED_DEFAULT_WIDTH = 20;
@@ -222,6 +226,17 @@
 				encoding: 'utf-8',
 				fields: [],
 			},
+			sql: {
+				dialect: 'ansi',
+				tableName: '',
+				createTable: 'none',
+				constraints: true,
+				batchSize: 0,
+				transaction: false,
+				lineEnding: 'lf',
+				encoding: 'utf-8',
+			},
+			parquet: { compression: 'snappy', timestampUnit: 'us', decimalScale: '' },
 		};
 	}
 
@@ -291,6 +306,8 @@
 		state.output.json = Object.assign(defaults.json, state.output.json || {});
 		state.output.xml = Object.assign(defaults.xml, state.output.xml || {});
 		state.output.fixed = Object.assign(defaults.fixed, state.output.fixed || {});
+		state.output.sql = Object.assign(defaults.sql, state.output.sql || {});
+		state.output.parquet = Object.assign(defaults.parquet, state.output.parquet || {});
 		if (!Array.isArray(state.output.json.nodes)) {
 			state.output.json.nodes = [];
 		}
@@ -666,6 +683,10 @@
 				return renderXmlSettings();
 			case 'fixed':
 				return renderFixedSettings();
+			case 'sql':
+				return renderSqlSettings();
+			case 'parquet':
+				return renderParquetSettings();
 			case 'temp':
 				return renderTempSettings();
 			default:
@@ -1065,6 +1086,129 @@
 				fixed.truncate = v;
 			}),
 		);
+		return section;
+	}
+
+	/** SQL flavours with their names — the counterpart to SQL_DIALECTS in src/table/model.ts. */
+	const SQL_DIALECTS = [
+		{ value: 'ansi', labelKey: 'sqlDialectAnsi' },
+		{ value: 'bigquery', label: 'BigQuery' },
+		{ value: 'postgres', label: 'PostgreSQL' },
+		{ value: 'sqlserver', label: 'SQL Server' },
+		{ value: 'mysql', label: 'MySQL / MariaDB' },
+	];
+
+	function renderSqlSettings() {
+		const sql = state.output.sql;
+		const { section, grid } = renderSettingsSection(strings.outputSqlSectionLabel);
+
+		grid.appendChild(
+			renderCsvSelect(
+				strings.sqlDialectLabel,
+				sql.dialect,
+				SQL_DIALECTS.map((d) => ({ value: d.value, label: d.label || strings[d.labelKey] })),
+				(v) => {
+					sql.dialect = v;
+				},
+			),
+		);
+		grid.appendChild(
+			renderCsvSelect(strings.sqlCreateTableLabel, sql.createTable, [
+				{ value: 'none', label: strings.sqlCreateNone },
+				{ value: 'create', label: strings.sqlCreateCreate },
+				{ value: 'drop_create', label: strings.sqlCreateDropCreate },
+			], (v) => {
+				sql.createTable = v;
+				// The constraints only exist in CREATE TABLE.
+				render();
+			}),
+		);
+		grid.appendChild(
+			renderCsvTextInput(
+				strings.sqlTableNameLabel,
+				sql.tableName,
+				strings.sqlTableNamePlaceholder,
+				(v) => {
+					sql.tableName = v;
+				},
+				strings.sqlTableNameHint,
+			),
+		);
+		grid.appendChild(
+			renderCsvTextInput(
+				strings.sqlBatchSizeLabel,
+				sql.batchSize ? String(sql.batchSize) : '',
+				strings.sqlBatchSizePlaceholder,
+				(v) => {
+					const digits = v.replace(/[^0-9]/g, '');
+					sql.batchSize = digits ? Number(digits) : 0;
+				},
+				strings.sqlBatchSizeHint,
+			),
+		);
+		grid.appendChild(
+			renderCsvSelect(strings.fixedLineEndingLabel, sql.lineEnding, [
+				{ value: 'lf', label: strings.fixedLineEndingLf },
+				{ value: 'crlf', label: strings.fixedLineEndingCrlf },
+			], (v) => {
+				sql.lineEnding = v;
+			}),
+		);
+		grid.appendChild(renderEncodingSelect(sql.encoding, (v) => {
+			sql.encoding = v;
+		}));
+
+		if (sql.createTable !== 'none') {
+			section.appendChild(
+				renderCsvCheckbox(strings.sqlConstraintsLabel, sql.constraints, (v) => {
+					sql.constraints = v;
+				}),
+			);
+		}
+		section.appendChild(
+			renderCsvCheckbox(strings.sqlTransactionLabel, sql.transaction, (v) => {
+				sql.transaction = v;
+			}),
+		);
+		section.appendChild(el('p', { className: 'hint', text: strings.sqlLoadOrderHint }));
+		return section;
+	}
+
+	function renderParquetSettings() {
+		const parquet = state.output.parquet;
+		const { section, grid } = renderSettingsSection(strings.outputParquetSectionLabel);
+
+		grid.appendChild(
+			renderCsvSelect(strings.parquetCompressionLabel, parquet.compression, [
+				{ value: 'snappy', label: 'Snappy' },
+				{ value: 'zstd', label: 'Zstandard' },
+				{ value: 'gzip', label: 'Gzip' },
+				{ value: 'none', label: strings.parquetCompressionNone },
+			], (v) => {
+				parquet.compression = v;
+			}),
+		);
+		grid.appendChild(
+			renderCsvSelect(strings.parquetTimestampUnitLabel, parquet.timestampUnit, [
+				{ value: 'us', label: strings.parquetTimestampMicros },
+				{ value: 'ms', label: strings.parquetTimestampMillis },
+				{ value: 'ns', label: strings.parquetTimestampNanos },
+			], (v) => {
+				parquet.timestampUnit = v;
+			}),
+		);
+		grid.appendChild(
+			renderCsvTextInput(
+				strings.parquetDecimalScaleLabel,
+				parquet.decimalScale || '',
+				strings.parquetDecimalScalePlaceholder,
+				(v) => {
+					parquet.decimalScale = v.trim();
+				},
+				strings.parquetDecimalScaleHint,
+			),
+		);
+		section.appendChild(el('p', { className: 'hint', text: strings.parquetHint }));
 		return section;
 	}
 

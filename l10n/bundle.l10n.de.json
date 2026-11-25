@@ -137,5 +137,6 @@
 	"Column \"{0}\" is a primary key and cannot have empty values.": "Spalte „{0}“ ist ein Primärschlüssel und kann keine leeren Werte haben.",
 	"Column \"{0}\" is the foreign key that decides the number of records and cannot have empty values.": "Spalte „{0}“ ist der Fremdschlüssel, der die Datensatzanzahl bestimmt, und kann keine leeren Werte haben.",
 	"Unknown file type \"{0}\" — a run cannot write this table.": "Unbekannter Dateityp „{0}“ — ein Lauf kann diese Tabelle nicht schreiben.",
-	"Table \"{0}\": the foreign key that decides its records must be unique, so every referenced record can have one record here at most — use \"1\" or \"0..1\" instead of \"{1}\".": "Tabelle „{0}“: der Fremdschlüssel, der ihre Datensätze bestimmt, muss eindeutig sein, also kann jeder referenzierte Datensatz hier höchstens einen Datensatz haben — „1“ oder „0..1“ statt „{1}“ angeben."
+	"Table \"{0}\": the foreign key that decides its records must be unique, so every referenced record can have one record here at most — use \"1\" or \"0..1\" instead of \"{1}\".": "Tabelle „{0}“: der Fremdschlüssel, der ihre Datensätze bestimmt, muss eindeutig sein, also kann jeder referenzierte Datensatz hier höchstens einen Datensatz haben — „1“ oder „0..1“ statt „{1}“ angeben.",
+	"Invalid number of decimal places \"{0}\" for Parquet — use a whole number from 0 to 38, or leave it empty.": "Ungültige Zahl von Nachkommastellen „{0}“ für Parquet — eine ganze Zahl von 0 bis 38 angeben oder leer lassen."
 }

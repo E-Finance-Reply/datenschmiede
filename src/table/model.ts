@@ -75,7 +75,7 @@ export interface Column {
  * A table may additionally point at a custom file generator via
  * `format = "custom:<name>"` (see filegen/model.ts).
  */
-export const OUTPUT_FORMATS = ['csv', 'xlsx', 'json', 'xml', 'fixed', 'temp'] as const;
+export const OUTPUT_FORMATS = ['csv', 'xlsx', 'json', 'xml', 'fixed', 'sql', 'parquet', 'temp'] as const;
 
 /** File extension per format — "fixed" writes .txt, "temp" writes nothing at all. */
 const OUTPUT_EXTENSIONS: Record<string, string> = {
@@ -84,6 +84,8 @@ const OUTPUT_EXTENSIONS: Record<string, string> = {
 	json: 'json',
 	xml: 'xml',
 	fixed: 'txt',
+	sql: 'sql',
+	parquet: 'parquet',
 	temp: '',
 };
 
@@ -308,6 +310,58 @@ export interface FixedOptions {
 	fields: FixedField[];
 }
 
+/**
+ * SQL flavours a script can be written for (see DIALECTS in
+ * python/sql_writer.py, which holds what each of them does its own way).
+ */
+export const SQL_DIALECTS = ['ansi', 'bigquery', 'postgres', 'sqlserver', 'mysql'] as const;
+
+/** What an SQL script does about the table itself before it fills it. */
+export const SQL_CREATE_MODES = ['none', 'create', 'drop_create'] as const;
+
+/** SQL output settings of a table: INSERT statements, optionally preceded by CREATE TABLE. */
+export interface SqlOptions {
+	/** One of SQL_DIALECTS — decides quoting, literals, type names and batch limits. */
+	dialect: string;
+	/**
+	 * Name of the table in the script, as a template with the file name's
+	 * `{…}` variables; dots separate schema and table. Empty -> the table's own
+	 * schema and name.
+	 */
+	tableName: string;
+	/** One of SQL_CREATE_MODES: only fill the table, create it first, or drop and create it. */
+	createTable: string;
+	/** Write primary key and unique constraints into CREATE TABLE (and foreign keys into the load script). */
+	constraints: boolean;
+	/** Records per INSERT statement; 0 uses what suits the dialect. */
+	batchSize: number;
+	/** Wrap the INSERT statements in one transaction. */
+	transaction: boolean;
+	/** Line ending: "lf" or "crlf". */
+	lineEnding: string;
+	/** File encoding, e.g. "utf-8". */
+	encoding: string;
+}
+
+/** Compressions a Parquet file can be written with. */
+export const PARQUET_COMPRESSIONS = ['snappy', 'zstd', 'gzip', 'none'] as const;
+
+/** Resolutions a Parquet timestamp can be stored in. */
+export const PARQUET_TIMESTAMP_UNITS = ['us', 'ms', 'ns'] as const;
+
+/** Parquet output settings of a table (written via pyarrow, see python/generate.py). */
+export interface ParquetOptions {
+	/** One of PARQUET_COMPRESSIONS. */
+	compression: string;
+	/** One of PARQUET_TIMESTAMP_UNITS — microseconds are what the common loaders read. */
+	timestampUnit: string;
+	/**
+	 * Decimal places of `decimal` columns as typed: with a number they are
+	 * written as exact decimals of that scale, empty as floating point numbers.
+	 */
+	decimalScale: string;
+}
+
 /** Output settings of a table: file name (with `{…}` variables) and file-type configuration. */
 export interface OutputConfig {
 	/**
@@ -324,6 +378,8 @@ export interface OutputConfig {
 	json: JsonOptions;
 	xml: XmlOptions;
 	fixed: FixedOptions;
+	sql: SqlOptions;
+	parquet: ParquetOptions;
 }
 
 /** Built-in file name variables (`{…}`) that a generator run resolves while writing. */
@@ -351,7 +407,28 @@ export function createDefaultOutput(): OutputConfig {
 		json: createDefaultJsonOptions(),
 		xml: createDefaultXmlOptions(),
 		fixed: createDefaultFixedOptions(),
+		sql: createDefaultSqlOptions(),
+		parquet: createDefaultParquetOptions(),
 	};
+}
+
+/** SQL defaults — plain INSERT statements in the neutral dialect, the table left as it is. */
+export function createDefaultSqlOptions(): SqlOptions {
+	return {
+		dialect: 'ansi',
+		tableName: '',
+		createTable: 'none',
+		constraints: true,
+		batchSize: 0,
+		transaction: false,
+		lineEnding: 'lf',
+		encoding: 'utf-8',
+	};
+}
+
+/** Parquet defaults — snappy compression, timestamps in microseconds, decimals as floating point numbers. */
+export function createDefaultParquetOptions(): ParquetOptions {
+	return { compression: 'snappy', timestampUnit: 'us', decimalScale: '' };
 }
 
 /** Fixed-length defaults — space-padded, left-aligned, LF line endings. */
