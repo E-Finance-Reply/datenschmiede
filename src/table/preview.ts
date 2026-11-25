@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { parseTableText } from './toml';
-import { computeRequiredClosure, listTables, tableLabel } from './repository';
+import { listTables, tableLabel } from './repository';
+import { computeRequiredClosure } from './references';
 import { listGenerators, toGeneratorList } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
 import { listFileGenerators, toPlanFileGenerators } from '../filegen/repository';

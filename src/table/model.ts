@@ -451,3 +451,12 @@ export function logicalTableName(table: Table): string {
 	const schema = table.schema.trim();
 	return schema ? `${schema}.${name}` : name;
 }
+
+/**
+ * The first FK column that points at another table — the one whose cardinality
+ * decides how many records the table gets (the same rule as the run's driving FK
+ * column, see project/run.ts).
+ */
+export function outgoingFkColumn(table: Table, ownLabel: string): Column | undefined {
+	return table.columns.find((column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== ownLabel);
+}

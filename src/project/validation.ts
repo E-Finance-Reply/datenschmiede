@@ -10,7 +10,9 @@
  * (see media/project.js).
  */
 
+import { Project } from './model';
 import { parseCardinality } from '../table/cardinality';
+import { Table, logicalTableName, outgoingFkColumn } from '../table/model';
 
 export type ProjectIssueKind =
 	| 'missing-records'
@@ -32,7 +34,7 @@ export interface ProjectIssue {
 	warning?: boolean;
 }
 
-/** A selected table with its derived display info (see buildTableRows in project/editorProvider.ts). */
+/** A selected table with what the record check needs to know about it (see buildTableRows). */
 export interface ProjectRecordsRow {
 	path: string;
 	label: string;
@@ -81,4 +83,49 @@ export function validateProjectRecords(rows: ProjectRecordsRow[]): ProjectIssue[
 	}
 
 	return issues;
+}
+
+/** Structural subset of a TableEntry (see table/repository.ts) — without its vscode dependency. */
+interface ProjectTableSource {
+	relativePath: string;
+	table: Table | null;
+}
+
+/**
+ * Computes, for every table belonging to the project, the display info the
+ * Problems diagnostics need (see checkProject in src/diagnostics.ts): whether the file was
+ * still found, and whether it is a referenced (secondary) table — i.e. one with
+ * a valid `fk_table` column not pointing at itself, whose record count applies
+ * per referenced record and may also be a range.
+ */
+export function buildTableRows(project: Project, entries: ProjectTableSource[]): ProjectRecordsRow[] {
+	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+
+	return project.tables.map((table): ProjectRecordsRow => {
+		const entry = byPath.get(table.path);
+		if (!entry || !entry.table) {
+			return {
+				path: table.path,
+				label: table.path,
+				found: false,
+				secondary: false,
+				lookupDriven: false,
+				records: table.records,
+			};
+		}
+
+		const label = logicalTableName(entry.table) || entry.relativePath;
+		const outgoing = outgoingFkColumn(entry.table, label);
+		const lookupDriven = entry.table.drivingLookup.trim() !== '';
+		// A table led by a lookup list has neither a fixed count nor a
+		// cardinality — the list length decides (see Table.drivingLookup).
+		return {
+			path: table.path,
+			label,
+			found: true,
+			secondary: !lookupDriven && !!outgoing,
+			lookupDriven,
+			records: table.records,
+		};
+	});
 }
