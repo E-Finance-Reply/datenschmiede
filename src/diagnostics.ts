@@ -1,15 +1,14 @@
 import * as vscode from 'vscode';
-import { spawn } from 'child_process';
 import { ParseError } from './tomlUtil';
-import { createStreamDecoder, pythonEnv } from './encoding';
-import { inlineScriptCwd, resolveAnyInterpreter } from './project/python';
+import { formatProjectIssueMessage, formatTableIssueMessage } from './diagnosticMessages';
+import { PythonCodeChecks } from './pythonCodeChecks';
 import { ColumnLineInfo, findColumnLineInfo, findOutputLine, findTableNameLine } from './table/toml';
-import { validateTable, findTableCycle, findColumnCycle, Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
+import { validateTable, findTableCycle, findColumnCycle, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { TableEntry, toTableOptions } from './table/repository';
 import { buildTableRefEdges } from './table/references';
 import { logicalTableName } from './table/model';
 import { findTableLineInfo } from './project/toml';
-import { ProjectIssue, buildTableRows, validateProjectRecords } from './project/validation';
+import { buildTableRows, validateProjectRecords } from './project/validation';
 import { findLookupLineInfo } from './lookup/csv';
 import { parseWeight } from './lookup/model';
 import { LookupEntry, toLookupRefs } from './lookup/repository';
@@ -35,12 +34,6 @@ interface GeneratorCheck {
 	diagnostics: vscode.Diagnostic[];
 }
 
-/** Result of the batched Python check (see runPythonCodeChecks). */
-interface PythonCheckResult {
-	syntax: { id: number; cell: string; line: number; message: string }[];
-	validations: { id: number; messages: string[] }[];
-}
-
 /**
  * Workspace-wide background validation: validates *all* `.td`, `.tdproject`,
  * `.lkp` and `.tdgen` files of the workspace and reports problems in the
@@ -64,11 +57,13 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 	/** Reentrancy guard: while a scan is running, at most one further scan is queued. */
 	private refreshing = false;
 	private refreshQueued = false;
+	private readonly pythonChecks: PythonCodeChecks;
 
 	constructor(
-		private readonly context: vscode.ExtensionContext,
+		context: vscode.ExtensionContext,
 		private readonly index: WorkspaceIndex,
 	) {
+		this.pythonChecks = new PythonCodeChecks(context);
 		this.changeSub = index.onDidChange(() => void this.refreshAll());
 		// Initial scan right on activation.
 		void this.refreshAll();
@@ -265,7 +260,7 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 				line = info ? info.nameLine ?? info.columnsLine : 0;
 			}
 			diagnostics.push(
-				this.diagnostic(this.lineRange(lines, line), this.formatTableIssueMessage(issue), issue.kind, !!issue.warning),
+				this.diagnostic(this.lineRange(lines, line), formatTableIssueMessage(issue), issue.kind, !!issue.warning),
 			);
 		}
 
@@ -307,131 +302,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		}
 	}
 
-	/** Turns a validation {@link Issue} into the localized message shown in the Problems view. */
-	private formatTableIssueMessage(issue: Issue): string {
-		if (issue.columnIndex === OUTPUT_ISSUE_INDEX) {
-			return this.formatOutputIssueMessage(issue);
-		}
-		const label = issue.columnName.trim() || vscode.l10n.t('column {0}', issue.columnIndex + 1);
-		switch (issue.kind) {
-			case 'fk-missing-table':
-				return vscode.l10n.t('Foreign key column "{0}" has no referenced table selected.', label);
-			case 'fk-table-not-found':
-				return vscode.l10n.t(
-					'Foreign key column "{0}" references table "{1}", which was not found. It may have been deleted, renamed, or moved.',
-					label,
-					issue.detail ?? '',
-				);
-			case 'fk-self-reference':
-				return vscode.l10n.t('Foreign key column "{0}" cannot reference its own table.', label);
-			case 'fk-missing-column':
-				return vscode.l10n.t('Foreign key column "{0}" has no referenced column selected.', label);
-			case 'fk-column-not-found':
-				return vscode.l10n.t(
-					'Foreign key column "{0}" references column "{1}", which was not found in the referenced table. It may have been renamed or removed.',
-					label,
-					issue.detail ?? '',
-				);
-			case 'gen-missing':
-				return vscode.l10n.t('Column "{0}" has no generator selected — select and configure one.', label);
-			case 'gen-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": generator "{1}" was not found. Its .tdgen file may have been deleted, or the generator was renamed.',
-					label,
-					issue.detail ?? '',
-				);
-			case 'gen-fk-only':
-				return vscode.l10n.t('Column "{0}": the Foreign Key generator can only be used on foreign key columns.', label);
-			case 'gen-fk-mismatch':
-				return vscode.l10n.t('Column "{0}": foreign key columns always use the Foreign Key generator.', label);
-			case 'gen-param-missing':
-				return vscode.l10n.t('Column "{0}": generator parameter "{1}" has no value.', label, issue.paramName ?? '');
-			case 'gen-param-invalid':
-				return vscode.l10n.t(
-					'Column "{0}": generator parameter "{1}" has an invalid value ("{2}").',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			case 'gen-table-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": generator parameter "{1}" references table "{2}", which was not found. It may have been deleted, renamed, or moved.',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			case 'gen-column-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": generator parameter "{1}" references column "{2}", which was not found in the referenced table.',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			case 'gen-lookup-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": generator parameter "{1}" references lookup list "{2}", which was not found. It may have been deleted or renamed.',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			case 'gen-lookup-column-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": generator parameter "{1}" references column "{2}", which was not found in the lookup list.',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			case 'gen-own-column-not-found':
-				return vscode.l10n.t(
-					'Column "{0}": parameter "{1}" references column "{2}" of this table, which does not exist (or is the column itself).',
-					label,
-					issue.paramName ?? '',
-					issue.detail ?? '',
-				);
-			default:
-				return issue.kind;
-		}
-	}
-
-	/** Message of a problem in the JSON/XML target structure (schema/mapping tabs). */
-	private formatOutputIssueMessage(issue: Issue): string {
-		const path = issue.nodePath?.trim() || vscode.l10n.t('(unnamed)');
-		switch (issue.kind) {
-			case 'output-node-unnamed':
-				return vscode.l10n.t('Structure node "{0}" has no name — it cannot be written without one.', path);
-			case 'output-mapping-missing':
-				return vscode.l10n.t('Structure node "{0}" has no column mapped to it.', path);
-			case 'output-mapping-column-not-found':
-				return vscode.l10n.t(
-					'Structure node "{0}" is mapped to column "{1}", which does not exist in this table. It may have been renamed or removed.',
-					path,
-					issue.detail ?? '',
-				);
-			case 'output-field-width':
-				return vscode.l10n.t('Fixed-length field "{0}" has no width — every field needs at least one character.', path);
-			case 'output-field-column-missing':
-				return vscode.l10n.t('Fixed-length field "{0}" has no column selected.', path);
-			case 'driving-lookup-not-found':
-				return vscode.l10n.t(
-					'This table is led by lookup list "{0}", which was not found. It may have been deleted or renamed.',
-					issue.detail ?? '',
-				);
-			case 'output-filegen-not-found':
-				return vscode.l10n.t(
-					'This table is written by file generator "{0}", which was not found. Its .filegen file may have been deleted, or the generator was renamed.',
-					issue.detail ?? '',
-				);
-			case 'output-field-column-not-found':
-				return vscode.l10n.t(
-					'Fixed-length field "{0}" uses column "{1}", which does not exist in this table. It may have been renamed or removed.',
-					path,
-					issue.detail ?? '',
-				);
-			default:
-				return issue.kind;
-		}
-	}
-
 	/** Validates one project file (record counts, missing table files). */
 	private checkProject(entry: ProjectEntry, tableEntries: TableEntry[]): vscode.Diagnostic[] {
 		const lines = entry.text.split('\n');
@@ -450,35 +320,11 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 			const info = lineInfoByPath.get(issue.path);
 			return this.diagnostic(
 				this.lineRange(lines, info ? info.pathLine : 0),
-				this.formatProjectIssueMessage(issue),
+				formatProjectIssueMessage(issue),
 				issue.kind,
 				!!issue.warning,
 			);
 		});
-	}
-
-	/** Turns a {@link ProjectIssue} into the localized message shown in the Problems view. */
-	private formatProjectIssueMessage(issue: ProjectIssue): string {
-		switch (issue.kind) {
-			case 'missing-records':
-				return vscode.l10n.t('Table "{0}" has no number of records to generate.', issue.label);
-			case 'invalid-records-range-separator':
-				return vscode.l10n.t(
-					'Table "{0}": invalid range "{1}" — write ranges with two dots, e.g. "1..3".',
-					issue.label,
-					issue.detail ?? '',
-				);
-			case 'invalid-records':
-				return vscode.l10n.t(
-					'Table "{0}": invalid number of records "{1}" (use e.g. "100", or "5"/"1..3" for referenced tables).',
-					issue.label,
-					issue.detail ?? '',
-				);
-			case 'table-missing':
-				return vscode.l10n.t('Table file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
-			default:
-				return issue.kind;
-		}
 	}
 
 	/** Validates one lookup list: every row needs a parseable weight. */
@@ -511,41 +357,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		});
 		return diagnostics;
 	}
-
-	/**
-	 * Resolved interpreter for the syntax check. A failure is deliberately NOT
-	 * cached forever: as long as no interpreter has been found, every scan asks
-	 * again (cheap, via the Python extension API) — so installing or selecting
-	 * Python after startup enables the checks without a reload.
-	 */
-	private pythonPath: string | null = null;
-	private resolvingPython: Promise<string | null> | null = null;
-
-	/** Returns the interpreter path, resolving it at most once concurrently. */
-	private getPythonPath(): Promise<string | null> {
-		if (this.pythonPath) {
-			return Promise.resolve(this.pythonPath);
-		}
-		if (!this.resolvingPython) {
-			this.resolvingPython = resolveAnyInterpreter().then((status) => {
-				this.resolvingPython = null;
-				this.pythonPath = status?.path ?? null;
-				return this.pythonPath;
-			});
-		}
-		return this.resolvingPython;
-	}
-
-	/**
-	 * Input (defs + checks as JSON) and result of the last successful Python
-	 * run: if a scan changes neither the generator code nor the checked column
-	 * parameters (the common case while typing in `.td` descriptions and the
-	 * like), the previous result is reused instead of starting another Python
-	 * process. Line positions are recomputed against the current text on every
-	 * scan anyway.
-	 */
-	private lastPythonPayload = '';
-	private lastPythonFindings: PythonCheckResult = { syntax: [], validations: [] };
 
 	/**
 	 * Batched Python check of the code cells (ONE Python invocation for the
@@ -635,27 +446,9 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 			checks: validationChecks.map(({ id, def_id, params }) => ({ id, def_id, params })),
 		});
 
-		let findings: PythonCheckResult;
-		if (payloadJson === this.lastPythonPayload) {
-			// Unchanged input -> reuse the previous run's result (no Python
-			// process required).
-			findings = this.lastPythonFindings;
-		} else {
-			const pythonPath = await this.getPythonPath();
-			if (!pythonPath) {
-				return;
-			}
-			const outcome = await this.spawnPythonCheck(pythonPath, payloadJson);
-			if (outcome.spawnFailed) {
-				// Interpreter can no longer be started -> re-resolve on the next scan.
-				this.pythonPath = null;
-			}
-			if (!outcome.result) {
-				return;
-			}
-			findings = outcome.result;
-			this.lastPythonPayload = payloadJson;
-			this.lastPythonFindings = findings;
+		const findings = await this.pythonChecks.run(payloadJson);
+		if (!findings) {
+			return;
 		}
 
 		for (const finding of findings.syntax) {
@@ -697,84 +490,6 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 				);
 			}
 		}
-	}
-
-	/** Runs the batched Python check; `result: null` on any failure (spawn, crash, unparseable output). */
-	private spawnPythonCheck(
-		pythonPath: string,
-		payloadJson: string,
-	): Promise<{ result: PythonCheckResult | null; spawnFailed: boolean }> {
-		const script = [
-			'import sys, json',
-			// The payload and the answer are UTF-8 in both directions — without
-			// this the interpreter would use the Windows code page for its
-			// standard streams and mangle umlauts in generator code and
-			// validation messages.
-			'for _s in (sys.stdin, sys.stdout): _s.reconfigure(encoding="utf-8")',
-			'data = json.load(sys.stdin)',
-			'out = {"syntax": [], "validations": []}',
-			'validators = {}',
-			'for d in data.get("defs", []):',
-			'    for cell in ("parameters", "generate", "parse_params", "display_value", "validate"):',
-			'        body = d.get(cell) or ""',
-			'        if not body.strip():',
-			'            continue',
-			'        src = "def _f(params, n=None, ctx=None):\\n" + "\\n".join("    " + l for l in body.split("\\n")) + "\\n"',
-			'        try:',
-			'            code = compile(src, cell, "exec")',
-			'        except SyntaxError as e:',
-			'            out["syntax"].append({"id": d["id"], "cell": cell, "line": (e.lineno or 2) - 1, "message": e.msg or "syntax error"})',
-			'            continue',
-			'        if cell == "validate":',
-			'            ns = {}',
-			'            try:',
-			'                exec(code, ns)',
-			'                validators[d["id"]] = ns["_f"]',
-			'            except Exception:',
-			'                pass',
-			'for c in data.get("checks", []):',
-			'    fn = validators.get(c.get("def_id"))',
-			'    if fn is None:',
-			'        continue',
-			'    try:',
-			'        raw = fn(dict(c.get("params") or {}))',
-			'        messages = [str(m).strip() for m in (raw or []) if str(m).strip()]',
-			'    except Exception as e:',
-			'        messages = [f"validate raised {type(e).__name__}: {e}"]',
-			'    if messages:',
-			'        out["validations"].append({"id": c["id"], "messages": messages})',
-			'print(json.dumps(out))',
-		].join('\n');
-
-		return new Promise((resolve) => {
-			const child = spawn(pythonPath, ['-c', script], { env: pythonEnv(), cwd: inlineScriptCwd(this.context) });
-			const decodeStdout = createStreamDecoder();
-			let stdout = '';
-			let spawnFailed = false;
-			child.stdout.on('data', (chunk: Buffer) => {
-				stdout += decodeStdout(chunk);
-			});
-			child.on('error', () => {
-				spawnFailed = true;
-			});
-			child.on('close', () => {
-				try {
-					const result = JSON.parse(stdout.trim());
-					resolve({
-						result: {
-							syntax: Array.isArray(result.syntax) ? result.syntax : [],
-							validations: Array.isArray(result.validations) ? result.validations : [],
-						},
-						spawnFailed,
-					});
-				} catch {
-					resolve({ result: null, spawnFailed });
-				}
-			});
-			child.stdin.on('error', () => undefined);
-			child.stdin.write(payloadJson);
-			child.stdin.end();
-		});
 	}
 
 	/** Validates one generator file: name, parameter list and the code cells' contract. */

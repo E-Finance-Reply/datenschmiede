@@ -1,0 +1,158 @@
+import * as vscode from 'vscode';
+import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
+import { ProjectIssue } from './project/validation';
+
+/**
+ * The texts of the Problems view: the vscode-free checks report a problem as a
+ * kind with its details (see table/validation.ts, project/validation.ts), and
+ * this is where each kind gets its localized sentence.
+ */
+
+/** Turns a validation {@link Issue} into the localized message shown in the Problems view. */
+export function formatTableIssueMessage(issue: Issue): string {
+	if (issue.columnIndex === OUTPUT_ISSUE_INDEX) {
+		return formatOutputIssueMessage(issue);
+	}
+	const label = issue.columnName.trim() || vscode.l10n.t('column {0}', issue.columnIndex + 1);
+	switch (issue.kind) {
+		case 'fk-missing-table':
+			return vscode.l10n.t('Foreign key column "{0}" has no referenced table selected.', label);
+		case 'fk-table-not-found':
+			return vscode.l10n.t(
+				'Foreign key column "{0}" references table "{1}", which was not found. It may have been deleted, renamed, or moved.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'fk-self-reference':
+			return vscode.l10n.t('Foreign key column "{0}" cannot reference its own table.', label);
+		case 'fk-missing-column':
+			return vscode.l10n.t('Foreign key column "{0}" has no referenced column selected.', label);
+		case 'fk-column-not-found':
+			return vscode.l10n.t(
+				'Foreign key column "{0}" references column "{1}", which was not found in the referenced table. It may have been renamed or removed.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'gen-missing':
+			return vscode.l10n.t('Column "{0}" has no generator selected — select and configure one.', label);
+		case 'gen-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": generator "{1}" was not found. Its .tdgen file may have been deleted, or the generator was renamed.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'gen-fk-only':
+			return vscode.l10n.t('Column "{0}": the Foreign Key generator can only be used on foreign key columns.', label);
+		case 'gen-fk-mismatch':
+			return vscode.l10n.t('Column "{0}": foreign key columns always use the Foreign Key generator.', label);
+		case 'gen-param-missing':
+			return vscode.l10n.t('Column "{0}": generator parameter "{1}" has no value.', label, issue.paramName ?? '');
+		case 'gen-param-invalid':
+			return vscode.l10n.t(
+				'Column "{0}": generator parameter "{1}" has an invalid value ("{2}").',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-table-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": generator parameter "{1}" references table "{2}", which was not found. It may have been deleted, renamed, or moved.',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-column-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": generator parameter "{1}" references column "{2}", which was not found in the referenced table.',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-lookup-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": generator parameter "{1}" references lookup list "{2}", which was not found. It may have been deleted or renamed.',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-lookup-column-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": generator parameter "{1}" references column "{2}", which was not found in the lookup list.',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-own-column-not-found':
+			return vscode.l10n.t(
+				'Column "{0}": parameter "{1}" references column "{2}" of this table, which does not exist (or is the column itself).',
+				label,
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		default:
+			return issue.kind;
+	}
+}
+
+/** Message of a problem in the JSON/XML target structure (schema/mapping tabs). */
+function formatOutputIssueMessage(issue: Issue): string {
+	const path = issue.nodePath?.trim() || vscode.l10n.t('(unnamed)');
+	switch (issue.kind) {
+		case 'output-node-unnamed':
+			return vscode.l10n.t('Structure node "{0}" has no name — it cannot be written without one.', path);
+		case 'output-mapping-missing':
+			return vscode.l10n.t('Structure node "{0}" has no column mapped to it.', path);
+		case 'output-mapping-column-not-found':
+			return vscode.l10n.t(
+				'Structure node "{0}" is mapped to column "{1}", which does not exist in this table. It may have been renamed or removed.',
+				path,
+				issue.detail ?? '',
+			);
+		case 'output-field-width':
+			return vscode.l10n.t('Fixed-length field "{0}" has no width — every field needs at least one character.', path);
+		case 'output-field-column-missing':
+			return vscode.l10n.t('Fixed-length field "{0}" has no column selected.', path);
+		case 'driving-lookup-not-found':
+			return vscode.l10n.t(
+				'This table is led by lookup list "{0}", which was not found. It may have been deleted or renamed.',
+				issue.detail ?? '',
+			);
+		case 'output-filegen-not-found':
+			return vscode.l10n.t(
+				'This table is written by file generator "{0}", which was not found. Its .filegen file may have been deleted, or the generator was renamed.',
+				issue.detail ?? '',
+			);
+		case 'output-field-column-not-found':
+			return vscode.l10n.t(
+				'Fixed-length field "{0}" uses column "{1}", which does not exist in this table. It may have been renamed or removed.',
+				path,
+				issue.detail ?? '',
+			);
+		default:
+			return issue.kind;
+	}
+}
+
+/** Turns a {@link ProjectIssue} into the localized message shown in the Problems view. */
+export function formatProjectIssueMessage(issue: ProjectIssue): string {
+	switch (issue.kind) {
+		case 'missing-records':
+			return vscode.l10n.t('Table "{0}" has no number of records to generate.', issue.label);
+		case 'invalid-records-range-separator':
+			return vscode.l10n.t(
+				'Table "{0}": invalid range "{1}" — write ranges with two dots, e.g. "1..3".',
+				issue.label,
+				issue.detail ?? '',
+			);
+		case 'invalid-records':
+			return vscode.l10n.t(
+				'Table "{0}": invalid number of records "{1}" (use e.g. "100", or "5"/"1..3" for referenced tables).',
+				issue.label,
+				issue.detail ?? '',
+			);
+		case 'table-missing':
+			return vscode.l10n.t('Table file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
+		default:
+			return issue.kind;
+	}
+}
