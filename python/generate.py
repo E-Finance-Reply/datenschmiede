@@ -1211,7 +1211,10 @@ class Runner:
             if token == "timestamp":
                 return str(int(RUN_DT.timestamp()))
             if token == "project":
-                return self.plan.get("project_name", "")
+                # One folder name at most: a "/" or ".." in the project name
+                # must not add path segments of its own and lead out of the
+                # configured folder.
+                return re.sub(r"[\\/]+", "_", str(self.plan.get("project_name") or "")).strip(". ")
             return ""
 
         resolved = re.sub(r"\{([^{}]+)\}", replace, template)
@@ -1478,7 +1481,9 @@ class Runner:
         # The frame the generator sees is the one the built-in writers would see:
         # dates formatted, hidden columns dropped.
         out = self.visible_frame(table, self.format_dataframe(table, df, table["output"].get("csv", {})))
-        extension = (defn.get("extension") or "txt").strip().lstrip(".") or "txt"
+        # The declared extension is file content like the name template: it
+        # must not carry a path ("txt/../../x") into the file name.
+        extension = sanitize_filename((defn.get("extension") or "txt").strip().lstrip(".") or "txt")
         path = self.output_path(table, n, out, extension)
 
         ctx = FileContext(self, table, n, os_path_stem(path))
