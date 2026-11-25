@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { Table } from './model';
 import { parseTableText, serializeTable } from './toml';
 import { openRelativeLink } from '../util';
-import { editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
+import { SelfEdits, editorHtml, formatParseError } from '../editorWebview';
 import { getWebviewStrings } from './webviewStrings';
 import { toTableOptions } from './repository';
 import { GeneratorBase } from '../generator/base';
@@ -136,48 +136,13 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 		// found" before the first broadcast has run.
 		void this.refreshOptionsCache();
 
-		// The text the webview currently shows. Everything the document changes
-		// TO this text needs no message: the form already displays it, and
-		// rebuilding it would cost cursor, focus and any open parameter dialog.
-		//
-		// This replaces counting self-initiated edits, which assumed exactly one
-		// change event per applyEdit. That does not hold — VS Code may coalesce
-		// two overlapping edits (the immediate commit of a select while a
-		// debounced commit is still running) into one event, or report one as
-		// two. The counter then drifted, and the next edit was taken for an
-		// external change: the webview state was replaced mid-input and an open
-		// parameter dialog closed with it.
-		let webviewText = document.getText();
-		/**
-		 * Texts of our own edits that are still in flight. Needed on top of
-		 * `webviewText`: when two edits overlap, the intermediate state can
-		 * arrive as an event of its own, and that one is ours too even though it
-		 * is no longer what the webview shows.
-		 */
-		const pendingSelfTexts = new Set<string>();
-
-		/** `true` if the document arriving at `text` is our own doing. */
-		const isSelfChange = (text: string): boolean => {
-			if (text === webviewText) {
-				// The final state landed - anything queued before it is done.
-				pendingSelfTexts.clear();
-				return true;
-			}
-			if (!pendingSelfTexts.has(text)) {
-				return false;
-			}
-			// An intermediate state: it and everything queued before it are done.
-			for (const queued of pendingSelfTexts) {
-				pendingSelfTexts.delete(queued);
-				if (queued === text) {
-					break;
-				}
-			}
-			return true;
-		};
+		// What the form writes into the document must not come back as an
+		// update: rebuilding the form would cost cursor, focus and any open
+		// parameter dialog (see SelfEdits).
+		const selfEdits = new SelfEdits(document);
 
 		const postState = () => {
-			webviewText = document.getText();
+			selfEdits.showsDocument();
 			const state = this.readState(document);
 			if ('table' in state) {
 				void webviewPanel.webview.postMessage({ type: 'update', table: state.table });
@@ -192,11 +157,9 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 			}
 			// The workspace index keeps the picker lists current (it also watches
 			// typing in open editors) — only our own state is handled here.
-			if (isSelfChange(e.document.getText())) {
+			if (selfEdits.isOwnChange()) {
 				return;
 			}
-			// A genuine external change - whatever we still had queued is void.
-			pendingSelfTexts.clear();
 			postState();
 		});
 
@@ -224,20 +187,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 					break;
 				}
 				case 'edit': {
-					const newText = serializeTable(message.table);
-					// Compare against the most recent self-initiated text while edits
-					// are in flight — document.getText() lags behind in that case.
-					if (newText === webviewText) {
-						break;
-					}
-					webviewText = newText;
-					pendingSelfTexts.add(newText);
-					const applied = await replaceDocumentText(document, newText);
-					if (!applied) {
-						// Nothing was written - go back to what is really in the file.
-						pendingSelfTexts.delete(newText);
-						webviewText = document.getText();
-					}
+					await selfEdits.write(serializeTable(message.table));
 					break;
 				}
 				case 'preview': {

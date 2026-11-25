@@ -27,6 +27,84 @@ export function replaceDocumentText(document: vscode.TextDocument, newText: stri
 }
 
 /**
+ * Tells the changes a custom editor made to its own document from those that
+ * came from outside (undo, git, the text editor).
+ *
+ * The form already shows what it wrote: an own change needs no message back,
+ * and sending one would cost cursor, focus and any open dialog. Own changes are
+ * recognised by their TEXT rather than by counting them — VS Code may coalesce
+ * two overlapping edits (the immediate commit of a select while a debounced
+ * commit is still running) into one change event, or report one as two. A
+ * counter then drifts: the next own edit is taken for an external change and
+ * the form is rebuilt mid-input, or a real external change is swallowed.
+ */
+export class SelfEdits {
+	/** The text the webview currently shows. */
+	private webviewText: string;
+	/**
+	 * Texts of own edits that are still in flight. Needed on top of
+	 * `webviewText`: when two edits overlap, the intermediate state can arrive
+	 * as an event of its own, and that one is ours too even though it is no
+	 * longer what the webview shows.
+	 */
+	private readonly pending = new Set<string>();
+
+	constructor(private readonly document: vscode.TextDocument) {
+		this.webviewText = document.getText();
+	}
+
+	/** To be called when the webview is sent the document as it is now. */
+	public showsDocument(): void {
+		this.webviewText = this.document.getText();
+	}
+
+	/**
+	 * Writes the text the form produced into the document — unless the form
+	 * already shows exactly this text. The comparison is with the most recent
+	 * own text: the document itself lags behind while edits are in flight.
+	 */
+	public async write(newText: string): Promise<void> {
+		if (newText === this.webviewText) {
+			return;
+		}
+		this.webviewText = newText;
+		this.pending.add(newText);
+		const applied = await replaceDocumentText(this.document, newText);
+		if (!applied) {
+			// Nothing was written - go back to what is really in the file.
+			this.pending.delete(newText);
+			this.webviewText = this.document.getText();
+		}
+	}
+
+	/**
+	 * To be asked on every change event of the document: `true` if the change
+	 * is the editor's own doing. If not, it came from outside, and whatever was
+	 * still queued is void.
+	 */
+	public isOwnChange(): boolean {
+		const text = this.document.getText();
+		if (text === this.webviewText) {
+			// The final state landed - anything queued before it is done.
+			this.pending.clear();
+			return true;
+		}
+		if (this.pending.has(text)) {
+			// An intermediate state: it and everything queued before it are done.
+			for (const queued of this.pending) {
+				this.pending.delete(queued);
+				if (queued === text) {
+					break;
+				}
+			}
+			return true;
+		}
+		this.pending.clear();
+		return false;
+	}
+}
+
+/**
  * Builds the webview HTML shell: a Content Security Policy with a nonce per
  * load, the two stylesheets and the unbundled scripts of `media/` in the given
  * order. `images` additionally allows images of the extension (the icons of the

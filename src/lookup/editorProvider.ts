@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { LookupList } from './model';
 import { parseLookupText, serializeLookup } from './csv';
 import { openRelativeLink } from '../util';
-import { editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
+import { SelfEdits, editorHtml, formatParseError } from '../editorWebview';
 import { getLookupWebviewStrings } from './webviewStrings';
 
 type WebviewToExtensionMessage =
@@ -53,16 +53,12 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 		};
 		webviewPanel.webview.html = this.getHtml(webviewPanel.webview);
 
-		// Self-initiated WorkspaceEdits are counted, so that the change events
-		// they cause are not taken for external changes (a simple flag would lose
-		// track of overlapping edits). The table editor compares texts instead
-		// (see table/editorProvider.ts): VS Code may merge or split the events of
-		// overlapping edits, and a count then drifts.
-		let selfEditsPending = 0;
-		/** Most recent self-initiated document text — the comparison base while edits are in flight. */
-		let lastQueuedText: string | null = null;
+		// What the form writes into the document must not come back as an
+		// update: rebuilding the grid would cost cursor and focus (see SelfEdits).
+		const selfEdits = new SelfEdits(document);
 
 		const postState = () => {
+			selfEdits.showsDocument();
 			const state = this.readState(document);
 			if ('lookup' in state) {
 				void webviewPanel.webview.postMessage({ type: 'update', lookup: state.lookup });
@@ -75,11 +71,7 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 			if (e.document.uri.toString() !== document.uri.toString()) {
 				return;
 			}
-			if (selfEditsPending > 0) {
-				selfEditsPending--;
-				if (selfEditsPending === 0) {
-					lastQueuedText = null;
-				}
+			if (selfEdits.isOwnChange()) {
 				return;
 			}
 			postState();
@@ -98,19 +90,7 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 					break;
 				}
 				case 'edit': {
-					const newText = serializeLookup(message.lookup);
-					// Compare against the most recent self-initiated text while edits
-					// are in flight — document.getText() lags behind in that case.
-					if (newText === (lastQueuedText ?? document.getText())) {
-						break;
-					}
-					lastQueuedText = newText;
-					selfEditsPending++;
-					const applied = await replaceDocumentText(document, newText);
-					if (!applied) {
-						selfEditsPending = Math.max(0, selfEditsPending - 1);
-						lastQueuedText = null;
-					}
+					await selfEdits.write(serializeLookup(message.lookup));
 					break;
 				}
 				case 'openRelative': {
