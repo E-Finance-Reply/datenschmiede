@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { StructureNode, Table } from '../table/model';
 import type { Plan, PlanOutput, PlanStructureNode } from './run';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
@@ -142,15 +145,21 @@ export interface PlanProcessResult {
  *   terminal using exactly this interpreter.
  * - everything else is forwarded to `onEvent`.
  *
- * The plan file is deleted at the end; whether an additional "finished without
- * a result" message is needed is decided by the caller from the result.
+ * The plan file and the runner's temporary folder are deleted at the end;
+ * whether an additional "finished without a result" message is needed is
+ * decided by the caller from the result.
  */
-export function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcessResult> {
+export async function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcessResult> {
 	const channel = getOutputChannel();
 	const scriptPath = vscode.Uri.joinPath(options.context.extensionUri, 'python', 'generate.py').fsPath;
+	// The runner keeps finished tables in a DuckDB file and removes it when it
+	// ends — but not when it is killed, which is what cancelling a run does. So
+	// the folder for it is created here and removed here, whatever happened to
+	// the process. Without it the runner falls back to a folder of its own.
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'datenschmiede-')).catch(() => undefined);
 
 	return new Promise<PlanProcessResult>((resolve) => {
-		const child = spawn(options.pythonPath, [scriptPath, options.planUri.fsPath], {
+		const child = spawn(options.pythonPath, [scriptPath, options.planUri.fsPath, ...(tempDir ? [tempDir] : [])], {
 			cwd: options.cwd,
 			env: pythonEnv(),
 		});
@@ -245,6 +254,11 @@ export function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcess
 		child.on('close', (code) => {
 			handleEvent(stdoutRest);
 			void vscode.workspace.fs.delete(options.planUri).then(undefined, () => undefined);
+			if (tempDir) {
+				// A few retries: on Windows the file of a process that was just
+				// killed can stay locked for a moment.
+				void fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+			}
 			resolve({
 				code,
 				cancelled: options.token?.isCancellationRequested ?? false,

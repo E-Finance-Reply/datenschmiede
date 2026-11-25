@@ -211,11 +211,15 @@ class DuckStore(TableStore):
             self._dir.cleanup()
 
 
-def open_store():
+def open_store(temp_root=None):
     """
     The DuckDB-backed store when the package is available, otherwise the
     in-memory one. DuckDB is deliberately optional: it lowers peak memory a lot
     on big projects, but a run without it still works exactly as before.
+
+    `temp_root` is the folder the extension host created for this run. The
+    database goes below it, so the host can remove what a killed run leaves
+    behind — cancelling ends the process without it ever reaching close().
     """
     import tempfile
 
@@ -224,7 +228,7 @@ def open_store():
     except ImportError:
         return MemoryStore()
     try:
-        return DuckStore(duckdb, tempfile.TemporaryDirectory(prefix="datenschmiede-"))
+        return DuckStore(duckdb, tempfile.TemporaryDirectory(prefix="datenschmiede-", dir=temp_root))
     except Exception as err:  # noqa: BLE001 — a broken DuckDB must not fail the run
         emit("log", table="", message=f"DuckDB could not be opened ({err}) — keeping data in memory.")
         return MemoryStore()
@@ -676,7 +680,7 @@ def xml_element(name, children, row, depth, step, newline):
 class Runner:
     """Executes one plan: ordering, generation and writing of all tables."""
 
-    def __init__(self, plan):
+    def __init__(self, plan, temp_root=None):
         self.plan = plan
         self.tables = {t["label"]: t for t in plan["tables"]}
         self.lookups = {l["name"]: l for l in plan.get("lookups", [])}
@@ -692,7 +696,7 @@ class Runner:
         # pd.Series}}. Finished tables move into the store (see values()), so
         # this never holds more than one table at a time.
         self.data = {}
-        self.store = open_store()
+        self.store = open_store(temp_root)
         # label -> row count
         self.row_counts = {}
         # (table_label, list_name) -> the lookup list row indices drawn per
@@ -1683,15 +1687,19 @@ class Runner:
 
 
 def main():
-    """Entry point: reads the plan file passed as an argument and runs it."""
+    """
+    Entry point: reads the plan file passed as the first argument and runs it.
+    The optional second argument is the folder for temporary files (see
+    open_store).
+    """
     if len(sys.argv) < 2:
-        fail("Usage: generate.py <plan.json>")
+        fail("Usage: generate.py <plan.json> [<temp folder>]")
     try:
         with open(sys.argv[1], encoding="utf-8") as handle:
             plan = json.load(handle)
     except (OSError, json.JSONDecodeError) as err:
         fail(f"Unable to read plan file: {err}")
-    runner = Runner(plan)
+    runner = Runner(plan, sys.argv[2] if len(sys.argv) > 2 else None)
     try:
         runner.run()
     except RuntimeError as err:
