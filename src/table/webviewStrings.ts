@@ -122,6 +122,9 @@ export interface WebviewStrings {
 	outputVarTable: string;
 	outputVarRecords: string;
 	outputFormatLabel: string;
+	/** Names of the two file types that are no proper names (CSV, JSON, XML and Excel are). */
+	outputFormatFixed: string;
+	outputFormatTemp: string;
 	outputCsvSectionLabel: string;
 	csvDelimiterLabel: string;
 	csvDelimiterTab: string;
@@ -246,8 +249,8 @@ export interface WebviewStrings {
 const en: WebviewStrings = {
 	tabOverview: 'Overview',
 	tabColumns: 'Columns',
-	tabStructure: '{0} structure',
-	tabFixedLayout: 'Record layout',
+	tabStructure: '{0} Structure',
+	tabFixedLayout: 'Record Layout',
 	outputCustomGroupLabel: 'Custom file generators',
 	outputCustomSectionLabel: 'Custom file generator',
 	outputCustomHint:
@@ -340,7 +343,7 @@ const en: WebviewStrings = {
 	outputFileNameHint:
 		'Combine fixed text with dynamic values. Dynamic parts appear as tags — click a tag to remove it. Empty uses "schema_table".',
 	outputFileNamePlaceholder: 'e.g. customers_{date}',
-	outputAddVariableButton: 'Add dynamic value',
+	outputAddVariableButton: 'Add Dynamic Value',
 	outputVariableGroupLabel: 'Variables',
 	outputColumnGroupLabel: 'Column value (first record)',
 	outputVarDate: 'Current date',
@@ -351,6 +354,8 @@ const en: WebviewStrings = {
 	outputVarTable: 'Table name',
 	outputVarRecords: 'Number of records',
 	outputFormatLabel: 'File type',
+	outputFormatFixed: 'Fixed length',
+	outputFormatTemp: 'Temporary table (no file)',
 	outputCsvSectionLabel: 'CSV settings',
 	csvDelimiterLabel: 'Column separator',
 	csvDelimiterTab: 'Tab',
@@ -394,10 +399,10 @@ const en: WebviewStrings = {
 		'Describes ONE record: objects nest, values are the leaves that a column (or a fixed text) fills, and an array writes one entry per child node — an array entry has no name of its own, so the child names are not used.',
 	schemaHintXml:
 		'Describes ONE record element: objects become nested elements, values become child elements, attributes become attributes of their parent, and an array becomes a repeating element — every child writes one element named after the ARRAY, so its own name is not used.',
-	schemaAddNodeButton: 'Add node',
+	schemaAddNodeButton: 'Add Node',
 	schemaAddChildLabel: 'Add child node',
-	schemaFromColumnsButton: 'Derive from columns',
-	schemaClearButton: 'Clear structure',
+	schemaFromColumnsButton: 'Derive from Columns',
+	schemaClearButton: 'Clear Structure',
 	schemaEmptyText: 'No structure defined — every column is written as a flat field.',
 	schemaEmptyAction: 'Derive structure from the columns',
 	schemaColHeaderName: 'Name',
@@ -427,9 +432,9 @@ const en: WebviewStrings = {
 	fixedLayoutHint:
 		'The fields sit next to each other without a separator, so order and width alone decide where a value starts and ends.',
 	fixedRecordLengthLabel: 'Record length: {0} characters',
-	fixedAddFieldButton: 'Add field',
-	fixedFromColumnsButton: 'Derive from columns',
-	fixedClearButton: 'Clear layout',
+	fixedAddFieldButton: 'Add Field',
+	fixedFromColumnsButton: 'Derive from Columns',
+	fixedClearButton: 'Clear Layout',
 	fixedEmptyText: 'No layout defined — every column is written as a 20 character field.',
 	fixedEmptyAction: 'Derive layout from the columns',
 	fixedColHeaderColumn: 'Column',
@@ -575,6 +580,8 @@ const de: WebviewStrings = {
 	outputVarTable: 'Tabellenname',
 	outputVarRecords: 'Datensatzanzahl',
 	outputFormatLabel: 'Dateityp',
+	outputFormatFixed: 'Feste Satzlänge',
+	outputFormatTemp: 'Temporäre Tabelle (keine Datei)',
 	outputCsvSectionLabel: 'CSV-Einstellungen',
 	csvDelimiterLabel: 'Spaltentrenner',
 	csvDelimiterTab: 'Tabulator',

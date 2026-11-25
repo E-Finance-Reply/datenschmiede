@@ -142,14 +142,18 @@
 
 	const app = document.getElementById('app');
 
-	/** Available output file types — the counterpart to OUTPUT_FORMATS in src/table/model.ts. */
+	/**
+	 * Available output file types — the counterpart to OUTPUT_FORMATS in
+	 * src/table/model.ts. A proper name carries its `label`; the others name the
+	 * catalog text that says what they are (`labelKey`).
+	 */
 	const OUTPUT_FORMATS = [
 		{ value: 'csv', label: 'CSV' },
 		{ value: 'xlsx', label: 'Excel (XLSX)' },
 		{ value: 'json', label: 'JSON' },
 		{ value: 'xml', label: 'XML' },
-		{ value: 'fixed', label: 'Fixed length' },
-		{ value: 'temp', label: 'Temporary table (no file)' },
+		{ value: 'fixed', labelKey: 'outputFormatFixed' },
+		{ value: 'temp', labelKey: 'outputFormatTemp' },
 	];
 
 	/** File extension per format (counterpart to outputExtension in src/table/model.ts). */
@@ -600,7 +604,9 @@
 		const formatSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
 		formatSelect.id = 'f-format';
 		for (const format of OUTPUT_FORMATS) {
-			const option = /** @type {HTMLOptionElement} */ (el('option', { text: format.label }));
+			const option = /** @type {HTMLOptionElement} */ (
+				el('option', { text: format.labelKey ? strings[format.labelKey] : format.label })
+			);
 			option.value = format.value;
 			formatSelect.appendChild(option);
 		}
@@ -3162,6 +3168,7 @@
 		const overlay = el('div', { className: 'dialog-overlay' });
 		const dialog = el('div', { className: 'param-dialog preview-dialog card' });
 		dialog.setAttribute('role', 'dialog');
+		dialog.setAttribute('aria-label', title);
 
 		const titleRow = el('div', { className: 'param-dialog-title' });
 		const heading = el('h3');

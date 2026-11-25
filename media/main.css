@@ -1462,7 +1462,7 @@ body.vscode-high-contrast-light .icon-light {
 	flex: 1 1 auto;
 	height: 12px;
 	background-color: color-mix(in srgb, var(--vscode-editor-foreground) 7%, transparent);
-	border-radius: 0 4px 4px 0;
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 	overflow: hidden;
 }
 
@@ -1474,7 +1474,7 @@ body.vscode-high-contrast-light .icon-light {
 	height: 100%;
 	width: 0;
 	background-color: #23cc99;
-	border-radius: 0 4px 4px 0;
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
 body.vscode-light .chart-bar,
@@ -1906,7 +1906,7 @@ body.vscode-high-contrast-light .chart-bar {
 .records-bar-track {
 	height: 10px;
 	background-color: color-mix(in srgb, var(--vscode-editor-foreground) 7%, transparent);
-	border-radius: 0 4px 4px 0;
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 	overflow: hidden;
 }
 
@@ -1914,7 +1914,7 @@ body.vscode-high-contrast-light .chart-bar {
 	height: 100%;
 	width: 0;
 	background-color: #23cc99;
-	border-radius: 0 4px 4px 0;
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
 body.vscode-light .records-bar,
@@ -2097,12 +2097,15 @@ body.vscode-high-contrast-light .records-bar {
 .er-table {
 	cursor: pointer;
 	transition: opacity 120ms ease;
-	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
+	filter: drop-shadow(0 1px 2px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.14)));
 }
 
+/* The light high-contrast theme carries both classes (vscode-high-contrast
+   AND vscode-high-contrast-light) — without the :not() it would get the dark
+   variant. */
 body.vscode-dark .er-table,
-body.vscode-high-contrast .er-table {
-	filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.45));
+body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
+	filter: drop-shadow(0 2px 5px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.45)));
 }
 
 .er-table.er-dim {

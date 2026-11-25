@@ -22,5 +22,10 @@
 	"view.schema.name": "Schema",
 	"command.filterSchemaView.title": "Filter Schema…",
 	"command.clearSchemaViewFilter.title": "Clear Schema Filter",
-	"command.expandSchemaView.title": "Expand All"
+	"command.expandSchemaView.title": "Expand All",
+	"editor.table.displayName": "Table Editor",
+	"editor.project.displayName": "Test Data Project Editor",
+	"editor.lookup.displayName": "Lookup List Editor",
+	"notebook.generator.displayName": "Datenschmiede Generator",
+	"notebook.filegen.displayName": "Datenschmiede File Generator"
 }

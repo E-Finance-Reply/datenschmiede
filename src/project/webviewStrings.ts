@@ -181,7 +181,7 @@ const en: ProjectWebviewStrings = {
 	outputPathHint:
 		'Relative to the project file (absolute paths allowed). Combine fixed text with dynamic values — click a tag to remove it. Empty uses "output".',
 	outputPathBrowseLabel: 'Choose folder…',
-	outputAddVariableButton: 'Add dynamic value',
+	outputAddVariableButton: 'Add Dynamic Value',
 	outputVariableGroupLabel: 'Variables',
 	outputVarDate: 'Current date',
 	outputVarTime: 'Current time',

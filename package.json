@@ -136,7 +136,7 @@
 		"customEditors": [
 			{
 				"viewType": "datenschmiede.tableEditor",
-				"displayName": "Table Editor",
+				"displayName": "%editor.table.displayName%",
 				"selector": [
 					{
 						"filenamePattern": "*.td"
@@ -146,7 +146,7 @@
 			},
 			{
 				"viewType": "datenschmiede.projectEditor",
-				"displayName": "Test Data Project Editor",
+				"displayName": "%editor.project.displayName%",
 				"selector": [
 					{
 						"filenamePattern": "*.tdproject"
@@ -156,7 +156,7 @@
 			},
 			{
 				"viewType": "datenschmiede.lookupEditor",
-				"displayName": "Lookup List Editor",
+				"displayName": "%editor.lookup.displayName%",
 				"selector": [
 					{
 						"filenamePattern": "*.lkp"
@@ -168,7 +168,7 @@
 		"notebooks": [
 			{
 				"type": "datenschmiede-generator",
-				"displayName": "Datenschmiede Generator",
+				"displayName": "%notebook.generator.displayName%",
 				"selector": [
 					{
 						"filenamePattern": "*.tdgen"
@@ -177,7 +177,7 @@
 			},
 			{
 				"type": "datenschmiede-filegen",
-				"displayName": "Datenschmiede File Generator",
+				"displayName": "%notebook.filegen.displayName%",
 				"selector": [
 					{
 						"filenamePattern": "*.filegen"
@@ -362,10 +362,12 @@
 					"command": "datenschmiede.newFileGenerator"
 				},
 				{
-					"command": "datenschmiede.selectPythonInterpreter"
+					"command": "datenschmiede.selectPythonInterpreter",
+					"when": "activeCustomEditorId == datenschmiede.projectEditor"
 				},
 				{
-					"command": "datenschmiede.runGeneration"
+					"command": "datenschmiede.runGeneration",
+					"when": "activeCustomEditorId == datenschmiede.projectEditor || resourceExtname == .tdproject"
 				},
 				{
 					"command": "datenschmiede.generateTestData"
