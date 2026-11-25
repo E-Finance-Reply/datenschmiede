@@ -2073,16 +2073,45 @@ body.vscode-high-contrast-light .records-bar {
    funktionieren. Die Schriftgrößen hier müssen zu den FONT_*-Konstanten in
    diagram.js passen (Textbreiten werden dort mit denselben Größen gemessen). */
 
+/* The diagram tab does not scroll: the view below the bar takes all the height
+   there is and is moved and zoomed in itself (see renderErDiagram). */
+.tab-content:has(> .diagram-section) {
+	display: flex;
+	flex-direction: column;
+	overflow-y: hidden;
+	padding-bottom: 16px;
+}
+
+.diagram-section {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
 .er-wrap {
+	flex: 1;
+	min-height: 0;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
 }
 
-.er-legend {
+/* Legend on the left, controls on the right; on a narrow panel the controls
+   move below the legend rather than out of sight. */
+.er-bar {
 	display: flex;
 	align-items: center;
-	gap: 18px;
+	flex-wrap: wrap;
+	gap: 8px 18px;
+}
+
+.er-legend {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 18px;
 	font-size: 12px;
 	color: var(--vscode-descriptionForeground);
 }
@@ -2093,30 +2122,116 @@ body.vscode-high-contrast-light .records-bar {
 	gap: 6px;
 }
 
-.er-legend .codicon {
-	font-size: 14px;
-}
-
-.er-legend-pk {
-	color: var(--vscode-charts-yellow, #d4a72c);
-}
-
-.er-legend-fk {
-	color: var(--vscode-charts-blue, #3794ff);
+.er-legend-icon {
+	flex: none;
 }
 
 .er-legend-hint {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	margin-left: auto;
 	font-style: italic;
 }
 
-/* Nur horizontal scrollen — vertikal übernimmt der Tab-Inhalt (.tab-content). */
-.er-scroll {
-	overflow-x: auto;
-	padding-bottom: 8px;
+.er-controls {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.er-tool-group {
+	display: inline-flex;
+}
+
+.er-tool {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 28px;
+	height: 26px;
+	padding: 0 8px;
+	font-family: inherit;
+	font-size: 12px;
+	color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+	background-color: var(--vscode-button-secondaryBackground, transparent);
+	border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, var(--vscode-panel-border)));
+	border-radius: var(--radius-md);
+	cursor: pointer;
+}
+
+.er-tool .codicon {
+	font-size: 14px;
+}
+
+.er-tool:hover:not(:disabled) {
+	background-color: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground));
+}
+
+.er-tool:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.er-tool:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+/* A switched-on toggle (all columns, fitted view) looks like a checked option
+   of VS Code's own find widget. */
+.er-tool[aria-pressed='true'] {
+	color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground));
+	background-color: var(--vscode-inputOption-activeBackground, var(--vscode-toolbar-activeBackground));
+	border-color: var(--vscode-inputOption-activeBorder, var(--vscode-focusBorder));
+}
+
+/* The four zoom buttons as one strip. */
+.er-tool-group .er-tool {
+	border-radius: 0;
+	margin-left: -1px;
+}
+
+.er-tool-group .er-tool:first-child {
+	margin-left: 0;
+	border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.er-tool-group .er-tool:last-child {
+	border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+/* Raised above its neighbours, or their borders would cut through the outline. */
+.er-tool-group .er-tool:focus-visible,
+.er-tool-group .er-tool[aria-pressed='true'] {
+	position: relative;
+	z-index: 1;
+}
+
+/* Wide enough for "100 %" and "300 %" alike, so the strip does not twitch while zooming. */
+.er-tool-level {
+	min-width: 56px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* The window onto the drawing. */
+.er-viewport {
+	flex: 1;
+	min-height: 160px;
+	overflow: hidden;
+	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--radius-md);
+	cursor: grab;
+	user-select: none;
+	/* Touch gestures arrive as pointer events instead of scrolling the page. */
+	touch-action: none;
+}
+
+.er-viewport.er-panning,
+.er-viewport.er-panning .er-table {
+	cursor: grabbing;
+}
+
+.er-viewport:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
 }
 
 .er-svg {
@@ -2241,19 +2356,28 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	opacity: 0.55;
 }
 
-/* PK-/FK-Icons in den Zeilen: Codicon-Glyphen als SVG-Text (Zeichen kommen
-   zur Laufzeit aus codicon.css, siehe codiconChar in diagram.js). */
+/* The closing row of a box that lists all columns but not every one of them. */
+.er-col-more {
+	font-size: 11px;
+	font-style: italic;
+	fill: var(--vscode-descriptionForeground);
+}
+
+/* PK/FK icons of the rows and of the legend: line drawings of our own (see
+   ICON_PATHS in diagram.js), not glyphs of the codicon font. */
 .er-col-icon {
-	font-family: codicon;
-	font-size: 12px;
+	fill: none;
+	stroke-width: 1.3;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 
 .er-icon-pk {
-	fill: var(--vscode-charts-yellow, #d4a72c);
+	stroke: var(--vscode-charts-yellow, #d4a72c);
 }
 
 .er-icon-fk {
-	fill: var(--vscode-charts-blue, #3794ff);
+	stroke: var(--vscode-charts-blue, #3794ff);
 }
 
 /* --- Kanten --- */

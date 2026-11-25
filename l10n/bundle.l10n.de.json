@@ -144,5 +144,9 @@
 	"Workspace folder": "Workspace-Ordner",
 	"Choose another folder…": "Anderen Ordner wählen…",
 	"Folder for the new file": "Ordner für die neue Datei",
-	"Select Folder": "Ordner auswählen"
+	"Select Folder": "Ordner auswählen",
+	"Save ER Diagram": "ER-Diagramm speichern",
+	"SVG image": "SVG-Grafik",
+	"The ER diagram could not be saved: {0}": "Das ER-Diagramm konnte nicht gespeichert werden: {0}",
+	"ER diagram saved: {0}": "ER-Diagramm gespeichert: {0}"
 }

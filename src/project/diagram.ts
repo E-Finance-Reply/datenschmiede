@@ -15,16 +15,20 @@ import { Project } from './model';
 import { Table, logicalTableName } from '../table/model';
 
 /**
- * A column inside a diagram box — only the fields needed for drawing. Only key
- * columns are shown: every PK and every FK column plus target columns
- * referenced by an edge — not every column of the table (see
- * buildProjectDiagram).
+ * A column inside a diagram box — only the fields needed for drawing. Every
+ * named column of the table is here; which of them a box lists (the key
+ * columns only, or all) is the diagram's choice (see media/diagram.js).
  */
 export interface DiagramColumn {
 	name: string;
 	type: string;
 	pk: boolean;
 	fk: boolean;
+	/**
+	 * A key column: a PK column, an FK column, or a column an edge points at
+	 * (the target of a foreign key need not be the primary key).
+	 */
+	key: boolean;
 	/** Hidden column (generated but not written) — rendered dimmed in the diagram. */
 	hidden: boolean;
 }
@@ -110,10 +114,11 @@ interface DiagramRecordsRow {
  * the diagram. Self-references are skipped as everywhere else (FK validation
  * already reports those).
  *
- * Each box shows only the key columns — every PK and every FK column plus every
- * target column referenced by an edge — instead of all columns of the table:
- * this keeps the boxes compact while every edge remains anchored to the exact
- * column. Tables without any key render as a bare header box.
+ * Every named column is handed over, each marked as a key column or not: a
+ * key column is every PK and every FK column plus every target column
+ * referenced by an edge. The diagram lists the key columns only unless asked
+ * for all — that keeps the boxes compact while every edge remains anchored to
+ * the exact column. Tables without any key then render as a bare header box.
  */
 export function buildProjectDiagram(
 	project: Project,
@@ -204,15 +209,13 @@ export function buildProjectDiagram(
 			schema: item.table.schema.trim(),
 			name: item.table.name.trim() || item.path,
 			columns: item.table.columns
-				.filter((column) => {
-					const name = column.name.trim();
-					return name.length > 0 && (column.pk || column.fk || (used?.has(name) ?? false));
-				})
+				.filter((column) => column.name.trim().length > 0)
 				.map((column) => ({
 					name: column.name.trim(),
 					type: column.type.trim(),
 					pk: column.pk,
 					fk: column.fk,
+					key: column.pk || column.fk || (used?.has(column.name.trim()) ?? false),
 					hidden: column.hidden,
 				})),
 			records: item.row?.records,

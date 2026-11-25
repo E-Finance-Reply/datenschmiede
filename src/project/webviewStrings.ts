@@ -14,6 +14,21 @@ export interface ProjectWebviewStrings {
 	diagramEmptyText: string;
 	/** Hint on the right of the diagram legend: clicking a box opens the `.td` file. */
 	diagramOpenHint: string;
+	/** Second half of the legend hint: how the view is moved and zoomed. */
+	diagramMoveHint: string;
+	/** Accessible name of the diagram view (the focusable window onto the drawing). */
+	diagramViewLabel: string;
+	/** Toggle in the diagram bar: boxes list every column instead of the key columns only. */
+	diagramAllColumns: string;
+	diagramAllColumnsTitle: string;
+	/** Closing row of a box that does not list every column; `{0}` = number of columns left out. */
+	diagramMoreColumns: string;
+	diagramZoomIn: string;
+	diagramZoomOut: string;
+	/** Tooltip of the zoom level in the diagram bar; a click shows the diagram at its natural size. */
+	diagramZoomReset: string;
+	diagramFit: string;
+	diagramExport: string;
 	diagramLegendPk: string;
 	diagramLegendFk: string;
 	/** Tooltip of the record counter in the box header (without a previous run: the estimated/configured count). */
@@ -150,6 +165,16 @@ const en: ProjectWebviewStrings = {
 
 	diagramEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
 	diagramOpenHint: 'Click a table to open its definition',
+	diagramMoveHint: 'drag to move, Ctrl+wheel to zoom',
+	diagramViewLabel: 'ER diagram. Arrow keys move the view, plus and minus zoom, 0 shows it at 100 %, F fits it.',
+	diagramAllColumns: 'All columns',
+	diagramAllColumnsTitle: 'Show all columns of the tables, not only the key columns',
+	diagramMoreColumns: '+{0} more',
+	diagramZoomIn: 'Zoom in (+)',
+	diagramZoomOut: 'Zoom out (-)',
+	diagramZoomReset: 'Zoom level; click for 100 % (0)',
+	diagramFit: 'Fit the whole diagram into the view (F)',
+	diagramExport: 'Save the diagram as an SVG file…',
 	diagramLegendPk: 'Primary key',
 	diagramLegendFk: 'Foreign key',
 	diagramRecordsTitle: 'Records to generate',
@@ -261,6 +286,16 @@ const de: ProjectWebviewStrings = {
 
 	diagramEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',
 	diagramOpenHint: 'Klick auf eine Tabelle öffnet ihre Definition',
+	diagramMoveHint: 'ziehen verschiebt, Strg+Mausrad zoomt',
+	diagramViewLabel: 'ER-Diagramm. Pfeiltasten verschieben die Ansicht, Plus und Minus zoomen, 0 zeigt sie in 100 %, F passt sie ein.',
+	diagramAllColumns: 'Alle Spalten',
+	diagramAllColumnsTitle: 'Alle Spalten der Tabellen zeigen, nicht nur die Schlüsselspalten',
+	diagramMoreColumns: '+{0} weitere',
+	diagramZoomIn: 'Vergrößern (+)',
+	diagramZoomOut: 'Verkleinern (-)',
+	diagramZoomReset: 'Zoomstufe; Klick für 100 % (0)',
+	diagramFit: 'Ganzes Diagramm in die Ansicht einpassen (F)',
+	diagramExport: 'Diagramm als SVG-Datei speichern…',
 	diagramLegendPk: 'Primärschlüssel',
 	diagramLegendFk: 'Fremdschlüssel',
 	diagramRecordsTitle: 'Zu erzeugende Datensätze',

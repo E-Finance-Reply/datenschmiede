@@ -724,6 +724,22 @@ lesend. Jeder Kasten zeigt die berechnete Datensatzanzahl und nach einem Lauf
 die des letzten Laufs; die Beziehung, die die Anzahl bestimmt, trägt ihre
 Kardinalität. Ein Klick auf einen Kasten öffnet die `.td`-Datei.
 
+Die Ansicht zeigt zunächst das ganze Diagramm und lässt sich danach bewegen:
+
+| Aktion | Maus | Tastatur |
+| :--- | :--- | :--- |
+| Verschieben | ziehen, oder Mausrad (mit Umschalt: seitwärts) | Pfeiltasten (mit Umschalt: größere Schritte) |
+| Zoomen (10 % bis 300 %) | **Strg+Mausrad** bzw. Zwei-Finger-Zoom, an der Stelle des Zeigers; Knöpfe **−** und **+** | `+` und `-` |
+| 100 % | Klick auf die Zoomstufe | `0` |
+| Ganzes Diagramm einpassen | Knopf **Einpassen** | `F` |
+
+**„Alle Spalten“** schaltet die Kästen von den Schlüsselspalten auf alle
+Spalten um (ab 30 weiteren Spalten fasst eine Zeile „+n weitere“ den Rest
+zusammen). **SVG** speichert das Diagramm in natürlicher Größe als
+eigenständige SVG-Datei — mit den Farben des gerade eingestellten Themes fest
+in der Datei, sodass sie in Browser, Wiki, Inkscape oder einer Präsentation
+genauso aussieht wie im Editor.
+
 ### Python-Interpreter
 
 Der Lauf braucht **Python 3.10 oder neuer** mit `pandas`/`numpy` (und

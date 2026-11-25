@@ -1,18 +1,19 @@
 // @ts-check
 // ER diagram of the project editor (the "ER Diagram" tab): draws the project's
-// selected tables with their relationship columns and FK edges as a read-only
-// SVG — no editing, no dragging. The layout is fully automatic (a Sugiyama
-// approach, like the lineage diagram of the MLA project): longest-path layering
-// (referenced tables on the left, referencing ones on the right), barycenter
-// sweeps to minimize crossings, and a vertical relaxation that pulls boxes
-// close to their neighbours. All colours come exclusively from VS Code theme
-// variables (see .er-* in main.css), so light, dark and high-contrast themes
-// all work. Loaded before project.js (see getHtml in
-// project/editorProvider.ts).
+// selected tables with their columns and FK edges as a read-only SVG — the
+// boxes cannot be edited or rearranged, the view onto them can be moved and
+// zoomed. The layout is fully automatic (a Sugiyama approach, like the lineage
+// diagram of the MLA project): longest-path layering (referenced tables on the
+// left, referencing ones on the right), barycenter sweeps to minimize
+// crossings, and a vertical relaxation that pulls boxes close to their
+// neighbours. All colours come exclusively from VS Code theme variables (see
+// .er-* in main.css), so light, dark and high-contrast themes all work; the
+// SVG export writes the colours of the moment into the file. Loaded before
+// project.js (see getHtml in project/editorProvider.ts).
 (function () {
 	'use strict';
 
-	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,hidden:boolean}} DiagramColumn */
+	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,key:boolean,hidden:boolean}} DiagramColumn */
 	/** @typedef {{path:string,label:string,schema:string,name:string,columns:DiagramColumn[],records?:string,estimatedMin?:number,estimatedMax?:number,secondary:boolean,referencedTable?:string,lastRunRecords?:number}} DiagramTable */
 	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string}} DiagramEdge */
 	/** @typedef {{tables:DiagramTable[],edges:DiagramEdge[],lastRunAt?:number}} ProjectDiagram */
@@ -22,6 +23,16 @@
 	 * @property {(n: number) => string} formatNumber Number with the webview language's thousands separator.
 	 * @property {(v: number|undefined) => string} formatDateTime Time as `yyyy-MM-dd HH:mm:ss` (see common.js).
 	 * @property {(path: string) => void} onOpenTable Opens the `.td` file of a box.
+	 * @property {(svg: string) => void} onExport Takes the diagram as the text of an SVG file, to be saved.
+	 * @property {DiagramView} [view] Where the view stands; changed in place, kept by the caller across re-renders.
+	 */
+	/**
+	 * @typedef {Object} DiagramView
+	 * @property {number} scale Zoom factor (1 = natural size).
+	 * @property {number} tx Offset of the drawing in the window, in pixels.
+	 * @property {number} ty
+	 * @property {boolean} fitted `true` while the view shows the whole diagram and follows the window's size.
+	 * @property {boolean} allColumns Every column in the boxes rather than the key columns only.
 	 */
 
 	const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -39,6 +50,20 @@
 	const PILL_H = 20;
 	/** X position of the column names — leaves room on the left for the PK/FK icon. */
 	const COL_TEXT_X = 30;
+	/** Edge length of the PK/FK icons (see ICON_PATHS). */
+	const ICON_SIZE = 12;
+	/** Non-key columns a box lists at most when it shows all columns; the rest becomes one "+n more" row. */
+	const MAX_EXTRA_COLUMNS = 30;
+
+	// The view: zoom range, the factor of one zoom step, how much of the
+	// drawing stays in the window however far it is moved, and the pointer
+	// travel from which a press is a drag and no longer a click.
+
+	const MIN_SCALE = 0.1;
+	const MAX_SCALE = 3;
+	const ZOOM_STEP = 1.2;
+	const KEEP_VISIBLE = 60;
+	const DRAG_THRESHOLD = 4;
 
 	// Text widths: measured once via a canvas, using the same font sizes as the
 	// .er-* classes in main.css — only then do box width and truncation match
@@ -87,22 +112,23 @@
 	}
 
 	/**
-	 * The glyph of a codicon (e.g. "key"), for display in SVG text with
-	 * `font-family: codicon`. Read from the ::before content of the loaded
-	 * codicon.css instead of being hard-coded — this keeps the code points
-	 * correct across codicon updates.
-	 * @param {string} name
+	 * The PK and FK icons as line drawings of our own in an ICON_SIZE box: a key,
+	 * and an arrow that points away. Shapes rather than glyphs of the codicon
+	 * font, because that font exists only inside VS Code — an exported diagram
+	 * would show empty squares in their place.
 	 */
-	function codiconChar(name) {
-		const probe = document.createElement('i');
-		probe.className = `codicon codicon-${name}`;
-		probe.style.position = 'absolute';
-		probe.style.visibility = 'hidden';
-		document.body.appendChild(probe);
-		const content = getComputedStyle(probe, '::before').content;
-		probe.remove();
-		// content has the form '"…"' — the glyph itself sits in the middle.
-		return content && content.length >= 3 ? content.slice(1, -1) : '';
+	const ICON_PATHS = {
+		pk: 'M6.2 6a2.4 2.4 0 1 1-4.8 0a2.4 2.4 0 0 1 4.8 0z M6.2 6H11 M9 6v2.2 M11 6v1.6',
+		fk: 'M3 9L9 3 M4.6 3H9v4.4',
+	};
+
+	/**
+	 * The icon of a key column, to be placed with a `transform` (rows) or inside
+	 * a small `<svg>` (legend).
+	 * @param {'pk' | 'fk'} kind
+	 */
+	function iconPath(kind) {
+		return svgEl('path', { class: `er-col-icon er-icon-${kind}`, d: ICON_PATHS[kind] });
 	}
 
 	/**
@@ -337,6 +363,26 @@
 			}
 		}
 
+		// A box without relationships has nothing to be pulled to: it would stay
+		// where the stacking put it, far above the others once those have moved
+		// down to their neighbours. It joins the box below it instead.
+		for (const level of levels) {
+			const list = /** @type {string[]} */ (byLayer.get(level));
+			for (let index = list.length - 2; index >= 0; index--) {
+				const table = list[index];
+				if (!neighbors.has(table)) {
+					const below = /** @type {number} */ (y.get(list[index + 1]));
+					y.set(table, below - /** @type {number} */ (heights.get(table)) - GAP_Y);
+				}
+			}
+		}
+		const top = Math.min(...y.values()) - PAD;
+		if (Number.isFinite(top) && top !== 0) {
+			for (const table of y.keys()) {
+				y.set(table, /** @type {number} */ (y.get(table)) - top);
+			}
+		}
+
 		const layerCount = levels.length > 0 ? levels[levels.length - 1] + 1 : 1;
 		/** @type {Map<string, {x:number,y:number}>} */
 		const pos = new Map();
@@ -403,15 +449,51 @@
 	}
 
 	/**
-	 * Draws the complete diagram and returns the finished element for the tab
-	 * content: legend plus a horizontally scrollable SVG.
+	 * The columns a box lists: the key columns only, or all of them — up to
+	 * MAX_EXTRA_COLUMNS non-key ones, the rest is counted in `more`.
+	 * @param {DiagramTable} table
+	 * @param {boolean} allColumns
+	 * @returns {{columns: DiagramColumn[], more: number}}
+	 */
+	function shownColumns(table, allColumns) {
+		if (!allColumns) {
+			return { columns: table.columns.filter((column) => column.key), more: 0 };
+		}
+		/** @type {DiagramColumn[]} */
+		const columns = [];
+		let extra = 0;
+		for (const column of table.columns) {
+			if (column.key) {
+				columns.push(column);
+			} else if (extra < MAX_EXTRA_COLUMNS) {
+				columns.push(column);
+				extra++;
+			}
+		}
+		return { columns, more: table.columns.length - columns.length };
+	}
+
+	/**
+	 * Lays the diagram out and draws it at its natural size: the arrowhead
+	 * definitions and one group with the edges and the boxes. Where that group
+	 * sits in the view and how large is not decided here (see renderErDiagram).
 	 * @param {ProjectDiagram} diagram
 	 * @param {DiagramOptions} options
+	 * @param {boolean} allColumns
 	 */
-	function renderErDiagram(diagram, options) {
+	function buildScene(diagram, options, allColumns) {
 		const { strings, formatNumber, formatDateTime, onOpenTable } = options;
 		const fonts = fontSet();
-		const iconChars = { key: codiconChar('key'), references: codiconChar('references') };
+
+		/** @type {Map<string, {columns: DiagramColumn[], more: number}>} */
+		const shown = new Map();
+		for (const table of diagram.tables) {
+			shown.set(table.label, shownColumns(table, allColumns));
+		}
+		/** @param {DiagramTable} table */
+		const columnsOf = (table) => /** @type {{columns: DiagramColumn[], more: number}} */ (shown.get(table.label));
+		/** @param {number} count */
+		const moreText = (count) => strings.diagramMoreColumns.replace('{0}', formatNumber(count));
 
 		/**
 		 * What a run WILL produce: the estimated min/max count ("100..300", the
@@ -463,8 +545,7 @@
 			if (estimate) {
 				let title = strings.diagramRecordsTitle;
 				if (configured && (table.secondary || table.lastRunRecords !== undefined)) {
-					title += `
-${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
+					title += `\n${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 				}
 				pills.push({ text: estimate, kind: 'estimate', title });
 			}
@@ -495,7 +576,7 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			if (table.schema) {
 				needed = Math.max(needed, 12 + measure(table.schema.toUpperCase(), fonts.schema) + table.schema.length * 0.6 + 8 + pillW + 12);
 			}
-			for (const column of table.columns) {
+			for (const column of columnsOf(table).columns) {
 				const typeW = Math.min(measure(column.type, fonts.type), 80);
 				needed = Math.max(needed, COL_TEXT_X + measure(column.name, column.pk ? fonts.colPk : fonts.col) + 10 + typeW + 12);
 			}
@@ -508,18 +589,17 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 		/** @type {Map<string, number>} */
 		const heights = new Map();
 		for (const table of diagram.tables) {
-			heights.set(table.label, HEAD_H + table.columns.length * ROW_H + (table.columns.length > 0 ? 6 : 0));
+			const { columns, more } = columnsOf(table);
+			const rows = columns.length + (more > 0 ? 1 : 0);
+			heights.set(table.label, HEAD_H + rows * ROW_H + (rows > 0 ? 6 : 0));
 		}
 		const { pos, width, height } = layout(layoutEdges, labels, heights, boxW);
 
 		// --- Row anchors of the columns (for column-precise edges) ---
 		/** @type {Map<string, number>} `label|column` -> row index */
 		const rowIndex = new Map();
-		/** @type {Map<string, DiagramTable>} */
-		const byLabel = new Map();
 		for (const table of diagram.tables) {
-			byLabel.set(table.label, table);
-			table.columns.forEach((column, index) => rowIndex.set(`${table.label}|${column.name}`, index));
+			columnsOf(table).columns.forEach((column, index) => rowIndex.set(`${table.label}|${column.name}`, index));
 		}
 		/**
 		 * Y anchor of a column (row centre) — the header centre if the column was not found.
@@ -532,18 +612,11 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			return index !== undefined ? position.y + HEAD_H + index * ROW_H + ROW_H / 2 : position.y + HEAD_H / 2;
 		}
 
-		const svg = svgEl('svg', {
-			class: 'er-svg',
-			width,
-			height,
-			viewBox: `0 0 ${width} ${height}`,
-			role: 'img',
-		});
-		svg.appendChild(buildDefs());
+		const content = svgEl('g', { class: 'er-content' });
 
 		// --- Edges (drawn beneath the boxes) ---
 		const edgeLayer = svgEl('g');
-		svg.appendChild(edgeLayer);
+		content.appendChild(edgeLayer);
 		/** @type {{group: SVGElement, path: SVGElement, from: string, to: string}[]} */
 		const edgeItems = [];
 		for (const edge of diagram.edges) {
@@ -628,10 +701,14 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 		}
 
 		// --- Boxes ---
+		/** @type {Map<string, {x:number,y:number,width:number,height:number}>} */
+		const boxes = new Map();
 		const accentByPrefix = new Map();
 		for (const table of diagram.tables) {
 			const position = /** @type {{x:number,y:number}} */ (pos.get(table.label));
 			const boxH = /** @type {number} */ (heights.get(table.label));
+			const { columns, more } = columnsOf(table);
+			boxes.set(table.label, { x: position.x, y: position.y, width: boxW, height: boxH });
 
 			// Accent colour per top-level schema segment (stable across boxes).
 			const prefix = table.schema ? table.schema.split('.')[0] : '';
@@ -654,7 +731,7 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			// (see .er-head in main.css), so two overlapping rectangles — the
 			// former way of squaring off the bottom corners — would compound
 			// their alpha and show up as a lighter bar across the header.
-			if (table.columns.length > 0) {
+			if (columns.length > 0) {
 				// Only the top corners are rounded; the column rows follow
 				// directly below the straight bottom edge.
 				group.appendChild(svgEl('path', { class: 'er-head', d: roundedTopPath(boxW, HEAD_H, 8) }));
@@ -679,7 +756,7 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			// Right-aligned, in reading order: last run first, next run last.
 			let pillX = boxW - 12 - pillW;
 			for (const pill of pills) {
-				const width = measure(pill.text, fonts.pill) + 16;
+				const pillWidth = measure(pill.text, fonts.pill) + 16;
 				const pillGroup = svgEl('g', { class: 'er-pill-group' });
 				appendTitle(pillGroup, pill.title);
 				pillGroup.appendChild(
@@ -687,24 +764,24 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 						class: pill.kind === 'last' ? 'er-pill er-pill-last' : 'er-pill',
 						x: pillX,
 						y: (HEAD_H - PILL_H) / 2,
-						width,
+						width: pillWidth,
 						height: PILL_H,
 						rx: PILL_H / 2,
 					}),
 				);
 				const pillLabel = svgEl('text', {
 					class: pill.kind === 'last' ? 'er-pill-text er-pill-text-last' : 'er-pill-text',
-					x: pillX + width / 2,
+					x: pillX + pillWidth / 2,
 					y: HEAD_H / 2 + 4,
 					'text-anchor': 'middle',
 				});
 				pillLabel.textContent = pill.text;
 				pillGroup.appendChild(pillLabel);
 				group.appendChild(pillGroup);
-				pillX += width + 4;
+				pillX += pillWidth + 4;
 			}
 
-			table.columns.forEach((column, index) => {
+			columns.forEach((column, index) => {
 				const rowY = HEAD_H + index * ROW_H;
 				if (index % 2 === 1) {
 					group.appendChild(svgEl('rect', { class: 'er-row-alt', x: 1, y: rowY, width: boxW - 2, height: ROW_H }));
@@ -726,16 +803,11 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 				}
 				appendTitle(row, lines.join('\n'));
 
-				// PK/FK icon (the same codicons as in the legend); PK wins for
+				// PK/FK icon (the same shapes as in the legend); PK wins for
 				// bridge columns that are both.
-				const iconChar = column.pk ? iconChars.key : column.fk ? iconChars.references : '';
-				if (iconChar) {
-					const icon = svgEl('text', {
-						class: `er-col-icon ${column.pk ? 'er-icon-pk' : 'er-icon-fk'}`,
-						x: 11,
-						y: rowY + 16,
-					});
-					icon.textContent = iconChar;
+				if (column.pk || column.fk) {
+					const icon = iconPath(column.pk ? 'pk' : 'fk');
+					icon.setAttribute('transform', `translate(11, ${rowY + (ROW_H - ICON_SIZE) / 2})`);
 					row.appendChild(icon);
 				}
 
@@ -756,6 +828,12 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 				}
 				group.appendChild(row);
 			});
+			if (more > 0) {
+				// The columns that were left out, as one closing row.
+				const rest = svgEl('text', { class: 'er-col-more', x: COL_TEXT_X, y: HEAD_H + columns.length * ROW_H + 15 });
+				rest.textContent = moreText(more);
+				group.appendChild(rest);
+			}
 
 			group.addEventListener('click', () => onOpenTable(table.path));
 			group.addEventListener('keydown', (event) => {
@@ -768,7 +846,7 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			group.addEventListener('mouseleave', () => highlight(null));
 
 			tableGroups.set(table.label, group);
-			svg.appendChild(group);
+			content.appendChild(group);
 		}
 
 		// Highlight an individual edge under the pointer as well.
@@ -783,46 +861,557 @@ ${strings.diagramRecordsConfigured.replace('{0}', configured)}`;
 			});
 		}
 
-		// --- Legend + scrollable diagram area ---
+		return { defs: buildDefs(), content, width, height, boxes, tableGroups, highlight };
+	}
+
+	// The diagram as a file of its own: a copy of the drawing in which everything
+	// main.css says about its look stands as an attribute — outside the editor
+	// there is neither that style sheet nor a theme variable to resolve.
+
+	/** Canvas for the colours no pattern below reads (see parsePaint). */
+	const colorCtx = /** @type {CanvasRenderingContext2D} */ (
+		document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+	);
+
+	/**
+	 * A computed colour as `#rrggbb` plus opacity — the form every SVG reader
+	 * knows. A theme colour mixed with `color-mix()` computes to
+	 * `color(srgb r g b / a)`, which Inkscape and the Office programs do not
+	 * read. `null` for no paint at all.
+	 * @param {string} value
+	 * @returns {{color: string, opacity: number} | null}
+	 */
+	function parsePaint(value) {
+		if (!value || value === 'none') {
+			return null;
+		}
+		/** @type {number[]} */
+		let rgb;
+		let alpha = 1;
+		const legacy = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i.exec(value);
+		const modern = /^color\(srgb\s+([\d.e+-]+)\s+([\d.e+-]+)\s+([\d.e+-]+)(?:\s*\/\s*([\d.e+-]+)(%?))?\s*\)$/i.exec(value);
+		const match = legacy || modern;
+		if (match) {
+			const factor = legacy ? 1 : 255;
+			rgb = [match[1], match[2], match[3]].map((part) => Number(part) * factor);
+			if (match[4] !== undefined) {
+				alpha = Number(match[4]) / (match[5] ? 100 : 1);
+			}
+		} else {
+			// Anything else the browser can paint: read it back from one pixel.
+			colorCtx.clearRect(0, 0, 1, 1);
+			colorCtx.fillStyle = value;
+			colorCtx.fillRect(0, 0, 1, 1);
+			const pixel = colorCtx.getImageData(0, 0, 1, 1).data;
+			rgb = [pixel[0], pixel[1], pixel[2]];
+			alpha = pixel[3] / 255;
+		}
+		if (!(alpha > 0)) {
+			return null;
+		}
+		const hex = rgb.map((part) => Math.min(255, Math.max(0, Math.round(part))).toString(16).padStart(2, '0')).join('');
+		return { color: `#${hex}`, opacity: Math.round(Math.min(1, alpha) * 1000) / 1000 };
+	}
+
+	/**
+	 * Writes a fill or a stroke as attributes.
+	 * @param {SVGElement} target
+	 * @param {'fill' | 'stroke'} property
+	 * @param {string} value Computed value.
+	 * @returns {boolean} Whether there is anything to paint.
+	 */
+	function writePaint(target, property, value) {
+		const paint = parsePaint(value);
+		if (!paint) {
+			// No stroke is what SVG assumes anyway; no fill has to be said.
+			if (property === 'fill') {
+				target.setAttribute('fill', 'none');
+			}
+			return false;
+		}
+		target.setAttribute(property, paint.color);
+		if (paint.opacity < 1) {
+			target.setAttribute(`${property}-opacity`, String(paint.opacity));
+		}
+		return true;
+	}
+
+	const SHAPE_TAGS = new Set(['rect', 'path', 'circle', 'ellipse', 'line', 'polygon', 'polyline']);
+	/** What only the live diagram needs: classes (the style sheet stays behind) and everything about operating it. */
+	const LIVE_ONLY_ATTRIBUTES = new Set(['class', 'style', 'tabindex', 'role', 'aria-label']);
+	/** Groups whose opacity says where the pointer is, not what the diagram looks like. */
+	const POINTER_STATE_CLASSES = ['er-table', 'er-edge-group'];
+
+	/**
+	 * The copy of a node of the live diagram for the file, or `null` for what
+	 * does not belong there.
+	 * @param {Node} live
+	 * @returns {Node | null}
+	 */
+	function exportNode(live) {
+		if (live.nodeType === Node.TEXT_NODE) {
+			return document.createTextNode(live.textContent || '');
+		}
+		if (live.nodeType !== Node.ELEMENT_NODE) {
+			return null;
+		}
+		const element = /** @type {SVGElement} */ (live);
+		// The wide hover twin of an edge and the arrowhead of a highlighted one.
+		if (element.classList.contains('er-edge-hit') || element.id === 'er-arrow-hot') {
+			return null;
+		}
+		const tag = element.tagName.toLowerCase();
+		const copy = svgEl(tag);
+		for (const attribute of Array.from(element.attributes)) {
+			if (!LIVE_ONLY_ATTRIBUTES.has(attribute.name)) {
+				copy.setAttribute(attribute.name, attribute.value);
+			}
+		}
+		if (copy.hasAttribute('marker-end')) {
+			copy.setAttribute('marker-end', 'url(#er-arrow)');
+		}
+		if (tag === 'title') {
+			// The tooltip of a box ends with "click to open" — true in the editor only.
+			const owner = element.parentElement;
+			copy.textContent =
+				owner && owner.classList.contains('er-table') ? owner.getAttribute('aria-label') || '' : element.textContent;
+			return copy;
+		}
+
+		const style = getComputedStyle(element);
+		const isText = tag === 'text';
+		if (isText || SHAPE_TAGS.has(tag)) {
+			writePaint(copy, 'fill', style.fill);
+			if (writePaint(copy, 'stroke', style.stroke)) {
+				copy.setAttribute('stroke-width', String(parseFloat(style.strokeWidth) || 1));
+				if (style.strokeLinecap && style.strokeLinecap !== 'butt') {
+					copy.setAttribute('stroke-linecap', style.strokeLinecap);
+				}
+				if (style.strokeLinejoin && style.strokeLinejoin !== 'miter') {
+					copy.setAttribute('stroke-linejoin', style.strokeLinejoin);
+				}
+				if (isText && style.paintOrder && style.paintOrder !== 'normal') {
+					copy.setAttribute('paint-order', style.paintOrder);
+				}
+			}
+		}
+		if (isText) {
+			// A generic family at the end: the editor's font may not exist where the file is opened.
+			const family = style.fontFamily || 'sans-serif';
+			copy.setAttribute('font-family', /(^|,\s*)(sans-serif|serif|monospace)\s*$/.test(family) ? family : `${family}, sans-serif`);
+			copy.setAttribute('font-size', String(parseFloat(style.fontSize) || 12));
+			if (style.fontWeight && style.fontWeight !== '400' && style.fontWeight !== 'normal') {
+				copy.setAttribute('font-weight', style.fontWeight);
+			}
+			if (style.fontStyle && style.fontStyle !== 'normal') {
+				copy.setAttribute('font-style', style.fontStyle);
+			}
+			if (style.letterSpacing && style.letterSpacing !== 'normal') {
+				copy.setAttribute('letter-spacing', String(parseFloat(style.letterSpacing) || 0));
+			}
+		}
+		const opacity = Number(style.opacity);
+		if (opacity < 1 && !POINTER_STATE_CLASSES.some((name) => element.classList.contains(name))) {
+			copy.setAttribute('opacity', String(opacity));
+		}
+
+		for (const child of Array.from(element.childNodes)) {
+			const childCopy = exportNode(child);
+			if (childCopy) {
+				copy.appendChild(childCopy);
+			}
+		}
+		return copy;
+	}
+
+	/**
+	 * The drawn diagram as the text of a self-contained SVG file, at its natural
+	 * size and on the editor's background. The scene has to be in the document:
+	 * the colours are read from what the browser computed for it.
+	 * @param {{defs: SVGElement, content: SVGElement, width: number, height: number}} scene
+	 */
+	function sceneAsSvg(scene) {
+		const root = svgEl('svg', {
+			width: scene.width,
+			height: scene.height,
+			viewBox: `0 0 ${scene.width} ${scene.height}`,
+		});
+		const background = parsePaint(getComputedStyle(document.body).backgroundColor);
+		if (background) {
+			root.appendChild(svgEl('rect', { width: scene.width, height: scene.height, fill: background.color }));
+		}
+		const defs = exportNode(scene.defs);
+		if (defs) {
+			root.appendChild(defs);
+		}
+		const content = /** @type {SVGElement | null} */ (exportNode(scene.content));
+		if (content) {
+			// Where the view happens to stand is not part of the picture.
+			content.removeAttribute('transform');
+			root.appendChild(content);
+		}
+		return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(root)}\n`;
+	}
+
+	/**
+	 * A value held inside a range; a range that is empty collapses to its lower end.
+	 * @param {number} value @param {number} low @param {number} high
+	 */
+	function clamp(value, low, high) {
+		return Math.min(Math.max(value, low), Math.max(low, high));
+	}
+
+	/**
+	 * Draws the complete diagram and returns the finished element for the tab
+	 * content: a bar with the legend and the controls, and below it the view —
+	 * a window onto the drawing that can be moved and zoomed.
+	 *
+	 * Where the view stands lives in `options.view`, which the caller keeps: the
+	 * tab is rebuilt whenever the extension host sends new data, and the view
+	 * must not jump back each time.
+	 * @param {ProjectDiagram} diagram
+	 * @param {DiagramOptions} options
+	 */
+	function renderErDiagram(diagram, options) {
+		const { strings } = options;
+		const view = options.view || { scale: 1, tx: 0, ty: 0, fitted: true, allColumns: false };
+
 		const wrap = document.createElement('div');
 		wrap.className = 'er-wrap';
 
+		// --- Bar: legend on the left, controls on the right ---
+		const bar = document.createElement('div');
+		bar.className = 'er-bar';
 		const legend = document.createElement('div');
 		legend.className = 'er-legend';
 		/**
-		 * One legend entry: codicon plus explanatory text.
-		 * @param {string} icon
+		 * One legend entry: the icon of the rows plus what it stands for.
+		 * @param {'pk' | 'fk'} kind
 		 * @param {string} text
-		 * @param {string} iconClass
 		 */
-		const legendItem = (icon, text, iconClass) => {
+		const legendItem = (kind, text) => {
 			const item = document.createElement('span');
 			item.className = 'er-legend-item';
-			const i = document.createElement('i');
-			i.className = `codicon codicon-${icon} ${iconClass}`;
-			item.appendChild(i);
+			const icon = svgEl('svg', { class: 'er-legend-icon', width: 14, height: 14, viewBox: `0 0 ${ICON_SIZE} ${ICON_SIZE}` });
+			icon.setAttribute('aria-hidden', 'true');
+			icon.appendChild(iconPath(kind));
+			item.appendChild(icon);
 			const label = document.createElement('span');
 			label.textContent = text;
 			item.appendChild(label);
 			return item;
 		};
-		legend.appendChild(legendItem('key', strings.diagramLegendPk, 'er-legend-pk'));
-		legend.appendChild(legendItem('references', strings.diagramLegendFk, 'er-legend-fk'));
+		legend.appendChild(legendItem('pk', strings.diagramLegendPk));
+		legend.appendChild(legendItem('fk', strings.diagramLegendFk));
 		const hint = document.createElement('span');
 		hint.className = 'er-legend-hint';
-		const hintIcon = document.createElement('i');
-		hintIcon.className = 'codicon codicon-go-to-file';
-		hint.appendChild(hintIcon);
-		const hintText = document.createElement('span');
-		hintText.textContent = strings.diagramOpenHint;
-		hint.appendChild(hintText);
+		hint.textContent = `${strings.diagramOpenHint} · ${strings.diagramMoveHint}`;
 		legend.appendChild(hint);
-		wrap.appendChild(legend);
+		bar.appendChild(legend);
 
-		const scroll = document.createElement('div');
-		scroll.className = 'er-scroll';
-		scroll.appendChild(svg);
-		wrap.appendChild(scroll);
+		const controls = document.createElement('div');
+		controls.className = 'er-controls';
+		/**
+		 * A button of the bar: a codicon, a text, or both.
+		 * @param {{icon?: string, text?: string, title: string, onClick: () => void}} config
+		 */
+		const tool = (config) => {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'er-tool';
+			button.title = config.title;
+			button.setAttribute('aria-label', config.title);
+			if (config.icon) {
+				const icon = document.createElement('i');
+				icon.className = `codicon codicon-${config.icon}`;
+				icon.setAttribute('aria-hidden', 'true');
+				button.appendChild(icon);
+			}
+			if (config.text !== undefined) {
+				const label = document.createElement('span');
+				label.textContent = config.text;
+				button.appendChild(label);
+			}
+			button.addEventListener('click', config.onClick);
+			return button;
+		};
+
+		const columnsToggle = tool({
+			icon: 'list-flat',
+			text: strings.diagramAllColumns,
+			title: strings.diagramAllColumnsTitle,
+			onClick: () => {
+				view.allColumns = !view.allColumns;
+				rebuild();
+				place();
+			},
+		});
+		const zoomOut = tool({ icon: 'zoom-out', title: strings.diagramZoomOut, onClick: () => zoomTo(view.scale / ZOOM_STEP) });
+		const level = tool({ text: '100 %', title: strings.diagramZoomReset, onClick: () => zoomTo(1) });
+		level.classList.add('er-tool-level');
+		const levelText = /** @type {HTMLElement} */ (level.lastElementChild);
+		const zoomIn = tool({ icon: 'zoom-in', title: strings.diagramZoomIn, onClick: () => zoomTo(view.scale * ZOOM_STEP) });
+		const fitButton = tool({ icon: 'screen-full', title: strings.diagramFit, onClick: () => fit() });
+		const zoomGroup = document.createElement('div');
+		zoomGroup.className = 'er-tool-group';
+		zoomGroup.append(zoomOut, level, zoomIn, fitButton);
+		const exportButton = tool({
+			icon: 'export',
+			text: 'SVG',
+			title: strings.diagramExport,
+			onClick: () => {
+				// Without a highlight: the file shows the diagram, not where the pointer last was.
+				scene.highlight(null);
+				options.onExport(sceneAsSvg(scene));
+			},
+		});
+		controls.append(columnsToggle, zoomGroup, exportButton);
+		bar.appendChild(controls);
+		wrap.appendChild(bar);
+
+		// --- The view ---
+		const viewport = document.createElement('div');
+		viewport.className = 'er-viewport';
+		viewport.tabIndex = 0;
+		viewport.setAttribute('role', 'group');
+		viewport.setAttribute('aria-label', strings.diagramViewLabel);
+		const svg = svgEl('svg', { class: 'er-svg', width: '100%', height: '100%' });
+		viewport.appendChild(svg);
+		wrap.appendChild(viewport);
+
+		/** @type {ReturnType<typeof buildScene>} */
+		let scene;
+		/** Lays out and draws anew — after the choice of columns changed. */
+		function rebuild() {
+			svg.textContent = '';
+			scene = buildScene(diagram, options, view.allColumns);
+			svg.appendChild(scene.defs);
+			svg.appendChild(scene.content);
+			columnsToggle.setAttribute('aria-pressed', String(view.allColumns));
+			for (const [label, group] of scene.tableGroups) {
+				// Reached with the keyboard, a box outside the view comes into it.
+				// Not on a click: that opens the table, and the view should stay.
+				group.addEventListener('focus', () => {
+					if (group.matches(':focus-visible')) {
+						reveal(label);
+					}
+				});
+			}
+		}
+
+		/** Writes the view to the drawing, after pulling it back if the diagram left the window. */
+		function apply() {
+			const vw = viewport.clientWidth;
+			const vh = viewport.clientHeight;
+			if (vw > 0 && vh > 0) {
+				view.tx = clamp(view.tx, KEEP_VISIBLE - scene.width * view.scale, vw - KEEP_VISIBLE);
+				view.ty = clamp(view.ty, KEEP_VISIBLE - scene.height * view.scale, vh - KEEP_VISIBLE);
+			}
+			scene.content.setAttribute(
+				'transform',
+				`translate(${Math.round(view.tx * 100) / 100} ${Math.round(view.ty * 100) / 100}) scale(${view.scale})`,
+			);
+			levelText.textContent = `${Math.round(view.scale * 100)} %`;
+			zoomOut.disabled = view.scale <= MIN_SCALE;
+			zoomIn.disabled = view.scale >= MAX_SCALE;
+			fitButton.setAttribute('aria-pressed', String(view.fitted));
+		}
+
+		/** Shows the whole diagram: scaled down as far as needed, never up, centred sideways. */
+		function fit() {
+			const vw = viewport.clientWidth;
+			const vh = viewport.clientHeight;
+			view.fitted = true;
+			if (vw <= 0 || vh <= 0) {
+				// Not on screen yet: the size observer below comes back to it.
+				return;
+			}
+			view.scale = clamp(Math.min(vw / scene.width, vh / scene.height, 1), MIN_SCALE, 1);
+			view.tx = Math.max(0, (vw - scene.width * view.scale) / 2);
+			view.ty = 0;
+			apply();
+		}
+
+		/** The view as the user left it — or fitted again, as long as they never moved it. */
+		function place() {
+			if (view.fitted) {
+				fit();
+			} else {
+				apply();
+			}
+		}
+
+		/**
+		 * Zooms to `scale`, keeping the point of the drawing under (`x`, `y`) of
+		 * the window where it is — the centre of the window by default.
+		 * @param {number} scale @param {number} [x] @param {number} [y]
+		 */
+		function zoomTo(scale, x, y) {
+			const next = clamp(scale, MIN_SCALE, MAX_SCALE);
+			const px = x === undefined ? viewport.clientWidth / 2 : x;
+			const py = y === undefined ? viewport.clientHeight / 2 : y;
+			view.tx = px - ((px - view.tx) / view.scale) * next;
+			view.ty = py - ((py - view.ty) / view.scale) * next;
+			view.scale = next;
+			view.fitted = false;
+			apply();
+		}
+
+		/** @param {number} dx @param {number} dy */
+		function panBy(dx, dy) {
+			view.tx += dx;
+			view.ty += dy;
+			view.fitted = false;
+			apply();
+		}
+
+		/** Moves the view just far enough for a box to be inside it. @param {string} label */
+		function reveal(label) {
+			const box = scene.boxes.get(label);
+			if (!box) {
+				return;
+			}
+			const margin = 12;
+			const left = view.tx + box.x * view.scale;
+			const top = view.ty + box.y * view.scale;
+			const right = left + box.width * view.scale;
+			const bottom = top + box.height * view.scale;
+			// The near edge wins where a box is larger than the window.
+			const dx = left < margin ? margin - left : Math.min(0, Math.max(viewport.clientWidth - margin - right, margin - left));
+			const dy = top < margin ? margin - top : Math.min(0, Math.max(viewport.clientHeight - margin - bottom, margin - top));
+			if (dx !== 0 || dy !== 0) {
+				panBy(dx, dy);
+			}
+		}
+
+		// --- Wheel: with Ctrl (which is also what a pinch on a trackpad sends)
+		// it zooms at the pointer, without it moves the view — a plain wheel
+		// that zoomed would take two-finger scrolling away.
+		viewport.addEventListener(
+			'wheel',
+			(event) => {
+				event.preventDefault();
+				// Line-wise deltas (some mice) in pixels.
+				const unit = event.deltaMode === 1 ? 16 : 1;
+				if (event.ctrlKey || event.metaKey) {
+					const rect = viewport.getBoundingClientRect();
+					zoomTo(view.scale * Math.exp(-event.deltaY * unit * 0.002), event.clientX - rect.left, event.clientY - rect.top);
+				} else if (event.shiftKey && event.deltaX === 0) {
+					panBy(-event.deltaY * unit, 0);
+				} else {
+					panBy(-event.deltaX * unit, -event.deltaY * unit);
+				}
+			},
+			{ passive: false },
+		);
+
+		// --- Drag: moves the view, also when it starts on a box. Only past a
+		// few pixels, so a click with an unsteady hand still opens the table.
+		/** @type {{id: number, x: number, y: number, moved: boolean} | null} */
+		let drag = null;
+		let swallowClick = false;
+		viewport.addEventListener('pointerdown', (event) => {
+			if (event.button === 0) {
+				drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+			}
+		});
+		viewport.addEventListener('pointermove', (event) => {
+			if (!drag || event.pointerId !== drag.id) {
+				return;
+			}
+			const dx = event.clientX - drag.x;
+			const dy = event.clientY - drag.y;
+			if (!drag.moved) {
+				if (Math.hypot(dx, dy) < DRAG_THRESHOLD) {
+					return;
+				}
+				drag.moved = true;
+				viewport.setPointerCapture(event.pointerId);
+				viewport.classList.add('er-panning');
+			}
+			drag.x = event.clientX;
+			drag.y = event.clientY;
+			panBy(dx, dy);
+		});
+		/** @param {PointerEvent} event */
+		const endDrag = (event) => {
+			if (!drag || event.pointerId !== drag.id) {
+				return;
+			}
+			if (drag.moved) {
+				viewport.classList.remove('er-panning');
+				// The click that follows the release belongs to the drag. One that
+				// never comes (released outside the view) must not cost the next
+				// real click, hence the timer.
+				swallowClick = true;
+				window.setTimeout(() => {
+					swallowClick = false;
+				}, 0);
+			}
+			drag = null;
+		};
+		viewport.addEventListener('pointerup', endDrag);
+		viewport.addEventListener('pointercancel', endDrag);
+		viewport.addEventListener(
+			'click',
+			(event) => {
+				if (swallowClick) {
+					swallowClick = false;
+					event.stopPropagation();
+					event.preventDefault();
+				}
+			},
+			true,
+		);
+
+		// --- Keys, for the view itself and for a box in it ---
+		viewport.addEventListener('keydown', (event) => {
+			if (event.ctrlKey || event.metaKey || event.altKey) {
+				return;
+			}
+			const step = event.shiftKey ? 240 : 48;
+			switch (event.key) {
+				case '+':
+				case '=':
+					zoomTo(view.scale * ZOOM_STEP);
+					break;
+				case '-':
+				case '_':
+					zoomTo(view.scale / ZOOM_STEP);
+					break;
+				case '0':
+					zoomTo(1);
+					break;
+				case 'f':
+				case 'F':
+					fit();
+					break;
+				// An arrow moves the window over the drawing, so the drawing goes the other way.
+				case 'ArrowLeft':
+					panBy(step, 0);
+					break;
+				case 'ArrowRight':
+					panBy(-step, 0);
+					break;
+				case 'ArrowUp':
+					panBy(0, step);
+					break;
+				case 'ArrowDown':
+					panBy(0, -step);
+					break;
+				default:
+					return;
+			}
+			event.preventDefault();
+		});
+
+		rebuild();
+		apply();
+		// The element is not in the document yet, so it has no size: the observer
+		// reports the first one, and every later one (panel resized, split view).
+		if (typeof ResizeObserver === 'function') {
+			new ResizeObserver(place).observe(viewport);
+		}
 
 		return wrap;
 	}

@@ -69,6 +69,13 @@
 	let lastRunReferenceDate;
 	/** @type {ProjectDiagram | null} ER diagram of the selected tables (see src/project/diagram.ts), supplied by the extension host. */
 	let diagram = null;
+	/**
+	 * Where the view onto the ER diagram stands (zoom, offset, whether it still
+	 * shows the whole diagram, which columns the boxes list). Kept here and
+	 * changed in place by media/diagram.js: the tab is rebuilt with every answer
+	 * of the extension host, and the view must not jump back each time.
+	 */
+	const diagramView = { scale: 1, tx: 0, ty: 0, fitted: true, allColumns: false };
 	/** @type {PythonStatus | null} */
 	let pythonStatus = null;
 	/** Current search text of the tables tab (purely client-side, no extension host round trip needed). */
@@ -216,9 +223,16 @@
 	 * elements).
 	 */
 	function hostViewKey() {
-		return activeTab === 'tables'
-			? JSON.stringify(pickerTree)
-			: JSON.stringify([pickerTree, outputFiles, diagram, lastRunAt, lastRunSeed, lastRunReferenceDate]);
+		switch (activeTab) {
+			case 'tables':
+				return JSON.stringify(pickerTree);
+			case 'diagram':
+				// Only here: the diagram carries every column of every table, and
+				// a column renamed in a `.td` is no reason to rebuild the overview.
+				return JSON.stringify(diagram);
+			default:
+				return JSON.stringify([pickerTree, outputFiles, lastRunAt, lastRunSeed, lastRunReferenceDate]);
+		}
 	}
 
 	/**
@@ -1618,7 +1632,10 @@
 				strings,
 				formatNumber: formatRecordsNumber,
 				formatDateTime,
+				view: diagramView,
 				onOpenTable: (path) => vscode.postMessage({ type: 'openTable', path }),
+				// The extension host asks where to and writes the file (see saveDiagram).
+				onExport: (svg) => vscode.postMessage({ type: 'exportDiagram', svg }),
 			}),
 		);
 		return section;

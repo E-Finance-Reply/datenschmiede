@@ -8,6 +8,7 @@ import { buildPickerTree } from './pickerTree';
 import { getRunResult, onDidSaveRunResult } from './runResults';
 import { parseProjectText, serializeProject } from './toml';
 import { openRelativeLink } from '../util';
+import { encodeUtf8 } from '../encoding';
 import { SelfEdits, editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getProjectWebviewStrings } from './webviewStrings';
 import { tableLabel, TableEntry } from '../table/repository';
@@ -23,6 +24,8 @@ type WebviewToExtensionMessage =
 	| { type: 'edit'; project: Project }
 	| { type: 'changePython' }
 	| { type: 'openTable'; path: string }
+	// The ER diagram as the text of an SVG file, to be saved where the user says.
+	| { type: 'exportDiagram'; svg: string }
 	// A relative file link in the description (see openRelativeLink in util.ts).
 	| { type: 'openRelative'; target: string }
 	| { type: 'toggleTable'; path: string; checked: boolean }
@@ -32,6 +35,9 @@ type WebviewToExtensionMessage =
 	| { type: 'pickOutputFolder' }
 	| { type: 'pickRequirementsFile' }
 	| { type: 'columnWidths'; columnWidths: Record<string, number> };
+
+/** Upper bound of an exported ER diagram, in characters — a few hundred tables with all their columns stay far below it. */
+const MAX_DIAGRAM_SVG_LENGTH = 20_000_000;
 
 /** Key of the per-machine column widths of the tables tab's picker tree (see table/editorProvider.ts for the table editor counterpart). */
 const COLUMN_WIDTHS_STATE_KEY = 'datenschmiede.projectColumnWidths';
@@ -248,6 +254,10 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 					await this.openTableFile(message.path);
 					break;
 				}
+				case 'exportDiagram': {
+					await this.saveDiagram(document, message.svg);
+					break;
+				}
 				case 'openRelative': {
 					await openRelativeLink(document.uri, message.target);
 					break;
@@ -353,6 +363,45 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 				}
 			}
 		});
+	}
+
+	/**
+	 * Saves the ER diagram the webview drew (see sceneAsSvg in media/diagram.js)
+	 * as an SVG file — next to the project by default, wherever the user says.
+	 *
+	 * The text comes from the webview, so it is looked at before it is written:
+	 * it has to be the SVG document that function produces, and of a size a
+	 * diagram can have.
+	 */
+	private async saveDiagram(document: vscode.TextDocument, svg: unknown): Promise<void> {
+		if (typeof svg !== 'string' || svg.length > MAX_DIAGRAM_SVG_LENGTH || !/^<\?xml [^>]*\?>\s*<svg[\s>]/.test(svg)) {
+			return;
+		}
+		const name = path.basename(document.uri.fsPath, path.extname(document.uri.fsPath));
+		const target = await vscode.window.showSaveDialog({
+			title: vscode.l10n.t('Save ER Diagram'),
+			defaultUri: vscode.Uri.joinPath(document.uri, '..', `${name}-er.svg`),
+			filters: { [vscode.l10n.t('SVG image')]: ['svg'] },
+		});
+		if (!target) {
+			return;
+		}
+		try {
+			await vscode.workspace.fs.writeFile(target, encodeUtf8(svg));
+		} catch (err) {
+			void vscode.window.showErrorMessage(
+				vscode.l10n.t('The ER diagram could not be saved: {0}', err instanceof Error ? err.message : String(err)),
+			);
+			return;
+		}
+		const open = vscode.l10n.t('Open');
+		const choice = await vscode.window.showInformationMessage(
+			vscode.l10n.t('ER diagram saved: {0}', vscode.workspace.asRelativePath(target)),
+			open,
+		);
+		if (choice === open) {
+			await vscode.commands.executeCommand('vscode.open', target);
+		}
 	}
 
 	/** Opens a table's `.td` file (button on the tables tab, see media/project.js). */
