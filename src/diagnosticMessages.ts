@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { ProjectIssue } from './project/validation';
+import { FileGeneratorIssue } from './filegen/validation';
 
 /**
  * The texts of the Problems view: the vscode-free checks report a problem as a
@@ -148,6 +149,25 @@ function formatOutputIssueMessage(issue: Issue): string {
 				path,
 				issue.detail ?? '',
 			);
+		default:
+			return issue.kind;
+	}
+}
+
+/** Turns a {@link FileGeneratorIssue} into the localized message shown in the Problems view. */
+export function formatFileGeneratorIssueMessage(issue: FileGeneratorIssue): string {
+	switch (issue.kind) {
+		case 'filegen-missing-name':
+			return vscode.l10n.t('This file generator has no name — no table can select it as its file type without one.');
+		case 'filegen-structure-invalid':
+			return vscode.l10n.t('Unknown structure "{0}" — use "none", "json" or "xml". It is treated as "none".', issue.detail ?? '');
+		case 'filegen-extension-invalid':
+			return vscode.l10n.t(
+				'The file extension "{0}" holds characters a file name cannot have — a run replaces them.',
+				issue.detail ?? '',
+			);
+		case 'filegen-empty-write':
+			return vscode.l10n.t('The write method has no code — every table using this file generator gets an empty file.');
 		default:
 			return issue.kind;
 	}

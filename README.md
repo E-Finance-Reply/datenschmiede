@@ -442,8 +442,16 @@ fehlende oder nicht (mehr) existierende FK-Ziele, fehlende/ungültige
 Generator-Parameter, Referenzen auf umbenannte oder gelöschte
 Tabellen/Spalten/Nachschlagelisten/Generatoren, zyklische Referenzen,
 fehlende Gewichte, unbenannte oder nicht zugeordnete Knoten der
-JSON-/XML-Zielstruktur, Python-Syntaxfehler in `.tdgen`-Code-Zellen sowie
-kaputtes TOML/CSV mit genauer Zeile/Spalte.
+JSON-/XML-Zielstruktur, Python-Syntaxfehler in den Code-Zellen von `.tdgen`
+und `.filegen`, ein Dateigenerator ohne Namen, mit unbekannter Struktur oder
+leerer `write`-Methode sowie kaputtes TOML/CSV mit genauer Zeile/Spalte.
+
+Auch **doppelte Namen** werden gemeldet, in jeder beteiligten Datei: zwei
+Tabellen mit demselben `schema.name`, zwei Generatoren, Dateigeneratoren
+oder Nachschlagelisten gleichen Namens. Verweise laufen über den Namen und
+können die Dateien nicht auseinanderhalten; bis das behoben ist, gilt überall
+— in den Editoren wie im Lauf — die Datei, deren Pfad alphabetisch zuerst
+kommt.
 
 ## Spaltengeneratoren
 

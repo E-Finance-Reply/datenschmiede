@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { Project } from './project/model';
 import { parseProjectText } from './project/toml';
 import { ParseError } from './tomlUtil';
-import { TableEntry, buildTableEntry, readFileText } from './table/repository';
+import { TableEntry, buildTableEntry, readFileText, sortByPath } from './table/repository';
 import { GeneratorEntry, buildGeneratorEntry } from './generator/repository';
 import { LookupEntry, buildLookupEntry } from './lookup/repository';
 import { FileGeneratorEntry, buildFileGeneratorEntry } from './filegen/repository';
@@ -161,7 +161,7 @@ export class WorkspaceIndex implements vscode.Disposable {
 				text: await readFileText(uri).catch(() => null),
 			})),
 		);
-		read.sort((a, b) => (a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0));
+		sortByPath(read);
 
 		const snapshot: WorkspaceSnapshot = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [] };
 		for (const { uri, kind, relativePath, text } of read) {

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { FileGeneratorFile } from './model';
 import { parseFileGeneratorText } from './toml';
-import { readFileText } from '../table/repository';
+import { readFileText, sortByPath } from '../table/repository';
 import { ParseError } from '../tomlUtil';
 
 /** A `.filegen` file in the workspace (counterpart to GeneratorEntry in generator/repository.ts). */
@@ -37,12 +37,14 @@ export function buildFileGeneratorEntry(
 /** Reads all `.filegen` files of the workspace (used by the generator run and the preview). */
 export async function listFileGenerators(): Promise<FileGeneratorEntry[]> {
 	const uris = await vscode.workspace.findFiles('**/*.filegen', '**/node_modules/**');
-	return Promise.all(
-		uris.map(async (uri): Promise<FileGeneratorEntry> => {
-			const relativePath = vscode.workspace.asRelativePath(uri, false);
-			const text = await readFileText(uri).catch(() => null);
-			return buildFileGeneratorEntry(uri, relativePath, text);
-		}),
+	return sortByPath(
+		await Promise.all(
+			uris.map(async (uri): Promise<FileGeneratorEntry> => {
+				const relativePath = vscode.workspace.asRelativePath(uri, false);
+				const text = await readFileText(uri).catch(() => null);
+				return buildFileGeneratorEntry(uri, relativePath, text);
+			}),
+		),
 	);
 }
 

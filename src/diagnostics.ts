@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { ParseError } from './tomlUtil';
-import { formatProjectIssueMessage, formatTableIssueMessage } from './diagnosticMessages';
+import { formatFileGeneratorIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from './diagnosticMessages';
+import { FileGeneratorEntry } from './filegen/repository';
+import { validateFileGenerator } from './filegen/validation';
 import { PythonCodeChecks } from './pythonCodeChecks';
 import { ColumnLineInfo, findColumnLineInfo, findOutputLine, findTableNameLine } from './table/toml';
 import { validateTable, findTableCycle, findColumnCycle, OUTPUT_ISSUE_INDEX } from './table/validation';
@@ -34,9 +36,30 @@ interface GeneratorCheck {
 	diagnostics: vscode.Diagnostic[];
 }
 
+/** A checked `.filegen` file. */
+interface FileGeneratorCheck {
+	entry: FileGeneratorEntry;
+	lines: string[];
+	diagnostics: vscode.Diagnostic[];
+}
+
+/** A checked `.lkp` file. */
+interface LookupCheck {
+	entry: LookupEntry;
+	lines: string[];
+	diagnostics: vscode.Diagnostic[];
+}
+
+/** What the check for duplicate names needs of a checked file, whatever its kind. */
+interface NamedCheck {
+	entry: { relativePath: string };
+	lines: string[];
+	diagnostics: vscode.Diagnostic[];
+}
+
 /**
  * Workspace-wide background validation: validates *all* `.td`, `.tdproject`,
- * `.lkp` and `.tdgen` files of the workspace and reports problems in the
+ * `.lkp`, `.tdgen` and `.filegen` files of the workspace and reports problems in the
  * Problems view — including files that are not open in any editor. The
  * diagnostics logic that used to be scattered across the four editor providers
  * now lives here exclusively (one source, no duplicate messages); the webviews
@@ -112,21 +135,72 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 				this.checkGenerator(check);
 			}
 
+			const fileGeneratorChecks: FileGeneratorCheck[] = snapshot.fileGenerators.map((entry) => ({
+				entry,
+				lines: entry.text.split('\n'),
+				diagnostics: [],
+			}));
+			for (const check of fileGeneratorChecks) {
+				this.checkFileGenerator(check);
+			}
+
+			const lookupChecks: LookupCheck[] = snapshot.lookups.map((entry) => ({
+				entry,
+				lines: entry.text.split('\n'),
+				diagnostics: this.checkLookup(entry),
+			}));
+
+			// A name that two files claim: everything refers to generators, file
+			// generators and lookup lists by name, exactly as to tables.
+			this.checkDuplicateNames(
+				generatorChecks,
+				(check) => check.entry.file?.name.trim() ?? '',
+				(check) => findTableNameLine(check.lines),
+				'duplicate-generator',
+				(name, others) =>
+					vscode.l10n.t(
+						'The generator name "{0}" is also used by {1}. A column refers to its generator by name — which of the files applies is a matter of their paths.',
+						name,
+						others,
+					),
+			);
+			this.checkDuplicateNames(
+				fileGeneratorChecks,
+				(check) => check.entry.file?.name.trim() ?? '',
+				(check) => findTableNameLine(check.lines),
+				'duplicate-file-generator',
+				(name, others) =>
+					vscode.l10n.t(
+						'The file generator name "{0}" is also used by {1}. A table refers to its file generator by name — which of the files applies is a matter of their paths.',
+						name,
+						others,
+					),
+			);
+			this.checkDuplicateNames(
+				lookupChecks,
+				// A list that does not parse still has a name (its file name), but
+				// nothing can read it — it is no rival to a list that does.
+				(check) => (check.entry.lookup ? check.entry.name : ''),
+				(check) => Math.max(0, check.lines.findIndex((line) => /^\s*#\s*name\s*:/i.test(line))),
+				'duplicate-lookup',
+				(name, others) =>
+					vscode.l10n.t(
+						'The lookup list name "{0}" is also used by {1}. Generators refer to a list by name — which of the files applies is a matter of their paths.',
+						name,
+						others,
+					),
+			);
+
 			// Python checks of the code cells (batched into a single Python
-			// invocation): syntax errors per .tdgen plus each generator's own
-			// validate check for every column that uses it — appends warnings to
-			// the diagnostics already collected for the respective file.
-			await this.runPythonCodeChecks(generatorChecks, tableChecks);
+			// invocation): syntax errors per .tdgen and .filegen plus each
+			// generator's own validate check for every column that uses it —
+			// appends warnings to the diagnostics already collected for the
+			// respective file.
+			await this.runPythonCodeChecks(generatorChecks, tableChecks, fileGeneratorChecks);
 
 			const results: [vscode.Uri, vscode.Diagnostic[]][] = [];
-			for (const check of tableChecks) {
+			for (const check of [...tableChecks, ...generatorChecks, ...fileGeneratorChecks, ...lookupChecks]) {
 				results.push([check.entry.uri, check.diagnostics]);
-			}
-			for (const check of generatorChecks) {
-				results.push([check.entry.uri, check.diagnostics]);
-			}
-			for (const entry of snapshot.lookups) {
-				results.push([entry.uri, this.checkLookup(entry)]);
 			}
 			for (const entry of snapshot.projects) {
 				results.push([entry.uri, this.checkProject(entry, snapshot.tables)]);
@@ -191,6 +265,59 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 					),
 				);
 			}
+		}
+	}
+
+	/**
+	 * Reports a name that several files of one kind claim, in EVERY file
+	 * involved, each naming the others (see checkDuplicateTables for why that is
+	 * a problem). Files without a name are left out: there is nothing to
+	 * collide.
+	 */
+	private checkDuplicateNames<T extends NamedCheck>(
+		checks: T[],
+		nameOf: (check: T) => string,
+		lineOf: (check: T) => number,
+		code: string,
+		message: (name: string, others: string) => string,
+	): void {
+		const byName = new Map<string, T[]>();
+		for (const check of checks) {
+			const name = nameOf(check);
+			if (name) {
+				byName.set(name, [...(byName.get(name) ?? []), check]);
+			}
+		}
+		for (const [name, group] of byName) {
+			if (group.length < 2) {
+				continue;
+			}
+			for (const check of group) {
+				const others = group
+					.filter((other) => other !== check)
+					.map((other) => other.entry.relativePath)
+					.join(', ');
+				// A warning: the run goes ahead, with the first file by path.
+				check.diagnostics.push(this.diagnostic(this.lineRange(check.lines, lineOf(check)), message(name, others), code, true));
+			}
+		}
+	}
+
+	/** Validates one file generator: name, settings and that its write method has code. */
+	private checkFileGenerator(check: FileGeneratorCheck): void {
+		const { entry, lines, diagnostics } = check;
+		if (entry.error) {
+			diagnostics.push(...this.parseErrorDiagnostics(entry.error, lines));
+			return;
+		}
+		if (!entry.file) {
+			return;
+		}
+		for (const issue of validateFileGenerator(entry.file, entry.text)) {
+			// On the line of the setting concerned; the name and the settings
+			// stand before the first section, the code inside `[code]`.
+			const line = lines.findIndex((text) => new RegExp(`^\\s*${issue.key}\\s*=`).test(text));
+			diagnostics.push(this.diagnostic(this.lineRange(lines, Math.max(0, line)), formatFileGeneratorIssueMessage(issue), issue.kind, !!issue.warning));
 		}
 	}
 
@@ -368,7 +495,11 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 	 *    column in the `.td` file. The code comes from the user's own workspace
 	 *    (the same trust level as an actual generator run).
 	 */
-	private async runPythonCodeChecks(generatorChecks: GeneratorCheck[], tableChecks: TableCheck[]): Promise<void> {
+	private async runPythonCodeChecks(
+		generatorChecks: GeneratorCheck[],
+		tableChecks: TableCheck[],
+		fileGeneratorChecks: FileGeneratorCheck[],
+	): Promise<void> {
 		interface CodeDef {
 			id: number;
 			parameters: string;
@@ -399,7 +530,10 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 			});
 			defOwner.push(check);
 		}
-		if (defs.length === 0) {
+		// The write methods of the file generators, to be compiled only.
+		const filegenOwner = fileGeneratorChecks.filter((check) => check.entry.file?.code.write.trim());
+		const filegens = filegenOwner.map((check, id) => ({ id, write: check.entry.file?.code.write ?? '' }));
+		if (defs.length === 0 && filegens.length === 0) {
 			return;
 		}
 
@@ -441,11 +575,29 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		const payloadJson = JSON.stringify({
 			defs,
 			checks: validationChecks.map(({ id, def_id, params }) => ({ id, def_id, params })),
+			filegens,
 		});
 
 		const findings = await this.pythonChecks.run(payloadJson);
 		if (!findings) {
 			return;
+		}
+
+		for (const finding of findings.filegenSyntax) {
+			const target = filegenOwner[finding.id];
+			if (!target) {
+				continue;
+			}
+			// Line of the `write = """` key; the body starts on the line below it.
+			const keyLine = target.lines.findIndex((line) => /^\s*write\s*=/.test(line));
+			target.diagnostics.push(
+				this.diagnostic(
+					this.lineRange(target.lines, keyLine >= 0 ? keyLine + Math.max(1, finding.line) : 0),
+					vscode.l10n.t('Python syntax error in "{0}": {1}', 'write', finding.message),
+					'filegen-python-syntax',
+					true,
+				),
+			);
 		}
 
 		for (const finding of findings.syntax) {

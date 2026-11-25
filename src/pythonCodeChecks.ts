@@ -7,6 +7,8 @@ import { inlineScriptCwd, resolveAnyInterpreter } from './project/python';
 export interface PythonCheckResult {
 	syntax: { id: number; cell: string; line: number; message: string }[];
 	validations: { id: number; messages: string[] }[];
+	/** Syntax errors in the `write` method of file generators (`id` = position in the payload's `filegens`). */
+	filegenSyntax: { id: number; line: number; message: string }[];
 }
 
 /**
@@ -51,7 +53,7 @@ export class PythonCodeChecks {
 	 * scan anyway.
 	 */
 	private lastPythonPayload = '';
-	private lastPythonFindings: PythonCheckResult = { syntax: [], validations: [] };
+	private lastPythonFindings: PythonCheckResult = { syntax: [], validations: [], filegenSyntax: [] };
 
 	/**
 	 * The findings for one input (defs + checks as JSON): those of the previous
@@ -92,7 +94,18 @@ export class PythonCodeChecks {
 			// validation messages.
 			'for _s in (sys.stdin, sys.stdout): _s.reconfigure(encoding="utf-8")',
 			'data = json.load(sys.stdin)',
-			'out = {"syntax": [], "validations": []}',
+			'out = {"syntax": [], "validations": [], "filegen_syntax": []}',
+			// The write method of a file generator is only ever compiled here,
+			// never run: what it does when called is up to a generator run.
+			'for f in data.get("filegens", []):',
+			'    body = f.get("write") or ""',
+			'    if not body.strip():',
+			'        continue',
+			'    src = "def _f(df, ctx):\\n" + "\\n".join("    " + l for l in body.split("\\n")) + "\\n"',
+			'    try:',
+			'        compile(src, "write", "exec")',
+			'    except SyntaxError as e:',
+			'        out["filegen_syntax"].append({"id": f["id"], "line": (e.lineno or 2) - 1, "message": e.msg or "syntax error"})',
 			'validators = {}',
 			'for d in data.get("defs", []):',
 			'    for cell in ("parameters", "generate", "parse_params", "display_value", "validate"):',
@@ -144,6 +157,7 @@ export class PythonCodeChecks {
 						result: {
 							syntax: Array.isArray(result.syntax) ? result.syntax : [],
 							validations: Array.isArray(result.validations) ? result.validations : [],
+							filegenSyntax: Array.isArray(result.filegen_syntax) ? result.filegen_syntax : [],
 						},
 						spawnFailed,
 					});

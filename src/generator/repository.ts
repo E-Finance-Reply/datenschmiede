@@ -4,7 +4,7 @@ import { BUILTIN_GENERATORS } from './builtins';
 import { CustomGenerator } from './custom';
 import { GeneratorFile } from './model';
 import { parseGeneratorText } from './toml';
-import { readFileText } from '../table/repository';
+import { readFileText, sortByPath } from '../table/repository';
 import { ParseError } from '../tomlUtil';
 
 /**
@@ -49,12 +49,14 @@ export function buildGeneratorEntry(uri: vscode.Uri, relativePath: string, text:
  */
 export async function listGenerators(): Promise<GeneratorEntry[]> {
 	const uris = await vscode.workspace.findFiles('**/*.tdgen', '**/node_modules/**');
-	return Promise.all(
-		uris.map(async (uri): Promise<GeneratorEntry> => {
-			const relativePath = vscode.workspace.asRelativePath(uri, false);
-			const text = await readFileText(uri).catch(() => null);
-			return buildGeneratorEntry(uri, relativePath, text);
-		}),
+	return sortByPath(
+		await Promise.all(
+			uris.map(async (uri): Promise<GeneratorEntry> => {
+				const relativePath = vscode.workspace.asRelativePath(uri, false);
+				const text = await readFileText(uri).catch(() => null);
+				return buildGeneratorEntry(uri, relativePath, text);
+			}),
+		),
 	);
 }
 

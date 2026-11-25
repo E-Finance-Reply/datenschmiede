@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LookupList } from './model';
 import { parseLookupText } from './csv';
-import { readFileText } from '../table/repository';
+import { readFileText, sortByPath } from '../table/repository';
 import { ParseError } from '../tomlUtil';
 import { KnownLookupRef } from '../generator/types';
 
@@ -47,12 +47,14 @@ export function buildLookupEntry(uri: vscode.Uri, relativePath: string, text: st
  */
 export async function listLookups(): Promise<LookupEntry[]> {
 	const uris = await vscode.workspace.findFiles('**/*.lkp', '**/node_modules/**');
-	return Promise.all(
-		uris.map(async (uri): Promise<LookupEntry> => {
-			const relativePath = vscode.workspace.asRelativePath(uri, false);
-			const text = await readFileText(uri).catch(() => null);
-			return buildLookupEntry(uri, relativePath, text);
-		}),
+	return sortByPath(
+		await Promise.all(
+			uris.map(async (uri): Promise<LookupEntry> => {
+				const relativePath = vscode.workspace.asRelativePath(uri, false);
+				const text = await readFileText(uri).catch(() => null);
+				return buildLookupEntry(uri, relativePath, text);
+			}),
+		),
 	);
 }
 

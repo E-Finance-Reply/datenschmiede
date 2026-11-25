@@ -569,8 +569,17 @@ export function toPlanCustomGenerators(usedCustomGenerators: Map<string, CustomG
 
 /** All readable lookup lists in plan format — custom code can address any list via ctx.lookup(...). */
 export function toPlanLookups(lookupEntries: Awaited<ReturnType<typeof listLookups>>): Plan['lookups'] {
+	// Of two lists with the same name the first one counts, as in the editors
+	// and in validation (see toLookupRefs) — the runner would take the last.
+	const seen = new Set<string>();
 	return lookupEntries
-		.filter((entry) => entry.lookup)
+		.filter((entry) => {
+			if (!entry.lookup || seen.has(entry.name)) {
+				return false;
+			}
+			seen.add(entry.name);
+			return true;
+		})
 		.map((entry) => ({
 			name: entry.name,
 			columns: entry.lookup?.columns ?? [],

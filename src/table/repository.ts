@@ -76,13 +76,25 @@ export function buildTableEntry(uri: vscode.Uri, relativePath: string, text: str
  */
 export async function listTables(): Promise<TableEntry[]> {
 	const uris = await vscode.workspace.findFiles('**/*.td', '**/node_modules/**');
-	return Promise.all(
-		uris.map(async (uri): Promise<TableEntry> => {
-			const relativePath = vscode.workspace.asRelativePath(uri, false);
-			const text = await readFileText(uri).catch(() => null);
-			return buildTableEntry(uri, relativePath, text);
-		}),
+	return sortByPath(
+		await Promise.all(
+			uris.map(async (uri): Promise<TableEntry> => {
+				const relativePath = vscode.workspace.asRelativePath(uri, false);
+				const text = await readFileText(uri).catch(() => null);
+				return buildTableEntry(uri, relativePath, text);
+			}),
+		),
 	);
+}
+
+/**
+ * Sorts workspace entries by their path — in place, and the same way wherever
+ * files are listed (the index, a run, a preview). Where two files define the
+ * same logical name, "the first one wins": only a common order makes that the
+ * same file for the editors and for the run. findFiles promises none.
+ */
+export function sortByPath<T extends { relativePath: string }>(entries: T[]): T[] {
+	return entries.sort((a, b) => (a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0));
 }
 
 /**
