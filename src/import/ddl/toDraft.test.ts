@@ -235,12 +235,17 @@ test('a reference to a table of the workspace is resolved there, without regard 
 	assert.deepEqual(lost.notes, [{ code: 'fk-no-column', detail: 'nowhere' }]);
 });
 
-test('a table that refers to itself keeps the reference, switched off', () => {
+test('a table that refers to itself is a hierarchy, and stands alone in a project', () => {
 	const draft = ddlToDraft(parseDdl('CREATE TABLE employees (id INT PRIMARY KEY, boss_id INT REFERENCES employees (id));'));
 	const boss = draft.tables[0].columns[1];
-	assert.deepEqual(boss.fk, { table: 'employees', column: 'id', enabled: false });
+	assert.deepEqual(boss.fk, { table: 'employees', column: 'id', enabled: true });
 	assert.deepEqual(boss.notes, [{ code: 'self-reference' }]);
-	assert.deepEqual(planIssues(planImport(draft, importOptions(), EMPTY_WORKSPACE)), []);
+	const plan = planImport(draft, importOptions({ createProject: true, projectName: 'p', nullablePercent: '10' }), EMPTY_WORKSPACE);
+	assert.deepEqual(planIssues(plan), []);
+	// The reference does not make it a child table: it has a count of its own…
+	assert.match(plan.files[plan.files.length - 1].text, /records = 100/);
+	// …and the share of empty references is the share of records at the top.
+	assert.match(plan.files[0].text, /name = "boss_id"[^[]*null_percent = 10/);
 });
 
 test('a script without a table says so', () => {

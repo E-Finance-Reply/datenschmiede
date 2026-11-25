@@ -8,7 +8,6 @@
 	"column {0}": "Spalte {0}",
 	"Foreign key column \"{0}\" has no referenced table selected.": "Fremdschlüssel-Spalte „{0}“ hat keine referenzierte Tabelle ausgewählt.",
 	"Foreign key column \"{0}\" references table \"{1}\", which was not found. It may have been deleted, renamed, or moved.": "Fremdschlüssel-Spalte „{0}“ referenziert die Tabelle „{1}“, die nicht gefunden wurde. Sie wurde möglicherweise gelöscht, umbenannt oder verschoben.",
-	"Foreign key column \"{0}\" cannot reference its own table.": "Fremdschlüssel-Spalte „{0}“ kann nicht die eigene Tabelle referenzieren.",
 	"Foreign key column \"{0}\" has no referenced column selected.": "Fremdschlüssel-Spalte „{0}“ hat keine referenzierte Spalte ausgewählt.",
 	"Foreign key column \"{0}\" references column \"{1}\", which was not found in the referenced table. It may have been renamed or removed.": "Fremdschlüssel-Spalte „{0}“ referenziert die Spalte „{1}“, die in der referenzierten Tabelle nicht gefunden wurde. Sie wurde möglicherweise umbenannt oder entfernt.",
 	"New Test Data Project": "Neues Testdatenprojekt",
@@ -286,5 +285,7 @@
 	"table of the project": "Tabelle des Projekts",
 	"target structure: {0}": "Zielstruktur: {0}",
 	"{0} \"{1}\" is not used anywhere.": "{0} „{1}“ wird nirgends verwendet.",
-	"… and {0} more": "… und {0} weitere"
+	"… and {0} more": "… und {0} weitere",
+	"Foreign key column \"{0}\" references itself. For a hierarchy, reference the key column of the table.": "Die Fremdschlüssel-Spalte „{0}“ verweist auf sich selbst. Für eine Hierarchie die Schlüsselspalte der Tabelle referenzieren.",
+	"Foreign key column \"{0}\": the maximum depth \"{1}\" is not a whole number from 1.": "Fremdschlüssel-Spalte „{0}“: die maximale Tiefe „{1}“ ist keine ganze Zahl ab 1."
 }

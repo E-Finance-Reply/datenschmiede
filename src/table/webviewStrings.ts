@@ -80,7 +80,15 @@ export interface WebviewStrings {
 	fkGeneratorUnset: string;
 	fkTableRequiredError: string;
 	fkTableNotFoundError: string;
-	fkTableSelfReferenceError: string;
+	/** A foreign key to the own table that names its own column as the key. */
+	fkSelfColumnError: string;
+	/** Marks the table being edited in the foreign key picker. */
+	fkPickerOwnTable: string;
+	/** Field of the picker shown for a foreign key to the own table (a hierarchy). */
+	fkMaxDepthLabel: string;
+	fkMaxDepthPlaceholder: string;
+	fkMaxDepthHint: string;
+	fkMaxDepthError: string;
 	fkColumnRequiredError: string;
 	fkColumnNotFoundError: string;
 
@@ -370,7 +378,13 @@ const en: WebviewStrings = {
 	fkGeneratorUnset: 'Foreign key → not set',
 	fkTableRequiredError: 'Select a referenced table.',
 	fkTableNotFoundError: 'This table was not found. It may have been deleted, renamed, or moved.',
-	fkTableSelfReferenceError: 'A table cannot reference itself.',
+	fkSelfColumnError: 'A column cannot reference itself. For a hierarchy, pick the key column of this table.',
+	fkPickerOwnTable: 'this table',
+	fkMaxDepthLabel: 'Maximum depth',
+	fkMaxDepthPlaceholder: 'unlimited',
+	fkMaxDepthHint:
+		'This column points at the table itself: a hierarchy. Every record refers to an earlier one; the first record, and the share this column leaves empty, have none above them. A number limits the levels (1 = no record has a parent).',
+	fkMaxDepthError: 'The maximum depth must be a whole number from 1.',
 	fkColumnRequiredError: 'Select a referenced column.',
 	fkColumnNotFoundError: 'This column was not found in the referenced table.',
 
@@ -646,7 +660,13 @@ const de: WebviewStrings = {
 	fkGeneratorUnset: 'Fremdschlüssel → nicht gesetzt',
 	fkTableRequiredError: 'Tabelle auswählen.',
 	fkTableNotFoundError: 'Diese Tabelle wurde nicht gefunden. Sie wurde möglicherweise gelöscht, umbenannt oder verschoben.',
-	fkTableSelfReferenceError: 'Eine Tabelle kann nicht sich selbst referenzieren.',
+	fkSelfColumnError: 'Eine Spalte kann nicht sich selbst referenzieren. Für eine Hierarchie die Schlüsselspalte dieser Tabelle wählen.',
+	fkPickerOwnTable: 'diese Tabelle',
+	fkMaxDepthLabel: 'Maximale Tiefe',
+	fkMaxDepthPlaceholder: 'unbegrenzt',
+	fkMaxDepthHint:
+		'Diese Spalte zeigt auf die Tabelle selbst: eine Hierarchie. Jeder Datensatz verweist auf einen früheren; der erste Datensatz und der Anteil, den diese Spalte leer lässt, haben niemanden über sich. Eine Zahl begrenzt die Ebenen (1 = kein Datensatz hat einen Elternsatz).',
+	fkMaxDepthError: 'Die maximale Tiefe muss eine ganze Zahl ab 1 sein.',
 	fkColumnRequiredError: 'Spalte auswählen.',
 	fkColumnNotFoundError: 'Diese Spalte wurde in der referenzierten Tabelle nicht gefunden.',
 

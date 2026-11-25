@@ -102,3 +102,27 @@ test('a hidden column stays marked as hidden', () => {
 	const note = diagram.tables.find((item) => item.label === 'shop.orders')?.columns.find((item) => item.name === 'note');
 	assert.equal(note?.hidden, true);
 });
+
+test('a table that refers to itself gets an edge to itself, and stays a table of its own count', () => {
+	const staff = table('hr', 'staff', [
+		column('nr', { pk: true }),
+		column('boss', { fk: true, fkTable: 'hr.staff', fkColumn: 'nr' }),
+		column('team', { fk: true, fkTable: 'hr.teams', fkColumn: 'id' }),
+	]);
+	const teams = table('hr', 'teams', [column('id', { pk: true })]);
+	const project = createEmptyProject('demo');
+	project.tables = [{ path: 'staff.td' }, { path: 'teams.td' }];
+	const diagram = buildProjectDiagram(
+		project,
+		[
+			{ relativePath: 'staff.td', table: staff },
+			{ relativePath: 'teams.td', table: teams },
+		],
+		[{ path: 'staff.td', records: '1..5', secondary: true, referencedTable: 'hr.teams' }],
+	);
+	assert.deepEqual(diagram.edges, [
+		{ fromTable: 'hr.staff', fromColumn: 'boss', toTable: 'hr.staff', toColumn: 'nr' },
+		// The first reference to ANOTHER table decides the row count — the loop before it does not.
+		{ fromTable: 'hr.staff', fromColumn: 'team', toTable: 'hr.teams', toColumn: 'id', cardinality: '1..5' },
+	]);
+});

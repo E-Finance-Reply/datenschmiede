@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateTable } from './validation';
+import { validateTable, selfReferenceDepth } from './validation';
+import { parseTableText, serializeTable } from './toml';
 import { Column, Table, createEmptyTable } from './model';
 import { BUILTIN_GENERATORS } from '../generator/builtins';
 import type { KnownLookupRef, KnownTableRef } from '../generator/types';
@@ -160,4 +161,34 @@ test('a fixed-length field needs a width and an existing column', () => {
 		{ column: 'gone', width: 0, align: 'left', pad: ' ' },
 	];
 	assert.deepEqual(kinds(table), ['output-field-width', 'output-field-column-not-found']);
+});
+
+// A foreign key to the table itself is a hierarchy (see Runner.self_reference in python/generate.py).
+const HIERARCHY_CASES: [name: string, overrides: Partial<Column>, expected: string[]][] = [
+	['a reference to the key of the own table', { fkColumn: 'id' }, []],
+	['a column of the own table the workspace list does not know yet', { fkColumn: 'code' }, []],
+	['a column that references itself', { fkColumn: 'parent_id' }, ['fk-self-column']],
+	['a column the own table does not have', { fkColumn: 'gone' }, ['fk-column-not-found']],
+	['a maximum depth', { generator: { id: 'foreign-key', params: { max_depth: '4' } } }, []],
+	['a maximum depth of nothing', { generator: { id: 'foreign-key', params: { max_depth: '0' } } }, ['fk-max-depth-invalid']],
+	['a maximum depth that is no number', { generator: { id: 'foreign-key', params: { max_depth: 'deep' } } }, ['fk-max-depth-invalid']],
+	['an empty share: the records at the top', { nullPercent: '15' }, []],
+];
+
+for (const [name, overrides, expected] of HIERARCHY_CASES) {
+	test(`a hierarchy: ${name} reports ${JSON.stringify(expected)}`, () => {
+		const key = column({ name: 'id', type: 'integer', pk: true, generator: { id: 'default', params: {} } });
+		const code = column({ name: 'code', generator: { id: 'default', params: {} } });
+		const parent = column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} }, ...overrides });
+		assert.deepEqual(kinds(tableWith([key, code, parent])), expected);
+	});
+}
+
+test('the depth of a hierarchy survives being written and read', () => {
+	const parent = column({ name: 'parent_id', fk: true, fkTable: 'shop.orders', fkColumn: 'id', generator: { id: 'foreign-key', params: { max_depth: '3' } } });
+	const table = tableWith([column({ name: 'id', pk: true, generator: { id: 'default', params: {} } }), parent]);
+	const read = parseTableText(serializeTable(table));
+	assert.deepEqual(read.columns[1].generator, { id: 'foreign-key', params: { max_depth: '3' } });
+	assert.equal(selfReferenceDepth(read.columns[1]), '3');
+	assert.equal(selfReferenceDepth(read.columns[0]), '');
 });

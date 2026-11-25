@@ -36,7 +36,10 @@ import {
 export type IssueKind =
 	| 'fk-missing-table'
 	| 'fk-table-not-found'
-	| 'fk-self-reference'
+	/** A foreign key to the table itself that names its own column as the key. */
+	| 'fk-self-column'
+	/** The maximum depth of a hierarchy is no whole number from 1. */
+	| 'fk-max-depth-invalid'
 	| 'fk-missing-column'
 	| 'fk-column-not-found'
 	| 'gen-missing'
@@ -83,6 +86,18 @@ export interface Issue {
 	nodePath?: string;
 	/** `true` for generator checks — they appear as a warning rather than an error in the Problems view. */
 	warning?: boolean;
+}
+
+/**
+ * The maximum depth set for a foreign key to the table itself, as typed —
+ * empty for none. It is kept with the foreign key generator (as
+ * `max_depth`), where the run reads it (see Runner.self_reference in
+ * python/generate.py); it is not one of that generator's declared parameters,
+ * because it means something for a hierarchy only.
+ */
+export function selfReferenceDepth(column: Column): string {
+	const generator = column.generator;
+	return generator && (generator.id === 'foreign-key' || generator.id.trim() === '') ? (generator.params.max_depth ?? '').trim() : '';
 }
 
 /**
@@ -193,11 +208,13 @@ export function validateTable(
 
 		if (column.fk) {
 			const fkTable = column.fkTable.trim();
-			const referencedTable = fkTable ? knownTables.find((t) => t.label === fkTable) : undefined;
+			// A reference to the table itself (a hierarchy) is checked against
+			// the columns as they are here, not as some list of the workspace
+			// last saw them.
+			const toItself = ownLabel !== '' && fkTable === ownLabel;
+			const referencedTable = toItself ? { label: ownLabel, columns: ownColumns } : fkTable ? knownTables.find((t) => t.label === fkTable) : undefined;
 			if (!fkTable) {
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-missing-table' });
-			} else if (ownLabel && fkTable === ownLabel) {
-				issues.push({ columnIndex, columnName: column.name, kind: 'fk-self-reference' });
 			} else if (!referencedTable) {
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-table-not-found', detail: fkTable });
 			}
@@ -205,11 +222,19 @@ export function validateTable(
 			const fkColumn = column.fkColumn.trim();
 			if (!fkColumn) {
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-missing-column' });
+			} else if (toItself && fkColumn === column.name.trim()) {
+				// A record cannot be found by the very value that is to say where to look.
+				issues.push({ columnIndex, columnName: column.name, kind: 'fk-self-column' });
 			} else if (referencedTable && !referencedTable.columns.includes(fkColumn)) {
 				// Only checked when the referenced table itself was found — otherwise this
 				// would merely follow from fk-table-not-found and duplicate the message.
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-column-not-found', detail: fkColumn });
 			}
+		}
+
+		const maxDepth = selfReferenceDepth(column);
+		if (column.fk && maxDepth !== '' && !/^[1-9]\d*$/.test(maxDepth)) {
+			issues.push({ columnIndex, columnName: column.name, kind: 'fk-max-depth-invalid', detail: maxDepth });
 		}
 
 		if (!column.generator || !column.generator.id.trim()) {

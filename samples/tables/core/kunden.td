@@ -35,6 +35,12 @@ daran.
   Spalte **Leer %** legt fest, wie viel Prozent der Werte fehlen (15 bzw.
   60) — und zwar genau so viele, nicht nur im Mittel. In der Datei steht
   dort nichts, ohne Anführungszeichen; ein leerer Text wäre `""`
+- `geworben_von` ist ein **Fremdschlüssel auf die eigene Tabelle** — eine
+  Hierarchie: Kunden werben Kunden. Jeder Datensatz verweist auf einen
+  früheren, sodass nie ein Kreis entsteht; **Leer %** ist hier der Anteil der
+  Kunden ohne Werber (70), und die **maximale Tiefe** (im Dialog der
+  Referenz) begrenzt die Kette auf drei Ebenen. An der Anzahl der Kunden
+  ändert der Verweis nichts — sie steht weiter im Projekt
 - die CSV-Einstellungen zeigen die deutsche Schreibweise: Semikolon,
   Dezimalkomma, `TT.MM.JJJJ`
 """
@@ -266,6 +272,19 @@ pk = false
 fk = false
 description = "Anlagezeitpunkt — Standard des Datentyps `datetime`"
 generator = "default"
+
+[[columns]]
+name = "geworben_von"
+type = "string"
+pk = false
+fk = true
+fk_table = "shop.core.kunden"
+fk_column = "kunden_nr"
+null_percent = 70
+description = "**Hierarchie**: Kundennummer des Kunden, der diesen geworben hat — ein Fremdschlüssel auf die **eigene Tabelle**. Jeder verweist auf einen Kunden weiter oben in der Datei; 70 % (Leer %) kamen von selbst, und tiefer als drei Ebenen reicht keine Kette"
+generator = "foreign-key"
+[columns.generator_params]
+max_depth = "3"
 
 [[columns]]
 name = "notiz"

@@ -50,6 +50,8 @@
 	const PILL_H = 20;
 	/** X position of the column names — leaves room on the left for the PK/FK icon. */
 	const COL_TEXT_X = 30;
+	/** Extra width of the drawing for the loop of a table that refers to itself. */
+	const LOOP_ROOM = 24;
 	/** Edge length of the PK/FK icons (see ICON_PATHS). */
 	const ICON_SIZE = 12;
 	/** Non-key columns a box lists at most when it shows all columns; the rest becomes one "+n more" row. */
@@ -593,7 +595,11 @@
 			const rows = columns.length + (more > 0 ? 1 : 0);
 			heights.set(table.label, HEAD_H + rows * ROW_H + (rows > 0 ? 6 : 0));
 		}
-		const { pos, width, height } = layout(layoutEdges, labels, heights, boxW);
+		const placed = layout(layoutEdges, labels, heights, boxW);
+		const { pos, height } = placed;
+		// A table that refers to itself gets a loop on its right side, which
+		// reaches beyond the margin the layout leaves there.
+		const width = placed.width + (diagram.edges.some((edge) => edge.fromTable === edge.toTable) ? LOOP_ROOM : 0);
 
 		// --- Row anchors of the columns (for column-precise edges) ---
 		/** @type {Map<string, number>} `label|column` -> row index */

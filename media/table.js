@@ -363,6 +363,21 @@
 		return schema ? `${schema}.${name}` : name;
 	}
 
+	/** Names of the columns of the table being edited, as they are in the form right now. */
+	function ownColumnNames() {
+		return state.columns.map((column) => (column.name || '').trim()).filter((name) => name !== '');
+	}
+
+	/**
+	 * The maximum depth set for a foreign key to the table itself, as typed —
+	 * the counterpart to selfReferenceDepth in src/table/validation.ts.
+	 * @param {Column} column
+	 */
+	function selfReferenceDepth(column) {
+		const generator = column.generator;
+		return generator && (generator.id === 'foreign-key' || !generator.id) ? String(generator.params.max_depth || '').trim() : '';
+	}
+
 	// Anti-flicker: option broadcasts from the extension host (after every file
 	// change in the workspace) no longer trigger an immediate re-render.
 	// Unchanged lists are ignored entirely; for real changes the re-render is
@@ -2274,16 +2289,22 @@
 			if (!table) {
 				return strings.fkTableRequiredError;
 			}
-			if (ownLabel && table === ownLabel) {
-				return strings.fkTableSelfReferenceError;
-			}
-			const known = tableOptions.find((t) => t.label === table);
+			// A reference to the table itself is a hierarchy; its columns are the
+			// ones in this form, not what the workspace list last saw of them.
+			const toItself = ownLabel !== '' && table === ownLabel;
+			const known = toItself ? { label: ownLabel, columns: ownColumnNames() } : tableOptions.find((t) => t.label === table);
 			if (!known) {
 				return strings.fkTableNotFoundError;
 			}
 			const target = column.fkColumn.trim();
 			if (!target) {
 				return strings.fkColumnRequiredError;
+			}
+			if (toItself && target === column.name.trim()) {
+				return strings.fkSelfColumnError;
+			}
+			if (selfReferenceDepth(column) !== '' && !/^[1-9]\d*$/.test(selfReferenceDepth(column))) {
+				return strings.fkMaxDepthError;
 			}
 			if (known.columns.length > 0 && !known.columns.includes(target)) {
 				return strings.fkColumnNotFoundError;
@@ -3363,12 +3384,17 @@
 	 * @param {string} exclude Label of the own table (a table cannot reference itself).
 	 * @returns {{segment:string, path:string, groups:any[], tables:{label:string,name:string,columns:string[]}[]}}
 	 */
-	function buildFkTree(exclude) {
+	function buildFkTree(ownLabel, ownColumns) {
 		const root = { segment: '', path: '', groups: [], tables: [] };
-		for (const option of tableOptions) {
-			if (option.label === exclude) {
-				continue;
-			}
+		// The table being edited stands in the list with the columns of the form
+		// (the workspace list may lag behind a rename typed a moment ago), or is
+		// added to it if it was never saved.
+		const options = tableOptions.filter((option) => option.label !== ownLabel);
+		if (ownLabel) {
+			options.push({ label: ownLabel, columns: ownColumns });
+			options.sort((a, b) => a.label.localeCompare(b.label));
+		}
+		for (const option of options) {
 			const parts = option.label.split('.');
 			const name = parts.pop() || option.label;
 			let node = root;
@@ -3380,7 +3406,7 @@
 				}
 				node = child;
 			}
-			node.tables.push({ label: option.label, name, columns: option.columns });
+			node.tables.push({ label: option.label, name, columns: option.columns, own: option.label === ownLabel && ownLabel !== '' });
 		}
 		return root;
 	}
@@ -3440,6 +3466,38 @@
 			});
 			badge.appendChild(clear);
 			dialog.appendChild(badge);
+
+			if (current === ownTableLabel()) {
+				// A reference to the table itself: how deep the hierarchy may get.
+				const depthField = el('div', { className: 'field fk-depth' });
+				const depthLabel = el('label', { text: strings.fkMaxDepthLabel });
+				const depthInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+				depthInput.type = 'text';
+				depthInput.inputMode = 'numeric';
+				depthInput.id = 'fk-max-depth';
+				depthLabel.htmlFor = depthInput.id;
+				depthInput.placeholder = strings.fkMaxDepthPlaceholder;
+				depthInput.value = selfReferenceDepth(column);
+				const applyDepth = () => {
+					const value = depthInput.value.trim();
+					const invalid = value !== '' && !/^[1-9]\d*$/.test(value);
+					updateFieldError(depthInput, strings.fkMaxDepthError, invalid);
+					// Kept with the foreign key generator, which is the one that reads it.
+					const params = { ...(column.generator && column.generator.id === 'foreign-key' ? column.generator.params : {}) };
+					if (value === '') {
+						delete params.max_depth;
+					} else {
+						params.max_depth = value;
+					}
+					column.generator = { id: 'foreign-key', params };
+					onChanged();
+				};
+				bindText(depthInput, applyDepth, postEditDebounced, postEdit);
+				depthField.appendChild(depthLabel);
+				depthField.appendChild(depthInput);
+				depthField.appendChild(el('p', { className: 'hint', text: strings.fkMaxDepthHint }));
+				dialog.appendChild(depthField);
+			}
 		}
 
 		const search = renderSearchField({
@@ -3477,7 +3535,12 @@
 		function renderTree() {
 			treeWrap.innerHTML = '';
 			const query = search.input.value.trim().toLowerCase();
-			const root = buildFkTree(ownTableLabel());
+			// Every column of the own table but this one: a record is not found by
+			// the value that is to say where to look.
+			const root = buildFkTree(
+				ownTableLabel(),
+				ownColumnNames().filter((name) => name !== column.name.trim()),
+			);
 
 			if (root.groups.length === 0 && root.tables.length === 0) {
 				treeWrap.appendChild(el('p', { className: 'hint', text: strings.fkPickerNoTables }));
@@ -3563,6 +3626,9 @@
 					}
 					tableRow.appendChild(el('i', { className: 'codicon codicon-table fk-icon' }));
 					tableRow.appendChild(el('span', { text: table.name }));
+					if (table.own) {
+						tableRow.appendChild(el('span', { className: 'fk-own', text: strings.fkPickerOwnTable }));
+					}
 					if (table.columns.length === 0) {
 						// Nothing to reference — shown, but not selectable.
 						tableRow.appendChild(el('span', { className: 'fk-empty', text: strings.fkColumnEmptyOption }));

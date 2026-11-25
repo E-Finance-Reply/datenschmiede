@@ -111,8 +111,8 @@ interface DiagramRecordsRow {
  * Builds the ER diagram model: only the project's selected tables (unreadable
  * files are dropped — without columns there is nothing to draw; the tables tab
  * shows the corresponding warning), plus every FK edge whose both ends are in
- * the diagram. Self-references are skipped as everywhere else (FK validation
- * already reports those).
+ * the diagram — including the one of a table to itself (a hierarchy), which
+ * the diagram draws as a loop.
  *
  * Every named column is handed over, each marked as a key column or not: a
  * key column is every PK and every FK column plus every target column
@@ -156,11 +156,16 @@ export function buildProjectDiagram(
 				continue;
 			}
 			const target = column.fkTable.trim();
-			if (!target || target === item.label) {
+			if (!target) {
 				continue;
 			}
-			const isDriving = driving;
-			driving = false;
+			// A reference to the table itself (a hierarchy) is drawn, as a loop —
+			// but it never decides how many records the table gets.
+			const toItself = target === item.label;
+			const isDriving = driving && !toItself;
+			if (!toItself) {
+				driving = false;
+			}
 			if (!labels.has(target) || column.name.trim().length === 0) {
 				continue;
 			}

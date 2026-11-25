@@ -398,11 +398,41 @@ und Spalte“**: eine **Live-Suche** über alle Tabellen und Spalten des
 Workspace und darunter der **Schema-Baum** — Namensräume (die
 punktgetrennten Segmente des `schema`-Felds), darunter die Tabellen,
 darunter deren Spalten. Ausgewählt wird eine **Spalte**, womit Ziel-Tabelle
-und Ziel-Spalte in einem Schritt feststehen; die eigene Tabelle steht nicht
-zur Auswahl. Bricht man ab, ohne ein Ziel zu wählen, wird die Checkbox
-wieder abgewählt. Geändert wird die Beziehung später über den **Stift in den
-Zeilenaktionen**, und der Fremdschlüssel-Generator zeigt das Ziel in
-seiner Anzeige (`Fremdschlüssel → shop.core.customers.id`).
+und Ziel-Spalte in einem Schritt feststehen. Bricht man ab, ohne ein Ziel zu
+wählen, wird die Checkbox wieder abgewählt. Geändert wird die Beziehung
+später über den **Stift in den Zeilenaktionen**, und der
+Fremdschlüssel-Generator zeigt das Ziel in seiner Anzeige
+(`Fremdschlüssel → shop.core.customers.id`).
+
+#### Hierarchien: Fremdschlüssel auf die eigene Tabelle
+
+Im Dialog steht auch die eigene Tabelle zur Auswahl (als *diese Tabelle*
+markiert, mit allen Spalten außer der Fremdschlüssel-Spalte selbst). Ein
+solcher Verweis macht aus der Tabelle eine **Hierarchie** — Mitarbeiter und
+ihre Vorgesetzten, Warengruppen und ihre Obergruppen, Kunden, die Kunden
+werben:
+
+- Jeder Datensatz verweist auf einen Datensatz **weiter oben** in der Datei.
+  So entsteht nie ein Kreis, und eine Datei, die von oben nach unten geladen
+  wird, findet den Elternsatz immer schon vor. Welcher frühere Datensatz es
+  ist, wird gleichmäßig gezogen — das ergibt die Form echter Hierarchien:
+  wenige oben, viele unten.
+- **Leer %** der Spalte ist der Anteil der Datensätze **an der Spitze**, also
+  ohne Elternsatz. Der erste Datensatz gehört immer dazu; ohne Leer-Anteil
+  ist er die einzige Wurzel.
+- **Maximale Tiefe** (das Feld erscheint im Dialog, sobald die eigene Tabelle
+  referenziert ist) begrenzt die Anzahl der Ebenen; `1` heißt: niemand hat
+  einen Elternsatz. Datensätze, die tiefer lägen, werden weiter oben
+  eingehängt.
+- Ist die Spalte **eindeutig**, hat jeder Datensatz höchstens ein Kind — es
+  entstehen Ketten.
+- An der **Anzahl** der Datensätze ändert der Verweis nichts: die Tabelle
+  bleibt eine mit eigener Anzahl im Projekt (bzw. hängt weiter an ihrem
+  ersten Fremdschlüssel auf eine *andere* Tabelle). Im ER-Diagramm erscheint
+  er als Schleife an der Tabelle.
+
+Im Beispiel zeigt das die Spalte `geworben_von` der Tabelle
+[`kunden`](samples/tables/core/kunden.td).
 
 Es gibt zwei Vorschauen, beide über denselben Python-Läufer wie der echte
 Lauf und beide mit 20 Datensätzen inklusive aller referenzierten Tabellen:

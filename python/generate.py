@@ -957,6 +957,8 @@ class Runner:
         # (table_label, list_name) of the lists whose rows the table being
         # generated may use only once each (see run_table).
         self.unique_lookups = set()
+        # Columns of the table being generated that must hold distinct values on their own.
+        self.unique_columns = set()
         # Columns of the table being generated whose empty values are already set.
         self.nulled = set()
         # label -> what the load script needs to know about a table written as
@@ -1070,10 +1072,12 @@ class Runner:
         columns = [c for c in table["columns"] if c["name"] != table.get("driving_fk_column")]
 
         def own_deps(column):
-            generator = column.get("generator")
-            if not generator:
-                return set()
-            return set(generator.get("own_column_refs", []))
+            deps = set((column.get("generator") or {}).get("own_column_refs", []))
+            # A reference to the table itself reads the keys of its own
+            # records: the key column has to be there first.
+            if self.is_self_reference(table, column) and column.get("fk_column") != column["name"]:
+                deps.add(column["fk_column"])
+            return deps
 
         remaining = {c["name"]: c for c in columns}
         # The declared column order as an index map, built once (calling
@@ -1170,7 +1174,9 @@ class Runner:
             return stream.choice(count, size=n, p=p)
 
         for column in table["columns"]:
-            if not column.get("fk") or not column.get("fk_table"):
+            if not column.get("fk") or not column.get("fk_table") or column["fk_table"] == table["label"]:
+                # (A reference to the table itself has nothing to inherit from:
+                # the rows it would take over are the ones being drawn here.)
                 continue
             parent_indices = self.lookup_row_indices.get((column["fk_table"], name))
             own_fk = self.values(table["label"], column["name"])
@@ -1309,6 +1315,8 @@ class Runner:
 
         if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
             ref_table, ref_column = column.get("fk_table"), column.get("fk_column")
+            if self.is_self_reference(table, column):
+                return self.self_reference(table, column, n, params)
             ref_values = self.values(ref_table, ref_column)
             if ref_values is None:
                 raise RuntimeError(
@@ -1700,6 +1708,97 @@ class Runner:
             return 0.0
         return min(100.0, max(0.0, share))
 
+    @staticmethod
+    def is_self_reference(table, column):
+        """`True` for a foreign key column that points at the table it belongs to."""
+        return bool(column.get("fk")) and bool(column.get("fk_table")) and column.get("fk_table") == table["label"]
+
+    def self_reference(self, table, column, n, params):
+        """
+        A foreign key to the table itself: a hierarchy — employees and their
+        superiors, categories and the categories above them.
+
+        Every record points at a record BEFORE it, so the references never run
+        in a circle and a file loaded top to bottom always finds the parent
+        already there. Which earlier record is drawn evenly, which gives the
+        shape real hierarchies have: few at the top, many below.
+
+        Roots — records without a parent — are the first record and, beyond
+        it, the share the column leaves empty (`null_percent`). `max_depth`
+        limits the number of levels (a root is level 1); a column that has to
+        be unique gives every record at most one child, i.e. chains.
+        """
+        label, name, key_column = table["label"], column["name"], column.get("fk_column")
+        if key_column == name:
+            raise RuntimeError(f"Column {label}.{name} references itself — pick the key column of the table instead")
+        keys = self.values(label, key_column)
+        if keys is None:
+            raise RuntimeError(f"Column {label}.{name}: referenced values {label}.{key_column} are not available")
+        keys = pd.Series(keys).reset_index(drop=True)
+        # The gaps are set right here (see run_table): they ARE the roots.
+        self.nulled.add(name)
+        if n == 0:
+            return keys.iloc[0:0]
+
+        raw_depth = str(params.get("max_depth", "") or "").strip()
+        if raw_depth and (not raw_depth.isdigit() or int(raw_depth) < 1):
+            raise RuntimeError(f'Column {label}.{name}: the maximum depth "{raw_depth}" is not a whole number from 1')
+        max_depth = int(raw_depth) if raw_depth else None
+
+        positions = np.arange(n, dtype=np.int64)
+        roots = self.null_mask(label, name, n, self.null_share(table, column))
+        roots[0] = True
+        if name in self.unique_columns:
+            # Each record the child of the one before it; a root starts a new
+            # chain, and so does the record that would exceed the depth.
+            if max_depth is not None:
+                last_root = np.maximum.accumulate(np.where(roots, positions, 0))
+                roots = roots | ((positions - last_root) % max_depth == 0)
+            parent = np.where(roots, -1, positions - 1)
+        else:
+            # Evenly among the records before it: floor(u * i) is one of 0..i-1.
+            parent = np.where(roots, -1, (self.rng.random(n) * positions).astype(np.int64))
+            if max_depth is not None:
+                parent = self.limit_depth(parent, max_depth)
+
+        # A record without a key cannot be pointed at; its children become roots.
+        has_parent = parent >= 0
+        keyless = has_parent & keys.isna().to_numpy()[np.where(has_parent, parent, 0)]
+        parent[keyless] = -1
+        return null_out(keys.iloc[np.where(parent >= 0, parent, 0)].reset_index(drop=True), parent < 0)
+
+    def limit_depth(self, parent, max_depth):
+        """
+        Re-attaches the records of a forest (`parent` holds the position of
+        each record's parent, -1 for a root) that lie deeper than `max_depth`
+        levels to an earlier record that is not on the last level.
+
+        One pass is enough: a record that moves up takes everything below it
+        along, so nothing gets deeper by it — and what it is attached to was
+        not too deep before, so it is not on the move itself.
+        """
+        if max_depth <= 1:
+            return np.full(len(parent), -1, dtype=np.int64)
+        has_parent = parent >= 0
+        safe = np.where(has_parent, parent, 0)
+        depth = np.ones(len(parent), dtype=np.int64)
+        # A parent stands before its children, so the levels settle from the
+        # top: one round per level, and a randomly grown tree has few of them.
+        for _ in range(len(parent)):
+            deeper = np.where(has_parent, depth[safe] + 1, 1)
+            if np.array_equal(deeper, depth):
+                break
+            depth = deeper
+        too_deep = np.flatnonzero(depth > max_depth)
+        if len(too_deep) == 0:
+            return parent
+        # The first record is a root, so every other one has a candidate before it.
+        candidates = np.flatnonzero(depth < max_depth)
+        before = np.searchsorted(candidates, too_deep)
+        parent = parent.copy()
+        parent[too_deep] = candidates[(self.rng.random(len(too_deep)) * before).astype(np.int64)]
+        return parent
+
     def null_mask(self, label, name, n, share):
         """
         Which of a column's `n` records are left empty: exactly the configured
@@ -1897,6 +1996,7 @@ class Runner:
         # Columns whose empty values were already set while generating them.
         self.nulled = set()
         unique, composite_key = self.unique_plan(table)
+        self.unique_columns = unique
         # A lookup list read by a column that has to be unique hands out each of
         # its rows at most once (see lookup_indices).
         self.unique_lookups = {

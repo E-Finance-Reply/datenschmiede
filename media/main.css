@@ -814,6 +814,24 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	font-size: 0.9em;
 }
 
+/* Marks the table being edited in the picker: a foreign key to it is a hierarchy. */
+.fk-own {
+	margin-left: 8px;
+	color: var(--vscode-descriptionForeground);
+	font-weight: normal;
+	font-style: italic;
+	font-size: 0.9em;
+}
+
+/* The depth of a hierarchy, between the current reference and the search. */
+.fk-depth {
+	margin: 4px 0 12px;
+}
+
+.fk-depth .text-input {
+	max-width: 160px;
+}
+
 /* ---------- Table Editor: Zielstruktur (Tab „JSON-/XML-Struktur“) ---------- */
 
 /* Ein Grid für Aufbau UND Zuordnung: links Name/Art/Werttyp, rechts die

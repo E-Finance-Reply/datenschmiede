@@ -148,7 +148,8 @@ test('renaming a table follows it into every table that points at it', () => {
 	const workspace = sampleWorkspace();
 	const { plan, after, paths } = apply(workspace, { kind: 'table', from: 'shop.core.kunden', schema: 'crm', name: 'customers' });
 	assert.deepEqual(plan.skipped, []);
-	assert.ok(paths.includes('samples/tables/core/kunden.td:1'), paths.join(', '));
+	// The table itself, and the foreign key by which its records point at each other.
+	assert.ok(paths.includes('samples/tables/core/kunden.td:2'), paths.join(', '));
 	const orders = after.get('samples/tables/sales/bestellungen.td');
 	assert.ok(orders);
 	assert.deepEqual(orders.columns.filter((item) => item.fk).map((item) => item.fkTable), ['crm.customers']);
@@ -167,9 +168,13 @@ test('renaming a table follows it into every table that points at it', () => {
 
 test('without the definition only the references are touched', () => {
 	const workspace = sampleWorkspace();
-	const { paths } = apply(workspace, { kind: 'table', from: 'shop.core.kunden', schema: 'crm', name: 'customers' }, false);
-	assert.ok(paths.length > 0);
-	assert.ok(!paths.some((path) => path.startsWith('samples/tables/core/kunden.td')), paths.join(', '));
+	const { paths, after } = apply(workspace, { kind: 'table', from: 'shop.core.kunden', schema: 'crm', name: 'customers' }, false);
+	assert.ok(paths.includes('samples/tables/sales/bestellungen.td:1'), paths.join(', '));
+	// The table's own file is touched for the reference it has to itself — its name is left as its editor set it.
+	assert.ok(paths.includes('samples/tables/core/kunden.td:1'), paths.join(', '));
+	const customers = after.get('samples/tables/core/kunden.td');
+	assert.deepEqual([customers?.schema, customers?.name], ['shop.core', 'kunden']);
+	assert.deepEqual(customers?.columns.filter((item) => item.fk).map((item) => item.fkTable), ['crm.customers']);
 });
 
 test('renaming a column follows it through its own table and the foreign keys of others', () => {

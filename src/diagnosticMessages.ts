@@ -24,8 +24,10 @@ export function formatTableIssueMessage(issue: Issue): string {
 				label,
 				issue.detail ?? '',
 			);
-		case 'fk-self-reference':
-			return vscode.l10n.t('Foreign key column "{0}" cannot reference its own table.', label);
+		case 'fk-self-column':
+			return vscode.l10n.t('Foreign key column "{0}" references itself. For a hierarchy, reference the key column of the table.', label);
+		case 'fk-max-depth-invalid':
+			return vscode.l10n.t('Foreign key column "{0}": the maximum depth "{1}" is not a whole number from 1.', label, issue.detail ?? '');
 		case 'fk-missing-column':
 			return vscode.l10n.t('Foreign key column "{0}" has no referenced column selected.', label);
 		case 'fk-column-not-found':

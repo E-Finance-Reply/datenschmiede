@@ -157,18 +157,15 @@ export function ddlToDraft(script: ParsedScript, known: KnownTable[] = []): Impo
 			seen.add(key(first.name));
 			const target = resolve(foreignKey.table);
 			const targetColumns = foreignKey.referencedColumns.length > 0 ? foreignKey.referencedColumns : target.primaryKey;
-			first.fk = {
-				table: target.label,
-				column: targetColumns[0] ?? '',
-				// A table that refers to itself is a hierarchy; a run cannot fill one
-				// yet, so the reference is kept but starts switched off.
-				enabled: key(target.label) !== key(ownLabel),
-			};
+			// A table that refers to itself is a hierarchy: the reference is kept
+			// like any other, and its nullable column says how many records stand
+			// at the top (see Runner.self_reference in python/generate.py).
+			first.fk = { table: target.label, column: targetColumns[0] ?? '', enabled: true };
 			first.generator = undefined;
 			if (first.fk.column === '') {
 				first.notes.push({ code: 'fk-no-column', detail: target.label });
 			}
-			if (!first.fk.enabled) {
+			if (key(target.label) === key(ownLabel)) {
 				first.notes.push({ code: 'self-reference' });
 			}
 			// The other columns of a key over several columns: drawn independently
