@@ -421,6 +421,6 @@
 	},
 	"dependencies": {
 		"@vscode/python-extension": "^1.0.6",
-		"smol-toml": "^1.8.0"
+		"smol-toml": "^1.9.1"
 	}
 }
