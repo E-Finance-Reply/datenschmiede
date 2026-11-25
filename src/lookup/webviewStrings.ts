@@ -25,6 +25,11 @@ export interface LookupWebviewStrings {
 	/** Toolbar button: distribute 100 % evenly across all rows. */
 	distributeEvenlyButton: string;
 	distributeEvenlyTooltip: string;
+	/** Toolbar button of the values tab: appends the rows the clipboard holds. */
+	pasteRowsButton: string;
+	pasteRowsTooltip: string;
+	importCsvButton: string;
+	importCsvTooltip: string;
 	/** Toolbar button: scale the existing weights proportionally to a sum of 100 %. */
 	normalizeWeightsButton: string;
 	normalizeWeightsTooltip: string;
@@ -66,6 +71,10 @@ const en: LookupWebviewStrings = {
 	autoSizeColumnsLabel: 'Fit column widths to the content',
 	distributeEvenlyButton: 'Distribute Evenly',
 	distributeEvenlyTooltip: 'Set all weights to the same value so the total is 100%.',
+	pasteRowsButton: 'Paste Rows',
+	pasteRowsTooltip: 'Append the rows from the clipboard, e.g. cells copied in Excel. To fill the list from a certain cell on, paste into that cell (Ctrl+V).',
+	importCsvButton: 'Import CSV…',
+	importCsvTooltip: 'Take the rows of a CSV file, with weights from one of its columns or from how often each row occurs.',
 	normalizeWeightsButton: 'Scale to 100%',
 	normalizeWeightsTooltip: 'Rescale the current weights proportionally so the total is 100%.',
 
@@ -106,6 +115,10 @@ const de: LookupWebviewStrings = {
 	autoSizeColumnsLabel: 'Spaltenbreiten an den Inhalt anpassen',
 	distributeEvenlyButton: 'Gleichmäßig verteilen',
 	distributeEvenlyTooltip: 'Alle Gewichte auf denselben Wert setzen, sodass die Summe 100 % ergibt.',
+	pasteRowsButton: 'Zeilen einfügen',
+	pasteRowsTooltip: 'Die Zeilen aus der Zwischenablage anhängen, z. B. in Excel kopierte Zellen. Um die Liste ab einer bestimmten Zelle zu füllen, in diese Zelle einfügen (Strg+V).',
+	importCsvButton: 'CSV importieren…',
+	importCsvTooltip: 'Die Zeilen einer CSV-Datei übernehmen, mit Gewichten aus einer ihrer Spalten oder aus der Häufigkeit jeder Zeile.',
 	normalizeWeightsButton: 'Auf 100 % skalieren',
 	normalizeWeightsTooltip: 'Vorhandene Gewichte proportional umrechnen, sodass die Summe 100 % ergibt.',
 

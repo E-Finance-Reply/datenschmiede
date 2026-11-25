@@ -342,6 +342,23 @@
 				"command": "datenschmiede.revealInExplorer",
 				"title": "%command.revealInExplorer.title%",
 				"category": "Datenschmiede"
+			},
+			{
+				"command": "datenschmiede.importTables",
+				"title": "%command.importTables.title%",
+				"category": "Datenschmiede",
+				"icon": "$(desktop-download)"
+			},
+			{
+				"command": "datenschmiede.importLookupCsv",
+				"title": "%command.importLookupCsv.title%",
+				"category": "Datenschmiede",
+				"icon": "$(desktop-download)"
+			},
+			{
+				"command": "datenschmiede.copyBigQuerySchemaQuery",
+				"title": "%command.copyBigQuerySchemaQuery.title%",
+				"category": "Datenschmiede"
 			}
 		],
 		"taskDefinitions": [
@@ -404,6 +421,15 @@
 				{
 					"command": "datenschmiede.newFileGenerator",
 					"group": "navigation@5"
+				},
+				{
+					"command": "datenschmiede.importLookupCsv",
+					"when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(csv|tsv|txt)$/",
+					"group": "2_import@2"
+				},
+				{
+					"command": "datenschmiede.importTables",
+					"group": "2_import@1"
 				}
 			],
 			"editor/title/run": [
@@ -505,6 +531,16 @@
 					"command": "datenschmiede.newFileGenerator",
 					"when": "view == datenschmiede.generatorsView",
 					"group": "navigation@2"
+				},
+				{
+					"command": "datenschmiede.importLookupCsv",
+					"when": "view == datenschmiede.lookupsView",
+					"group": "navigation@2"
+				},
+				{
+					"command": "datenschmiede.importTables",
+					"when": "view == datenschmiede.schemaView",
+					"group": "navigation@1"
 				}
 			],
 			"view/item/context": [

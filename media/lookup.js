@@ -260,6 +260,14 @@
 		);
 		normalizeButton.disabled = true;
 		toolbar.appendChild(normalizeButton);
+		// Rows from elsewhere: the clipboard (which only the extension host can
+		// read on a click) and a CSV file (which it asks for).
+		toolbar.appendChild(
+			renderToolbarButton('clippy', strings.pasteRowsButton, () => vscode.postMessage({ type: 'pasteFromClipboard' }), strings.pasteRowsTooltip),
+		);
+		toolbar.appendChild(
+			renderToolbarButton('desktop-download', strings.importCsvButton, () => vscode.postMessage({ type: 'importCsv' }), strings.importCsvTooltip),
+		);
 		toolbar.appendChild(
 			renderAutoSizeColumnsButton({
 				label: strings.autoSizeColumnsLabel,
@@ -339,6 +347,7 @@
 		}
 
 		wrap.appendChild(table);
+		wrap.addEventListener('paste', onGridPaste);
 		section.appendChild(wrap);
 
 		// See renderColumnsTab in table.js: measure in the real DOM first, then
@@ -626,9 +635,190 @@
 		render();
 	}
 
+	// Pasting a block of cells (from a spreadsheet, from a CSV file): the text
+	// goes to the extension host, which has the one reader of delimited text
+	// (see parseClipboardTable in src/lookup/import.ts), and comes back as cells.
+
+	/**
+	 * Where a paste landed, or `null` for nowhere in particular (then rows are
+	 * appended): a header cell, or a cell of a row — the weight cell counts as
+	 * the column after the last value column.
+	 * @typedef {{kind: 'header', column: number} | {kind: 'cell', row: number, column: number}} PasteAnchor
+	 */
+
+	/**
+	 * The anchor of the cell an event came from.
+	 * @param {EventTarget | null} target
+	 * @returns {PasteAnchor | null}
+	 */
+	function anchorOf(target) {
+		if (!(target instanceof HTMLInputElement)) {
+			return null;
+		}
+		const role = target.getAttribute('data-role') || '';
+		if (role === 'column-header') {
+			const headers = Array.from(app.querySelectorAll('.lookup-table thead input[data-role="column-header"]'));
+			return { kind: 'header', column: headers.indexOf(target) };
+		}
+		const row = target.closest('tr');
+		const body = row && row.parentElement;
+		if (!row || !body || body.tagName !== 'TBODY') {
+			return null;
+		}
+		const rowIndex = Array.from(body.children).indexOf(row);
+		if (role === 'row-weight') {
+			return { kind: 'cell', row: rowIndex, column: state.columns.length };
+		}
+		const match = /^row-value-(\d+)$/.exec(role);
+		return match ? { kind: 'cell', row: rowIndex, column: Number(match[1]) } : null;
+	}
+
+	/** Header texts that name a column of weights — the same words as WEIGHT_WORDS in src/lookup/import.ts. */
+	const WEIGHT_COLUMN_NAMES = ['weight', 'gewicht', 'gewichtung', 'anteil', 'share', 'percent', 'prozent', 'count', 'anzahl', 'häufigkeit', 'haeufigkeit', 'frequency', 'n'];
+
+	/**
+	 * A weight as a spreadsheet shows it ("25 %", "12,5") — the same rule as
+	 * parseLooseWeight in src/lookup/import.ts. @param {string} raw
+	 */
+	function isLooseWeight(raw) {
+		return /^\d+([.,]\d+)?\s*%?$/.test(String(raw).trim());
+	}
+
+	/**
+	 * Writes a block of cells into the list, starting at the anchor and going
+	 * right and down; rows and value columns are added as far as the block
+	 * reaches.
+	 *
+	 * A last column that holds nothing but weights goes to the weight column
+	 * rather than becoming a value column. Weights are otherwise left alone: a
+	 * list that was empty gets even ones (there is nothing to distort), rows
+	 * added to a weighted list get none — the missing weight is marked, where
+	 * an invented one would quietly change the distribution.
+	 * @param {string[][]} records
+	 * @param {PasteAnchor | null} anchor
+	 */
+	function applyPastedBlock(records, anchor) {
+		let rows = Array.isArray(records) ? records.filter((cells) => Array.isArray(cells)).map((cells) => cells.map((cell) => String(cell))) : [];
+		if (rows.length === 0) {
+			return;
+		}
+		// The cell the paste went into is still focused, and a focused cell writes
+		// its text back when it loses the focus — which it does when the grid is
+		// redrawn below. Let it do that now, before its value is replaced, or it
+		// would put the old text over the pasted one.
+		if (document.activeElement instanceof HTMLElement && app.contains(document.activeElement)) {
+			document.activeElement.blur();
+		}
+		const wasEmpty = !state.rows.some((row) => row.values.some((value) => (value || '').trim() !== '') || (row.weight || '').trim() !== '');
+		let startRow = wasEmpty ? 0 : state.rows.length;
+		let startColumn = 0;
+		/** Position inside a pasted row of the cell that is the weight; -1 for none. */
+		let weightOffset = -1;
+
+		if (anchor && anchor.kind === 'header' && anchor.column >= 0) {
+			// Pasted onto the column names: the first row is names, the rest fills
+			// the list from its first row.
+			const names = rows[0];
+			rows = rows.slice(1);
+			startRow = 0;
+			startColumn = anchor.column;
+			// A last column that is called like the weights and holds numbers is the weights.
+			const lastName = (names[names.length - 1] || '').trim().toLowerCase();
+			const lastCells = rows.map((cells) => (cells[names.length - 1] || '').trim());
+			const namesWeights =
+				names.length > 1 && WEIGHT_COLUMN_NAMES.includes(lastName) && lastCells.every((cell) => cell === '' || isLooseWeight(cell));
+			names.forEach((name, offset) => {
+				if (namesWeights && offset === names.length - 1) {
+					weightOffset = offset;
+					return;
+				}
+				const index = startColumn + offset;
+				if (index < state.columns.length) {
+					state.columns[index] = name.trim();
+				} else {
+					state.columns.push(name.trim());
+				}
+			});
+		} else if (anchor && anchor.kind === 'cell' && anchor.row >= 0) {
+			startRow = anchor.row;
+			startColumn = anchor.column;
+		} else if (rows.length > 1 && rows[0].length >= state.columns.length && state.columns.length > 0) {
+			// Appended with the button: a first row that repeats the column names is no value row.
+			const same = state.columns.every((name, index) => name.trim().toLowerCase() === (rows[0][index] || '').trim().toLowerCase());
+			if (same) {
+				rows = rows.slice(1);
+			}
+		}
+
+		const width = rows.reduce((max, cells) => Math.max(max, cells.length), 0);
+		if (startColumn >= state.columns.length) {
+			// Pasted into the weight column: only weights can go there.
+			weightOffset = 0;
+		} else if (weightOffset < 0 && width > 1) {
+			const last = rows.map((cells) => (cells[width - 1] || '').trim());
+			const available = state.columns.length - startColumn;
+			if (width > available && last.some((cell) => cell !== '') && last.every((cell) => cell === '' || isLooseWeight(cell))) {
+				weightOffset = width - 1;
+			}
+		}
+		const valueWidth = weightOffset >= 0 ? (startColumn >= state.columns.length ? 0 : width - 1) : width;
+		while (state.columns.length < startColumn + valueWidth) {
+			state.columns.push(`column_${state.columns.length + 1}`);
+		}
+
+		rows.forEach((cells, offset) => {
+			const index = startRow + offset;
+			while (state.rows.length <= index) {
+				state.rows.push({ values: [], weight: '' });
+			}
+			const row = state.rows[index];
+			cells.forEach((cell, position) => {
+				if (position === weightOffset) {
+					row.weight = cell.trim().replace(/\s*%$/, '');
+				} else if (weightOffset !== 0) {
+					row.values[startColumn + position] = cell.trim();
+				}
+			});
+		});
+		// Every row as wide as the list: pasted columns leave gaps in the others.
+		for (const row of state.rows) {
+			for (let index = 0; index < state.columns.length; index++) {
+				if (typeof row.values[index] !== 'string') {
+					row.values[index] = '';
+				}
+			}
+			row.values.length = state.columns.length;
+		}
+
+		if (wasEmpty && weightOffset < 0) {
+			// Posts and draws.
+			distributeWeightsEvenly();
+			return;
+		}
+		postEdit();
+		render();
+	}
+
+	/**
+	 * A paste into the grid. One value is the browser's business; a block —
+	 * anything with a tab or a line break in it — is taken apart into cells.
+	 * @param {ClipboardEvent} event
+	 */
+	function onGridPaste(event) {
+		const text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+		if (!/[\t\n]/.test(text.replace(/[\r\n]+$/, ''))) {
+			return;
+		}
+		event.preventDefault();
+		vscode.postMessage({ type: 'parseClipboard', text, anchor: anchorOf(event.target) });
+	}
+
 	window.addEventListener('message', (event) => {
 		const message = event.data;
 		switch (message.type) {
+			case 'clipboardTable':
+				applyPastedBlock(message.records, message.anchor || null);
+				break;
 			case 'init':
 				strings = message.strings;
 				columnWidths = message.columnWidths && typeof message.columnWidths === 'object' ? message.columnWidths : {};

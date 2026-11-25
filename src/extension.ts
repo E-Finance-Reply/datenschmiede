@@ -10,6 +10,7 @@ import { previewFileCommand } from './table/commands/previewFile';
 import { registerPreviewDocuments } from './table/previewDocument';
 import { newProjectCommand } from './project/commands/newProject';
 import { newLookupCommand } from './lookup/commands/newLookup';
+import { importLookupCsvCommand } from './lookup/commands/importLookupCsv';
 import { newGeneratorCommand } from './generator/commands/newGenerator';
 import { newFileGeneratorCommand } from './filegen/commands/newFileGenerator';
 import { selectPythonInterpreterCommand } from './project/commands/selectPythonInterpreter';
@@ -20,6 +21,7 @@ import { disposeOutputChannel } from './outputChannel';
 import { WorkspaceIndex } from './workspaceIndex';
 import { registerSidebar } from './sidebar/views';
 import { registerSidebarCommands, toUri } from './sidebar/commands';
+import { copyBigQuerySchemaQueryCommand, importTablesCommand } from './import/commands/importTables';
 
 /**
  * Extension entry point: wires up the three custom editors (.td, .tdproject,
@@ -54,6 +56,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('datenschmiede.newTable', onFile(newTableCommand)),
 		vscode.commands.registerCommand('datenschmiede.newProject', onFile(newProjectCommand)),
 		vscode.commands.registerCommand('datenschmiede.newLookup', onFile(newLookupCommand)),
+		vscode.commands.registerCommand('datenschmiede.importLookupCsv', onFile(importLookupCsvCommand)),
 		vscode.commands.registerCommand('datenschmiede.newGenerator', onFile(newGeneratorCommand)),
 		vscode.commands.registerCommand('datenschmiede.newFileGenerator', onFile(newFileGeneratorCommand)),
 	);
@@ -73,6 +76,20 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('datenschmiede.previewFile', (argument: unknown) =>
 			previewFileCommand(context, index, toUri(argument)),
 		),
+	);
+	// Tables from what already describes tables: an SQL script, a schema export,
+	// data files (see import/commands/importTables.ts).
+	context.subscriptions.push(
+		vscode.commands.registerCommand('datenschmiede.importTables', (argument: unknown) =>
+			importTablesCommand(context, index, toUri(argument)),
+		),
+		vscode.commands.registerCommand('datenschmiede.copyBigQuerySchemaQuery', async () => {
+			if (await copyBigQuerySchemaQueryCommand()) {
+				void vscode.window.showInformationMessage(
+					vscode.l10n.t('The query is on the clipboard. Run it in BigQuery, save the result as CSV or JSON, then open the saved file here.'),
+				);
+			}
+		}),
 	);
 	// Command Palette variant: works without an open project editor by asking
 	// which .tdproject to run first.

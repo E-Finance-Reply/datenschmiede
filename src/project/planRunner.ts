@@ -118,10 +118,14 @@ function toPlanStructureNodes(nodes: StructureNode[]): PlanStructureNode[] {
 	}));
 }
 
-/** Writes the plan as JSON into the extension's global storage (not part of the workspace); runPlanProcess deletes it again. */
+/**
+ * Writes the plan as JSON into the extension's global storage (not part of the
+ * workspace); runPlanProcess deletes it again. The request of another script
+ * of python/ travels the same way (see PlanProcessOptions.script).
+ */
 export async function writePlanFile(
 	context: vscode.ExtensionContext,
-	plan: Plan,
+	plan: Plan | object,
 	prefix: string,
 ): Promise<vscode.Uri> {
 	await vscode.workspace.fs.createDirectory(context.globalStorageUri);
@@ -132,8 +136,14 @@ export async function writePlanFile(
 
 /** Everything runPlanProcess needs to start and supervise one runner process. */
 export interface PlanProcessOptions {
-	/** Interpreter used to start python/generate.py. */
+	/** Interpreter used to start the script. */
 	pythonPath: string;
+	/**
+	 * Script of python/ to start — the generator unless said otherwise. Another
+	 * script has to speak the same protocol: the plan file as its first
+	 * argument, JSON lines on stdout, `error` events as generate.py reports them.
+	 */
+	script?: string;
 	context: vscode.ExtensionContext;
 	/** The plan file written by writePlanFile — deleted once the run finishes. */
 	planUri: vscode.Uri;
@@ -176,7 +186,7 @@ export interface PlanProcessResult {
  */
 export async function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcessResult> {
 	const channel = getOutputChannel();
-	const scriptPath = vscode.Uri.joinPath(options.context.extensionUri, 'python', 'generate.py').fsPath;
+	const scriptPath = vscode.Uri.joinPath(options.context.extensionUri, 'python', options.script ?? 'generate.py').fsPath;
 	// The runner keeps finished tables in a DuckDB file and removes it when it
 	// ends — but not when it is killed, which is what cancelling a run does. So
 	// the folder for it is created here and removed here, whatever happened to

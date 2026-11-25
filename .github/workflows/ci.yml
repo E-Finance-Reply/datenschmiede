@@ -103,3 +103,4 @@ jobs:
           fi
           grep -qx 'dist/extension.js' files.txt
           grep -qx 'python/generate.py' files.txt
+          grep -qx 'python/profile_data.py' files.txt

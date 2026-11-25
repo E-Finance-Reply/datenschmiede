@@ -2,7 +2,9 @@ import * as vscode from 'vscode';
 import { LookupList } from './model';
 import { parseLookupText, serializeLookup } from './csv';
 import { openRelativeLink } from '../util';
-import { SelfEdits, editorHtml, formatParseError } from '../editorWebview';
+import { SelfEdits, editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
+import { appendToLookup, parseClipboardTable } from './import';
+import { askLookupImport } from './importFlow';
 import { getLookupWebviewStrings } from './webviewStrings';
 
 type WebviewToExtensionMessage =
@@ -10,7 +12,16 @@ type WebviewToExtensionMessage =
 	| { type: 'edit'; lookup: LookupList }
 	// A relative file link in the description (see openRelativeLink in util.ts).
 	| { type: 'openRelative'; target: string }
-	| { type: 'columnWidths'; columnWidths: Record<string, number> };
+	| { type: 'columnWidths'; columnWidths: Record<string, number> }
+	// Text the grid was given by a paste: split into cells here, where the one
+	// reader of delimited text lives; `anchor` travels along untouched.
+	| { type: 'parseClipboard'; text: string; anchor: unknown }
+	// The "Paste Rows" button: the webview cannot read the clipboard itself.
+	| { type: 'pasteFromClipboard' }
+	| { type: 'importCsv' };
+
+/** Largest text taken from the clipboard as rows — far more than a list one edits by hand holds. */
+const MAX_CLIPBOARD_LENGTH = 5_000_000;
 
 /** Key of the grid column widths remembered per machine (across all .lkp files). */
 const COLUMN_WIDTHS_STATE_KEY = 'datenschmiede.lookupColumnWidths';
@@ -103,8 +114,70 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 					await this.context.globalState.update(COLUMN_WIDTHS_STATE_KEY, message.columnWidths);
 					break;
 				}
+				case 'parseClipboard': {
+					if (typeof message.text === 'string' && message.text.length <= MAX_CLIPBOARD_LENGTH) {
+						void webviewPanel.webview.postMessage({
+							type: 'clipboardTable',
+							records: parseClipboardTable(message.text),
+							anchor: message.anchor,
+						});
+					}
+					break;
+				}
+				case 'pasteFromClipboard': {
+					const text = await vscode.env.clipboard.readText();
+					const records = text.length <= MAX_CLIPBOARD_LENGTH ? parseClipboardTable(text) : [];
+					if (records.length === 0) {
+						void vscode.window.showInformationMessage(vscode.l10n.t('The clipboard holds no rows to paste.'));
+						break;
+					}
+					void webviewPanel.webview.postMessage({ type: 'clipboardTable', records, anchor: null });
+					break;
+				}
+				case 'importCsv': {
+					await this.importCsv(document);
+					break;
+				}
 			}
 		});
+	}
+
+	/**
+	 * "Import CSV…" of the editor: rows from a delimited file, in place of the
+	 * list's rows or after them. Written as one edit of the document, which
+	 * reaches the grid the way any change from outside does.
+	 */
+	private async importCsv(document: vscode.TextDocument): Promise<void> {
+		const state = this.readState(document);
+		if (!('lookup' in state)) {
+			return;
+		}
+		const imported = await askLookupImport(undefined, vscode.Uri.joinPath(document.uri, '..'));
+		if (!imported) {
+			return;
+		}
+		const list = state.lookup;
+		let next: LookupList = { ...list, columns: imported.columns, rows: imported.rows };
+		if (list.rows.length > 0) {
+			const replace = vscode.l10n.t('Replace the Rows');
+			const append = vscode.l10n.t('Append');
+			const choice = await vscode.window.showInformationMessage(
+				vscode.l10n.t('The list already has {0} rows.', list.rows.length),
+				{
+					modal: true,
+					detail: vscode.l10n.t('Appended rows are matched to the columns by name; their weights are taken as they are, so check the total afterwards.'),
+				},
+				append,
+				replace,
+			);
+			if (!choice) {
+				return;
+			}
+			if (choice === append) {
+				next = appendToLookup(list, imported);
+			}
+		}
+		await replaceDocumentText(document, serializeLookup(next));
 	}
 
 	/** Reads and parses the document; returns either the list model or a localized error message. */

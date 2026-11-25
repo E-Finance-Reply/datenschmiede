@@ -9,6 +9,8 @@ export interface NewFileKind {
 	prompt: string;
 	/** Example name shown while the input is empty. */
 	placeHolder: string;
+	/** Name the input starts with — for a file made from something that has a name already. */
+	value?: string;
 	/** File extension including the dot, e.g. ".td". */
 	extension: string;
 	/** Text of the new file for the entered name (without the extension). */
@@ -41,6 +43,7 @@ export async function createNewFile(target: vscode.Uri | undefined, kind: NewFil
 		title: kind.title,
 		prompt: kind.prompt,
 		placeHolder: kind.placeHolder,
+		value: kind.value,
 		validateInput: validateNewFileName,
 	});
 	if (!input) {

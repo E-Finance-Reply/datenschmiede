@@ -2435,3 +2435,237 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 #er-arrow-hot path {
 	fill: var(--vscode-focusBorder);
 }
+
+/* ---------- Import review (media/import.js) ---------- */
+/* One scrolling column of cards and, below it, a bar that stays: what the
+   import will write, what still stands in its way, and the two buttons. */
+
+/* Parts of the review come and go with a tick (the dialect of an SQL script,
+   the records of a project). They are hidden with the `hidden` attribute, which
+   any `display` of an author rule would override. */
+.import-app [hidden] {
+	display: none !important;
+}
+
+.import-content {
+	padding-top: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.import-header h1 {
+	margin: 0 0 4px;
+}
+
+.import-header .card {
+	margin-top: 12px;
+}
+
+.import-target {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	max-width: 760px;
+}
+
+.import-folder {
+	display: flex;
+	gap: 8px;
+}
+
+.import-folder .text-input {
+	flex: 1;
+}
+
+.import-narrow {
+	max-width: 120px;
+}
+
+.import-card-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.import-card-head .card-title {
+	flex: 1;
+	margin: 0;
+}
+
+/* One table (or one proposed list): a line to decide about it, and below it
+   where it goes, what there is to say, and — opened — its columns. */
+.import-table {
+	padding: 10px 0;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+}
+
+.import-table-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+}
+
+.import-table-name {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 1 1 320px;
+	min-width: 220px;
+}
+
+.import-table-name .text-input {
+	flex: 2;
+	min-width: 0;
+}
+
+.import-table-name .text-input.import-schema {
+	flex: 1;
+}
+
+.import-records {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.import-records .text-input {
+	width: 110px;
+}
+
+.import-toggle {
+	padding-left: 6px;
+}
+
+.import-table-status {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	margin: 6px 0 0 26px;
+	font-size: 12px;
+}
+
+.import-target-path {
+	font-family: var(--vscode-editor-font-family);
+}
+
+.import-muted {
+	color: var(--vscode-descriptionForeground);
+}
+
+/* Left out of the import: still there to be ticked again, visibly not part of it. */
+.import-off > .import-table-row .import-table-name,
+.import-off > .import-table-status,
+.import-columns tr.import-off td:not(.import-check),
+.import-values tr.import-off td:not(.import-check) {
+	opacity: 0.5;
+}
+
+.import-badge {
+	padding: 1px 8px;
+	border-radius: 10px;
+	font-size: 11px;
+	color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
+	background-color: var(--vscode-inputValidation-warningBackground, transparent);
+	border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-editorWarning-foreground));
+}
+
+.import-messages {
+	list-style: none;
+	margin: 6px 0 0 26px;
+	padding: 0;
+	font-size: 12px;
+}
+
+.import-header .import-messages,
+.import-footer .import-messages {
+	margin-left: 0;
+}
+
+.import-messages li {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	padding: 1px 0;
+}
+
+.import-messages .codicon {
+	font-size: 13px;
+	position: relative;
+	top: 2px;
+}
+
+.import-messages-problem .codicon {
+	color: var(--vscode-editorError-foreground);
+}
+
+.import-messages-warning .codicon {
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.import-messages-note .codicon {
+	color: var(--vscode-editorInfo-foreground, var(--vscode-descriptionForeground));
+}
+
+.import-table > .columns-table-wrap {
+	margin: 10px 0 4px 26px;
+}
+
+.import-columns td.import-check,
+.import-values td.import-check {
+	width: 28px;
+	text-align: center;
+}
+
+.import-fk {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.import-notes {
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+	min-width: 180px;
+}
+
+.import-values {
+	width: auto;
+	min-width: 360px;
+}
+
+.import-footer {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding: 10px 24px;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+	background-color: var(--vscode-editor-background);
+}
+
+.import-footer-texts {
+	flex: 1;
+	min-width: 0;
+}
+
+.import-summary {
+	margin: 0;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.import-footer-buttons {
+	display: flex;
+	gap: 8px;
+}
+
+.import-footer .button-primary:disabled {
+	opacity: 0.5;
+	cursor: default;
+}

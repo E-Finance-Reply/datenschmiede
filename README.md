@@ -121,6 +121,159 @@ Fremdschlüssel und damit direkt über die **Vorschau** ausprobierbar:
 - [`messwerte.td`](samples/tables/export/messwerte.td) — **Parquet**: jede
   Spalte in ihrem Datentyp, exakte Dezimalzahlen, Zstandard-Kompression
 
+## Tabellen aus Bestand importieren
+
+Tabellendefinitionen müssen nicht von Hand entstehen: **„Datenschmiede:
+Tabellen importieren…“** leitet sie aus dem ab, was Tabellen schon
+beschreibt. Der Befehl steht in der Befehlspalette, im Kontextmenü des
+Explorers unter **Datenschmiede** (der angeklickte Ordner ist dann das Ziel)
+und in der Titelzeile der Ansicht **Schema**.
+
+| Quelle | Was gelesen wird | Was daraus entsteht |
+| :--- | :--- | :--- |
+| **SQL-Skript** | `CREATE TABLE`-Anweisungen aus einer Datei, der Zwischenablage oder dem aktiven Editor | Tabellen mit Typen, Primär- und Fremdschlüsseln, `NOT NULL`, `UNIQUE`, Kommentaren |
+| **BigQuery-Schemaexport** | das gespeicherte Ergebnis einer Abfrage auf `INFORMATION_SCHEMA` (CSV, JSON, JSON Lines) | dasselbe, dazu verschachtelte Felder und auf Wunsch Zeilenanzahlen |
+| **Kopfzeile von Datendateien** | die erste Zeile von CSV-Dateien und ein Blick auf die ersten 200 Zeilen | je Datei eine Tabelle, Spalten mit erratenem Typ |
+| **Profil von Datendateien** | CSV-, Excel-, JSON- und Parquet-Dateien, vollständig, mit Python | Typen, Leer-Anteile, Eindeutigkeit, Wertebereiche, Sequenzen, Wertelisten, Beziehungen zwischen den Dateien |
+
+Jede Quelle endet im selben **Review**: einer Seite, die zeigt, was gefunden
+wurde, bevor irgendetwas geschrieben wird.
+
+### Review
+
+- **Ziel**: der Ordner unterhalb des Workspace-Ordners, die Ablage
+  (`tables/<Schema>/<Name>.td` und `lookups/<Name>.lkp`, oder alles in einen
+  Ordner), der **Dateityp** der neuen Tabellen („wie die Quelle nahelegt“:
+  ein SQL-Skript im erkannten Dialekt für Tabellen aus einer Datenbank, das
+  Format der Ausgangsdatei für Tabellen aus Datendateien) und auf Wunsch ein
+  **Testdatenprojekt** mit allen importierten Tabellen.
+- **Tabellen**: jede lässt sich abwählen, umbenennen und einem Schema
+  zuordnen; mit Projekt kommt die Datensatzanzahl dazu — für eine Tabelle,
+  die an einem Fremdschlüssel hängt, je Elternsatz. Aufgeklappt zeigt eine
+  Tabelle ihre **Spalten**: abwählbar, umbenennbar, mit Typ, PK, FK
+  (abschaltbar), Eindeutigkeit, Leer-Anteil, dem vorgesehenen Generator und
+  Hinweisen, wo beim Übernehmen etwas verloren geht.
+- **Kollisionen**: gibt es eine Tabelle dieses Namens im Workspace schon, ist
+  die importierte zunächst abgewählt. Sie lässt sich umbenennen oder — nur
+  ausdrücklich, mit Rückfrage — die vorhandene Datei **an ihrem Ort
+  ersetzen**, sodass Projekte, die sie nennen, weiter stimmen. Zwei Tabellen
+  eines Namens, ein belegter Listen- oder Projektname oder ein Ordner
+  außerhalb des Workspace sperren den Import, bis sie geklärt sind.
+- **Schreiben**: alle Dateien entstehen in einem Schritt; ein **Rückgängig**
+  nimmt den ganzen Import zurück. Danach öffnet sich das neue Projekt bzw.
+  die erste Tabelle.
+
+Jede importierte Spalte bekommt einen Generator, sodass die Tabellen sofort
+lauffähig sind: Fremdschlüssel den Fremdschlüssel-Generator, hochgezählte
+Schlüssel eine **laufende Nummer**, `ENUM`-Spalten eine **Auswahl** aus ihren
+Werten — und Spalten, deren **Name** sagt, was sie enthalten (`vorname`,
+`last_name`, `plz`, `ort`, `telefon`, `iban`, `firma` …), den passenden
+Faker-Generator; `email` wird zum Typ E-Mail. Mehrdeutige Namen (`name`,
+`land`) bleiben beim Standard ihres Typs.
+
+### SQL-Skript
+
+Gelesen werden die Dialekte **Standard-SQL, BigQuery, PostgreSQL, SQL Server
+und MySQL/MariaDB**; welcher vorliegt, wird am Skript erkannt. Neben
+`CREATE TABLE` zählen `ALTER TABLE … ADD PRIMARY KEY/FOREIGN KEY/UNIQUE`,
+`COMMENT ON TABLE/COLUMN`, `CREATE UNIQUE INDEX` und die Kommentare der
+Dialekte (`COMMENT '…'`, `OPTIONS(description=…)`, `MS_Description`). Alles
+andere — `INSERT`, `CREATE INDEX`, Prozeduren — wird übersprungen und
+gezählt; `CREATE TABLE … AS SELECT` ergibt keine Tabelle, weil das Skript
+ihre Spalten nicht nennt.
+
+| Typ der Tabelle | SQL-Typen |
+| :--- | :--- |
+| Ganzzahl | `INT`, `INTEGER`, `SMALLINT`, `BIGINT`, `TINYINT`, `INT64`, `SERIAL` … |
+| Dezimalzahl | `DECIMAL`, `NUMERIC`, `NUMBER`, `MONEY`, `BIGNUMERIC` |
+| Gleitkommazahl | `FLOAT`, `REAL`, `DOUBLE PRECISION`, `FLOAT64` |
+| Wahrheitswert | `BOOL`, `BOOLEAN`, `BIT`, `TINYINT(1)` |
+| Datum / Uhrzeit / Zeitstempel | `DATE` / `TIME` / `DATETIME`, `TIMESTAMP`, `DATETIME2`, `DATETIMEOFFSET` |
+| UUID | `UUID`, `UNIQUEIDENTIFIER` |
+| JSON | `JSON`, `JSONB`, `STRUCT`, Arrays |
+| Langtext | `TEXT`, `CLOB`, `XML`, `NVARCHAR(MAX)` |
+| Zeichenkette | `CHAR`, `VARCHAR`, `STRING`, `ENUM` — und mit Hinweis im Review Binär-, Geo- und Intervalltypen sowie alles Unbekannte |
+
+Vom Namen einer Tabelle zählen die letzten beiden Teile als Schema und Name
+(`projekt.dataset.tabelle` → `dataset.tabelle`). Fremdschlüssel werden gegen
+die Tabellen des Skripts und dann gegen die des Workspace aufgelöst; ein
+`REFERENCES t` ohne Spalte meint den Primärschlüssel von `t`. Bei einem
+**Fremdschlüssel über mehrere Spalten** wird die erste Spalte der echte
+Fremdschlüssel, die übrigen übernehmen über den Generator „Wert des
+verknüpften Datensatzes“ die Werte genau des Datensatzes, auf den sie zeigt —
+unabhängig gezogen ergäben sie Kombinationen, die es in der Zieltabelle nicht
+gibt.
+
+Im Explorer genügt **Datenschmiede → Tabellen importieren…** auf einer
+`.sql`-Datei.
+
+### BigQuery
+
+Die Erweiterung verbindet sich **nicht** mit BigQuery: sie kennt keine
+Zugangsdaten und baut keine Verbindung auf. Gelesen wird eine Datei, die Sie
+selbst exportieren:
+
+1. **„Datenschmiede: BigQuery-Schemaabfrage kopieren“** fragt nach dem
+   Dataset (`dataset` oder `projekt.dataset`) und legt eine Abfrage auf
+   `INFORMATION_SCHEMA.TABLES` in die Zwischenablage — auf Wunsch mit den
+   Zeilenanzahlen aus `__TABLES__`.
+2. Die Abfrage in der BigQuery-Konsole oder mit `bq query` ausführen und das
+   Ergebnis als **CSV oder JSON speichern**.
+3. **Tabellen importieren… → BigQuery-Schemaexport** öffnet die gespeicherte
+   Datei.
+
+Die Abfrage liefert je Tabelle deren `ddl` — die `CREATE TABLE`-Anweisung,
+die BigQuery selbst dafür schreibt, mit Spalten, verschachtelten Typen,
+Beschreibungen und (nicht erzwungenen) Primär- und Fremdschlüsseln. Auch ein
+Export von `INFORMATION_SCHEMA.COLUMNS` oder `COLUMN_FIELD_PATHS` wird
+gelesen; er enthält allerdings keine Schlüssel, worauf das Review hinweist.
+
+**Verschachtelte und wiederholte Felder** (`STRUCT`, `ARRAY`) werden zu
+flachen Spalten, benannt nach ihrem Pfad (`address.geo.lat` →
+`address_geo_lat`); die Verschachtelung selbst steht als **JSON-Zielstruktur**
+in der Tabelle. Eine solche Tabelle wird als **JSON Lines** geschrieben — in
+genau der Form, in der BigQuery sie lädt; flache Tabellen als SQL-Skript im
+BigQuery-Dialekt. Mit Zeilenanzahlen startet ein neues Projekt mit den echten
+Mengen: der Anzahl je Tabelle und, für Tabellen an einem Fremdschlüssel, dem
+Verhältnis zur Elterntabelle.
+
+### Datendateien
+
+**Kopfzeile**: je CSV-Datei eine Tabelle, benannt nach der Datei. Gelesen
+werden nur die ersten 256 KB; aus den ersten 200 Zeilen werden die Typen
+erraten (Zahlen mit Dezimalpunkt oder -komma, Datumsformate, Wahrheitswerte,
+UUIDs, E-Mail-Adressen; Zahlen mit führender Null bleiben Zeichenketten).
+Von den Werten wird **nichts** übernommen. Trennzeichen, Kodierung,
+Dezimalzeichen und Datumsformat der Datei werden zur Ausgabe-Einstellung der
+Tabelle, sodass die erzeugte Datei aussieht wie die Vorlage.
+
+**Profil**: Python liest die gewählten Dateien auf diesem Rechner vollständig
+(sehr große in einer Stichprobe) und zählt. Vorher wird gefragt, welche
+Dateien gelesen werden; gesendet wird nichts. Aus dem Ergebnis werden:
+
+- Typ, **Leer-Anteil** und **Eindeutigkeit** je Spalte
+- **Wertebereiche** von Zahlen und Datumswerten als Generator — nach außen
+  gerundet (zwei signifikante Stellen, ganze Monate), damit der kleinste und
+  der größte Wert der Datei nicht als solche in der Tabelle stehen;
+  normalverteilte Zahlen bekommen die Normalverteilung
+- **laufende Nummern** mit ihrem Muster (`K-000001` → `K-######`)
+- **Fremdschlüssel-Kandidaten**: Spalten, deren Werte (fast) vollständig in
+  einer eindeutigen Spalte einer anderen Datei vorkommen, samt der Anzahl
+  Kindsätze je Elternsatz; eingeschaltet sind nur die deutlichen
+  (≥ 99 % und passende Namen)
+- **Wertelisten** für Spalten mit wenigen verschiedenen Werten, als
+  vorgeschlagene Nachschlageliste mit den Häufigkeiten als Gewichten
+
+Wertelisten sind die einzige Stelle, an der **echte Werte** in den Workspace
+gelangen können — deshalb sind sie im Review **ausgeschaltet**, bis sie
+angenommen werden, zeigen dort ihre Werte und lassen sich zeilenweise
+abwählen. Vorgeschlagen werden sie nur für Spalten mit höchstens 50
+verschiedenen, sich wiederholenden Werten; seltene Werte (unter fünf
+Vorkommen, in Dateien mit weniger als 100 Zeilen unter zwei) werden nicht
+aufgeführt, freie Texte, E-Mail-Adressen und eindeutige Spalten nie. Die Regeln stehen im Skript
+[`python/profile_data.py`](python/profile_data.py), das nichts anderes
+ausgibt als Zählungen, Anteile, Längen und diese Listen.
+
 ## Tabellen (`.td`)
 
 Jede `.td`-Datei beschreibt **eine Tabelle** und öffnet als Editor mit zwei
@@ -589,6 +742,30 @@ ziehen. Der Editor hat zwei Tabs:
   eine neue an. Die Gewichte sind frei (auch über 100 % in Summe) — die
   Summenzeile zeigt den Gesamtwert rein informativ; nur leere/ungültige
   Gewichte werden als Problem gemeldet
+
+Werte müssen nicht getippt werden:
+
+- **Einfügen aus Excel**: ein kopierter Zellblock lässt sich mit `Strg+V`
+  direkt ins Grid einfügen. Er füllt die Liste ab der Zelle, in der der Cursor
+  steht, nach rechts und unten und legt fehlende Zeilen und Spalten an; in
+  eine Kopfzelle eingefügt, gilt seine erste Zeile als Spaltennamen. Eine
+  letzte Spalte, die nur Zahlen (auch `25 %`) enthält und über die
+  Wertespalten hinausreicht, landet in der Gewichtsspalte. **„Zeilen
+  einfügen“** hängt den Inhalt der Zwischenablage ans Ende an.
+- **„CSV importieren…“** übernimmt die Zeilen einer CSV-Datei (Trennzeichen
+  und Kodierung werden erkannt) und fragt, ob die erste Zeile die Spaltennamen
+  enthält und woher die Gewichte kommen: aus einer Spalte der Datei, gleich
+  verteilt oder aus der **Häufigkeit** — dann wird jede unterschiedliche Zeile
+  einmal übernommen, gewichtet danach, wie oft sie vorkommt. Hat die Liste
+  schon Zeilen, werden sie ersetzt oder die neuen angehängt.
+- **„Neue Nachschlageliste aus CSV…“** (Befehlspalette, Seitenleiste, im
+  Explorer auf einer `.csv`) legt auf demselben Weg eine neue Liste an.
+
+Gewichte werden dabei nie stillschweigend erfunden: eine leere Liste bekommt
+beim Einfügen ohne Gewichte eine Gleichverteilung, Zählungen werden in
+Prozentanteile umgerechnet — aber Zeilen, die ohne Gewicht an eine gewichtete
+Liste angehängt werden, bleiben ohne Gewicht und sind als Problem markiert,
+statt die Verteilung unbemerkt zu verschieben.
 
 Auf der Festplatte ist eine `.lkp`-Datei einfaches CSV (Semikolon-getrennt,
 quotiert, Gewichtsspalte als letzte Spalte); Name und Beschreibung stehen

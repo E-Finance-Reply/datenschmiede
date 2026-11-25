@@ -31,7 +31,10 @@
 	"command.openAsText.title": "Als Text öffnen",
 	"command.revealInExplorer.title": "Im Explorer anzeigen",
 	"viewsWelcome.projects": "Ein Testdatenprojekt bündelt Tabellen mit ihren Datensatzanzahlen und erzeugt die Daten.\n[Neues Testdatenprojekt](command:datenschmiede.newProject)",
-	"viewsWelcome.schema": "Noch keine Tabellendefinitionen in diesem Workspace.\n[Neue Tabelle](command:datenschmiede.newTable)",
+	"viewsWelcome.schema": "Noch keine Tabellendefinitionen in diesem Workspace.\n[Neue Tabelle](command:datenschmiede.newTable)\nTabellen lassen sich auch aus einem SQL-Skript, einem BigQuery-Schemaexport oder aus Datendateien ableiten.\n[Tabellen importieren](command:datenschmiede.importTables)",
 	"viewsWelcome.lookups": "Eine Nachschlageliste hält gewichtete Zeilen zusammengehöriger Werte, etwa ein Land und seine Währung.\n[Neue Nachschlageliste](command:datenschmiede.newLookup)",
-	"viewsWelcome.generators": "Eigene Generatoren in Python: für die Werte einer Spalte oder für eine ganze Datei.\n[Neuer Generator](command:datenschmiede.newGenerator)\n[Neuer Dateigenerator](command:datenschmiede.newFileGenerator)"
+	"viewsWelcome.generators": "Eigene Generatoren in Python: für die Werte einer Spalte oder für eine ganze Datei.\n[Neuer Generator](command:datenschmiede.newGenerator)\n[Neuer Dateigenerator](command:datenschmiede.newFileGenerator)",
+	"command.importTables.title": "Tabellen importieren…",
+	"command.importLookupCsv.title": "Neue Nachschlageliste aus CSV…",
+	"command.copyBigQuerySchemaQuery.title": "BigQuery-Schemaabfrage kopieren"
 }
