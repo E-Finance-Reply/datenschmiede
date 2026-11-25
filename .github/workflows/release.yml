@@ -13,7 +13,12 @@ permissions:
   contents: write
 
 jobs:
+  # Type check, build and all tests (see ci.yml) — nothing is packaged that fails them.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   package:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -409,7 +409,9 @@
 		"watch": "node esbuild.js --watch",
 		"package": "node esbuild.js --production",
 		"vsix": "vsce package",
-		"check-types": "tsc --noEmit"
+		"check-types": "tsc --noEmit",
+		"test": "node -e \"require('fs').rmSync('out/test',{recursive:true,force:true})\" && esbuild \"src/**/*.test.ts\" --bundle --platform=node --format=cjs --outbase=src --outdir=out/test --sourcemap --log-level=warning && node --enable-source-maps --test \"out/test/**/*.test.js\"",
+		"test:py": "python -m pytest python/tests"
 	},
 	"devDependencies": {
 		"@types/node": "^26.2.0",

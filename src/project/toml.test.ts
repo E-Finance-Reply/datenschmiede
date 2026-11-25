@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { findTableLineInfo, parseProjectText, serializeProject } from './toml';
+import { createEmptyProject } from './model';
+
+test('an empty file is an empty project', () => {
+	assert.deepEqual(parseProjectText('  \n'), createEmptyProject());
+});
+
+test('a fixed count is written as a number, a range as a string', () => {
+	const project = createEmptyProject('p');
+	project.tables = [
+		{ path: 'a.td', records: '100' },
+		{ path: 'b.td', records: '1..3' },
+		{ path: 'c.td' },
+	];
+	const text = serializeProject(project);
+	assert.match(text, /path = "a\.td"\nrecords = 100\n/);
+	assert.match(text, /path = "b\.td"\nrecords = "1\.\.3"\n/);
+	assert.match(text, /path = "c\.td"\n$/);
+	assert.deepEqual(parseProjectText(text).tables, project.tables);
+});
+
+test('a count that is no TOML integer stays readable as a string', () => {
+	const project = createEmptyProject('p');
+	project.tables = [{ path: 'a.td', records: '9007199254740992' }];
+	const text = serializeProject(project);
+	assert.match(text, /records = "9007199254740992"/);
+	// The file still parses, and the value reaches validation unchanged.
+	assert.equal(parseProjectText(text).tables[0].records, '9007199254740992');
+});
+
+test('an invalid record value is kept as text for validation', () => {
+	const project = parseProjectText('name = "p"\n\n[[tables]]\npath = "a.td"\nrecords = "many"\n');
+	assert.equal(project.tables[0].records, 'many');
+});
+
+test('a tables entry without a path is skipped', () => {
+	const project = parseProjectText('name = "p"\n\n[[tables]]\nrecords = 5\n\n[[tables]]\npath = "b.td"\n');
+	assert.deepEqual(project.tables, [{ path: 'b.td' }]);
+});
+
+test('optional keys are only written when set', () => {
+	const text = serializeProject(createEmptyProject('p'));
+	assert.equal(text, '# Datenschmiede Testdatenprojekt\nname = "p"\ndescription = ""\n');
+});
+
+test('line info is keyed by path', () => {
+	const text = 'name = "p"\n\n[[tables]]\npath = "a.td"\n\n[[tables]]\npath = \'b.td\'\nrecords = 1\n';
+	const info = findTableLineInfo(text);
+	assert.deepEqual(info.get('a.td'), { tablesLine: 2, pathLine: 3 });
+	assert.deepEqual(info.get('b.td'), { tablesLine: 5, pathLine: 6 });
+});

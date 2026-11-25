@@ -1,0 +1,105 @@
+# Checks every push and pull request: type check, build, the tests of the
+# extension host code that runs without VS Code (node:test) and of the Python
+# runner (pytest), and what the .vsix would contain. The release workflow calls
+# this one first, so nothing is packaged that fails here.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows as well: encodings, line endings and paths differ there, and
+        # it is where the extension is developed.
+        os: [ubuntu-latest, windows-latest]
+        # The oldest supported interpreter and the newest one.
+        python: ['3.10', '3.x']
+    steps:
+      # The sample files are compared byte for byte with what the serializers
+      # write, which is LF on every platform.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: python/tests/requirements.txt
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run check-types
+
+      - name: Build
+        run: npm run compile
+
+      # The webview scripts are not bundled, so nothing else parses them.
+      - name: Syntax of the webview scripts
+        shell: bash
+        run: |
+          for script in media/*.js; do
+            node --check "$script"
+          done
+
+      - name: Tests of the extension host
+        run: npm test
+
+      - name: Install the Python packages of the runner
+        run: python -m pip install -r python/tests/requirements.txt
+
+      - name: Syntax of the Python runtime
+        shell: bash
+        run: python -m py_compile python/*.py
+
+      - name: Tests of the Python runner
+        run: npm run test:py
+
+  package:
+    name: Contents of the .vsix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Sources, samples, tests and build leftovers do not belong in the package.
+      - name: Check what would be packaged
+        run: |
+          npx vsce ls > files.txt
+          if grep -E '^(src|samples|out|\.claude|\.github|python/tests)/' files.txt; then
+            echo "The package would contain files that must stay out of it." >&2
+            exit 1
+          fi
+          grep -qx 'dist/extension.js' files.txt
+          grep -qx 'python/generate.py' files.txt

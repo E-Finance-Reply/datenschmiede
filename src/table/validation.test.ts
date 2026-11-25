@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { validateTable } from './validation';
+import { Column, Table, createEmptyTable } from './model';
+import { BUILTIN_GENERATORS } from '../generator/builtins';
+import type { KnownLookupRef, KnownTableRef } from '../generator/types';
+
+/** A column with the given overrides; without a generator unless one is passed. */
+function column(overrides: Partial<Column>): Column {
+	return {
+		name: 'col',
+		type: 'string',
+		pk: false,
+		fk: false,
+		fkTable: '',
+		fkColumn: '',
+		description: '',
+		hidden: false,
+		generator: { id: 'default', params: {} },
+		...overrides,
+	};
+}
+
+function tableWith(columns: Column[]): Table {
+	return { ...createEmptyTable('orders'), schema: 'shop', columns };
+}
+
+const KNOWN_TABLES: KnownTableRef[] = [
+	{ label: 'shop.orders', columns: ['id', 'customer_id'] },
+	{ label: 'shop.customers', columns: ['id', 'name'] },
+];
+const KNOWN_LOOKUPS: KnownLookupRef[] = [{ name: 'countries', columns: ['code', 'currency'] }];
+
+/** The issue kinds the validation reports for one table, in order. */
+function kinds(table: Table): string[] {
+	return validateTable(table, KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS).map((issue) => issue.kind);
+}
+
+test('a table with default generators has no issues', () => {
+	assert.deepEqual(kinds(tableWith([column({ name: 'id', type: 'integer', pk: true })])), []);
+});
+
+const FK_CASES: [name: string, overrides: Partial<Column>, expected: string[]][] = [
+	['a valid foreign key', { fkTable: 'shop.customers', fkColumn: 'id' }, []],
+	['a foreign key without a table', { fkTable: '', fkColumn: '' }, ['fk-missing-table', 'fk-missing-column']],
+	['a foreign key to an unknown table', { fkTable: 'shop.gone', fkColumn: 'id' }, ['fk-table-not-found']],
+	['a foreign key to an unknown column', { fkTable: 'shop.customers', fkColumn: 'gone' }, ['fk-column-not-found']],
+];
+
+for (const [name, overrides, expected] of FK_CASES) {
+	test(`${name} reports ${JSON.stringify(expected)}`, () => {
+		const fk = column({ name: 'customer_id', fk: true, generator: { id: 'foreign-key', params: {} }, ...overrides });
+		assert.deepEqual(kinds(tableWith([fk])), expected);
+	});
+}
+
+test('a column without a generator is reported, a foreign key column is not', () => {
+	const plain = column({ name: 'a', generator: undefined });
+	const fk = column({ name: 'b', fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: undefined });
+	assert.deepEqual(kinds(tableWith([plain, fk])), ['gen-missing']);
+});
+
+test('an unknown generator is reported', () => {
+	assert.deepEqual(kinds(tableWith([column({ generator: { id: 'custom:gone', params: {} } })])), ['gen-not-found']);
+});
+
+const GENERATOR_CASES: [name: string, id: string, params: Record<string, string>, expected: string[]][] = [
+	['random-int with both bounds', 'random-int', { min: '1', max: '10' }, []],
+	['random-int without max', 'random-int', { min: '1' }, ['gen-param-missing']],
+	['random-int with text', 'random-int', { min: 'a', max: '10' }, ['gen-param-invalid']],
+	['random-int with min above max', 'random-int', { min: '10', max: '1' }, ['gen-param-invalid']],
+	['random-int with a column placeholder', 'random-int', { min: '1', max: '{limit}' }, []],
+	['random-int with an unknown placeholder', 'random-int', { min: '1', max: '{gone}' }, ['gen-own-column-not-found']],
+	['lookup with list and column', 'lookup', { list: 'countries', column: 'code' }, []],
+	['lookup with an unknown list', 'lookup', { list: 'gone', column: 'code' }, ['gen-lookup-not-found']],
+	['lookup with an unknown column', 'lookup', { list: 'countries', column: 'gone' }, ['gen-lookup-column-not-found']],
+];
+
+for (const [name, id, params, expected] of GENERATOR_CASES) {
+	test(`${name} reports ${JSON.stringify(expected)}`, () => {
+		const table = tableWith([column({ name: 'limit', type: 'integer' }), column({ name: 'value', generator: { id, params } })]);
+		assert.deepEqual(kinds(table), expected);
+	});
+}
+
+test('a JSON structure leaf mapped to a missing column is reported', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'json';
+	table.output.json.nodes = [
+		{ name: 'Id', kind: 'value', valueType: 'auto', sourceKind: 'column', source: 'id', children: [] },
+		{ name: 'Gone', kind: 'value', valueType: 'auto', sourceKind: 'column', source: 'gone', children: [] },
+		{ name: '', kind: 'value', valueType: 'auto', sourceKind: 'constant', source: 'EUR', children: [] },
+	];
+	assert.deepEqual(kinds(table), ['output-mapping-column-not-found', 'output-node-unnamed']);
+});
+
+test('a fixed-length field needs a width and an existing column', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'fixed';
+	table.output.fixed.fields = [
+		{ column: 'id', width: 10, align: 'left', pad: ' ' },
+		{ column: 'gone', width: 0, align: 'left', pad: ' ' },
+	];
+	assert.deepEqual(kinds(table), ['output-field-width', 'output-field-column-not-found']);
+});

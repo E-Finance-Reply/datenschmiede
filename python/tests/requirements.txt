@@ -1,0 +1,9 @@
+# What the tests of the Python runner need: the runner's own packages, the
+# optional ones (so that their code paths are tested too) and pytest.
+numpy
+pandas
+faker
+openpyxl
+duckdb
+pyarrow
+pytest

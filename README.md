@@ -740,9 +740,21 @@ nicht auseinanderhalten.
 npm install
 npm run watch          # esbuild im Watch-Modus
 npm run check-types    # TypeScript-Typprüfung
+npm test               # Tests des Extension-Hosts (node:test)
+npm run test:py        # Tests des Python-Läufers (pytest)
 npm run package        # Produktions-Build (dist/extension.js)
 npm run vsix           # .vsix-Paket (ruft Typprüfung und Produktions-Build auf)
 ```
+
+Die Tests des Extension-Hosts liegen als `<name>.test.ts` neben dem Code, den
+sie prüfen, und decken alles ab, was ohne VS Code läuft (Lesen und Schreiben
+der Dateiformate, Validierung, Generator-Definitionen); jede Datei unter
+`samples/` muss dabei Lesen und Schreiben unverändert überstehen. Die Tests des
+Läufers liegen unter [`python/tests/`](python/tests/) und brauchen die Pakete
+aus [`python/tests/requirements.txt`](python/tests/requirements.txt). Beide
+laufen bei jedem Push und Pull Request im Workflow
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml), auf Linux und Windows
+und mit Python 3.10 sowie der neuesten Version.
 
 Anschließend in VS Code mit **F5** starten („Extension ausführen“) — öffnet
 ein Extension Development Host-Fenster. Da die Extension `ms-python.python`
@@ -762,9 +774,10 @@ git tag v0.11.1        # muss zur Version in package.json passen
 git push origin v0.11.1
 ```
 
-Der Workflow baut die `.vsix`, hängt sie an ein neues GitHub-Release und
-übernimmt den passenden CHANGELOG-Abschnitt als Beschreibung. Passt der Tag
-nicht zur Version in `package.json`, bricht er ab.
+Der Workflow lässt zuerst Typprüfung, Build und alle Tests laufen, baut dann
+die `.vsix`, hängt sie an ein neues GitHub-Release und übernimmt den passenden
+CHANGELOG-Abschnitt als Beschreibung. Passt der Tag nicht zur Version in
+`package.json`, bricht er ab.
 
 Alternativ über die Weboberfläche: **Releases → Draft a new release → Choose
 a tag**, dort den neuen Tag eintippen (**Create new tag: … on publish**) und

@@ -3,6 +3,9 @@
 .github/**
 .claude/**
 src/**
+out/**
+python/tests/**
+**/.pytest_cache/**
 samples/**
 esbuild.js
 tsconfig.json

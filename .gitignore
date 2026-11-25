@@ -4,6 +4,7 @@ out/
 *.vsix
 .vscode-test/
 __pycache__/
+.pytest_cache/
 # Vom Build aus node_modules kopiert (siehe esbuild.js#copyCodicons)
 media/codicon.css
 media/codicon.ttf
