@@ -1,20 +1,18 @@
 import * as vscode from 'vscode';
 import { Table } from './model';
 import { parseTableText, serializeTable } from './toml';
-import { ParseError } from '../tomlUtil';
-import { fullDocumentRange, getNonce, openRelativeLink } from '../util';
+import { openRelativeLink } from '../util';
+import { editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getWebviewStrings } from './webviewStrings';
-import { TableOption, toTableOptions } from './repository';
+import { toTableOptions } from './repository';
 import { GeneratorBase } from '../generator/base';
 import { toGeneratorList } from '../generator/repository';
 import { toLookupRefs } from '../lookup/repository';
 import { FileGeneratorOption, toFileGeneratorOptions } from '../filegen/repository';
-import { GeneratorParameter, KnownLookupRef } from '../generator/types';
+import { GeneratorParameter, KnownLookupRef, KnownTableRef } from '../generator/types';
 import { isCustomGeneratorId } from '../generator/custom';
 import { runTablePreview } from './preview';
 import { WorkspaceIndex } from '../workspaceIndex';
-
-export type { TableOption } from './repository';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }
@@ -23,7 +21,6 @@ type WebviewToExtensionMessage =
 	// A relative file link in a description (see openRelativeLink in util.ts).
 	| { type: 'openRelative'; target: string }
 	| { type: 'columnWidths'; columnWidths: Record<string, number> };
-type ParsedDocument = { table: Table } | { error: unknown };
 
 /** Key of the grid column widths remembered per machine (across all .td files). */
 const COLUMN_WIDTHS_STATE_KEY = 'datenschmiede.columnWidths';
@@ -93,7 +90,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 	 * fast, synchronous validation on every keystroke (onDidChangeTextDocument)
 	 * requires, as re-reading all .td files there would be far too expensive.
 	 */
-	private cachedTableOptions: TableOption[] = [];
+	private cachedTableOptions: KnownTableRef[] = [];
 	/** Most recently determined generator list (built-in + `.tdgen` files), analogous to cachedTableOptions. */
 	private cachedGenerators: GeneratorBase[] = [];
 	/** Most recently determined lookup lists (.lkp), analogous to cachedTableOptions. */
@@ -235,7 +232,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 					}
 					webviewText = newText;
 					pendingSelfTexts.add(newText);
-					const applied = await this.applyText(document, newText);
+					const applied = await replaceDocumentText(document, newText);
 					if (!applied) {
 						// Nothing was written - go back to what is really in the file.
 						pendingSelfTexts.delete(newText);
@@ -269,26 +266,13 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 		});
 	}
 
-	/** Parses the document text, returning either the model or the raw parse error. */
-	private parseDocument(document: vscode.TextDocument): ParsedDocument {
+	/** Reads and parses the document; returns either the table model or a localized error message. */
+	private readState(document: vscode.TextDocument): { table: Table } | { parseError: string } {
 		try {
 			return { table: parseTableText(document.getText()) };
 		} catch (err) {
-			return { error: err };
+			return { parseError: formatParseError(err) };
 		}
-	}
-
-	/** Reads and parses the document; returns either the table model or a localized error message. */
-	private readState(document: vscode.TextDocument): { table: Table } | { parseError: string } {
-		const result = this.parseDocument(document);
-		if ('table' in result) {
-			return result;
-		}
-		const err = result.error;
-		if (err instanceof ParseError) {
-			return { parseError: this.formatParseError(err) };
-		}
-		return { parseError: String(err) };
 	}
 
 	/** Pulls the current index snapshot and keeps the three picker lists ready for the webviews. */
@@ -321,51 +305,8 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 		}
 	}
 
-	/** Localized "Line x, column y: message" text for a TOML parse error. */
-	private formatParseError(err: ParseError): string {
-		if (err.line !== undefined && err.column !== undefined) {
-			return vscode.l10n.t('Line {0}, column {1}: {2}', err.line, err.column, err.rawMessage);
-		}
-		return err.rawMessage;
-	}
-
-	/** Replaces the whole document with `newText` via a workspace edit (keeps undo working). */
-	private applyText(document: vscode.TextDocument, newText: string): Thenable<boolean> {
-		const edit = new vscode.WorkspaceEdit();
-		edit.replace(document.uri, fullDocumentRange(document), newText);
-		return vscode.workspace.applyEdit(edit);
-	}
-
-	/** Builds the webview HTML shell (CSP with a per-load nonce, stylesheets and the unbundled scripts). */
+	/** The webview HTML shell: CSP with a per-load nonce, stylesheets and the unbundled scripts (see editorHtml). */
 	private getHtml(webview: vscode.Webview): string {
-		const nonce = getNonce();
-		const mediaUri = (...segments: string[]) =>
-			webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', ...segments));
-
-		const commonScriptUri = mediaUri('common.js');
-		const scriptUri = mediaUri('table.js');
-		const styleUri = mediaUri('main.css');
-		const codiconCssUri = mediaUri('codicon.css');
-
-		const htmlLang = vscode.env.language.toLowerCase().startsWith('de') ? 'de' : 'en';
-
-		return /* html */ `<!DOCTYPE html>
-<html lang="${htmlLang}">
-<head>
-	<meta charset="UTF-8" />
-	<meta
-		http-equiv="Content-Security-Policy"
-		content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';"
-	/>
-	<link href="${styleUri}" rel="stylesheet" />
-	<link href="${codiconCssUri}" rel="stylesheet" />
-	<title>Table Editor</title>
-</head>
-<body>
-	<div id="app"></div>
-	<script nonce="${nonce}" src="${commonScriptUri}"></script>
-	<script nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+		return editorHtml(webview, this.context.extensionUri, { title: 'Table Editor', scripts: ['common.js', 'table.js'] });
 	}
 }

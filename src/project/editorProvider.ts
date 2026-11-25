@@ -5,8 +5,8 @@ import { Project, ProjectTable } from './model';
 import { buildProjectDiagram } from './diagram';
 import { getRunResult, onDidSaveRunResult, RunResult } from './runResults';
 import { parseProjectText, serializeProject } from './toml';
-import { ParseError } from '../tomlUtil';
-import { fullDocumentRange, getNonce, openRelativeLink } from '../util';
+import { openRelativeLink } from '../util';
+import { editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getProjectWebviewStrings } from './webviewStrings';
 import { tableLabel, computeRequiredClosure, buildRequiredEdges, closureOf, TableEntry } from '../table/repository';
 import { parseCardinality } from '../table/cardinality';
@@ -15,7 +15,7 @@ import { GeneratorBase } from '../generator/base';
 import { toGeneratorList } from '../generator/repository';
 import { WorkspaceIndex } from '../workspaceIndex';
 import { PythonLink } from './model';
-import { isTemporaryFormat, outputExtension } from '../table/model';
+import { Column, Table, isTemporaryFormat, outputExtension } from '../table/model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { FileGeneratorEntry, toFileGeneratorOptions } from '../filegen/repository';
 
@@ -33,7 +33,6 @@ type WebviewToExtensionMessage =
 	| { type: 'pickOutputFolder' }
 	| { type: 'pickRequirementsFile' }
 	| { type: 'columnWidths'; columnWidths: Record<string, number> };
-type ParsedDocument = { project: Project } | { error: unknown };
 
 /** Key of the per-machine column widths of the tables tab's picker tree (see table/editorProvider.ts for the table editor counterpart). */
 const COLUMN_WIDTHS_STATE_KEY = 'datenschmiede.projectColumnWidths';
@@ -184,6 +183,15 @@ function outputRowExtension(format: string, fileGenerators: FileGeneratorEntry[]
 	return extension ? `.${extension}` : '';
 }
 
+/**
+ * The first FK column that points at another table — the one whose cardinality
+ * decides how many records the table gets (the same rule as the run's driving FK
+ * column, see project/run.ts).
+ */
+function outgoingFkColumn(table: Table, ownLabel: string): Column | undefined {
+	return table.columns.find((column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== ownLabel);
+}
+
 /** Builds the overview tab's output files list (one row per selected table). */
 function buildOutputFiles(
 	project: Project,
@@ -218,10 +226,7 @@ function buildOutputFiles(
 			return undefined;
 		}
 		const label = tableLabel(entry.table, entry.relativePath);
-		const outgoing = entry.table.columns.find(
-			(column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== label,
-		);
-		return outgoing?.fkTable.trim();
+		return outgoingFkColumn(entry.table, label)?.fkTable.trim();
 	}
 
 	/**
@@ -405,7 +410,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			}
 			lastQueuedText = newText;
 			selfEditsPending++;
-			const applied = await this.applyText(document, newText);
+			const applied = await replaceDocumentText(document, newText);
 			if (!applied) {
 				selfEditsPending = Math.max(0, selfEditsPending - 1);
 				lastQueuedText = null;
@@ -502,7 +507,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 					// Triggers an updated display through the regular
 					// onDidChangeTextDocument -> postState() path (including a freshly
 					// resolved pythonStatus) — no dedicated reply message needed.
-					await this.applyText(document, serializeProject({ ...current.project, python: link }));
+					await replaceDocumentText(document, serializeProject({ ...current.project, python: link }));
 					break;
 				}
 				case 'openTable': {
@@ -564,7 +569,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 							: picked[0].fsPath;
 					// Triggers an updated display through the regular
 					// onDidChangeTextDocument -> postState() path (as changePython does).
-					await this.applyText(document, serializeProject({ ...current.project, outputPath }));
+					await replaceDocumentText(document, serializeProject({ ...current.project, outputPath }));
 					break;
 				}
 				case 'pickRequirementsFile': {
@@ -592,7 +597,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 						relative && !relative.startsWith('..') && !path.isAbsolute(relative)
 							? relative.replace(/\\/g, '/')
 							: picked[0].fsPath;
-					await this.applyText(document, serializeProject({ ...current.project, requirements }));
+					await replaceDocumentText(document, serializeProject({ ...current.project, requirements }));
 					break;
 				}
 				case 'selectTables': {
@@ -668,7 +673,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			return false;
 		}
 
-		await this.applyText(document, serializeProject({ ...project, tables: remaining }));
+		await replaceDocumentText(document, serializeProject({ ...project, tables: remaining }));
 		return true;
 	}
 
@@ -704,7 +709,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		if (newText === document.getText()) {
 			return;
 		}
-		await this.applyText(document, newText);
+		await replaceDocumentText(document, newText);
 	}
 
 	/**
@@ -742,7 +747,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		if (newText === document.getText()) {
 			return;
 		}
-		await this.applyText(document, newText);
+		await replaceDocumentText(document, newText);
 	}
 
 	/** Asks for a Python interpreter if the project has none linked yet (see project/python.ts#ensurePythonLinked). */
@@ -752,44 +757,20 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			if (!('project' in current)) {
 				return;
 			}
-			await this.applyText(document, serializeProject({ ...current.project, python: link }));
+			await replaceDocumentText(document, serializeProject({ ...current.project, python: link }));
 		});
-	}
-
-	private parseDocument(document: vscode.TextDocument): ParsedDocument {
-		try {
-			return { project: parseProjectText(document.getText()) };
-		} catch (err) {
-			return { error: err };
-		}
 	}
 
 	/** Reads and parses the document; returns either the project model or a localized error message. */
 	private readState(document: vscode.TextDocument): { project: Project } | { parseError: string } {
-		const result = this.parseDocument(document);
-		if ('project' in result) {
-			return result;
+		try {
+			return { project: parseProjectText(document.getText()) };
+		} catch (err) {
+			return { parseError: formatParseError(err) };
 		}
-		const err = result.error;
-		if (err instanceof ParseError) {
-			return { parseError: this.formatParseError(err) };
-		}
-		return { parseError: String(err) };
 	}
 
-	private formatParseError(err: ParseError): string {
-		if (err.line !== undefined && err.column !== undefined) {
-			return vscode.l10n.t('Line {0}, column {1}: {2}', err.line, err.column, err.rawMessage);
-		}
-		return err.rawMessage;
-	}
-
-	private applyText(document: vscode.TextDocument, newText: string): Thenable<boolean> {
-		const edit = new vscode.WorkspaceEdit();
-		edit.replace(document.uri, fullDocumentRange(document), newText);
-		return vscode.workspace.applyEdit(edit);
-	}
-
+	/** Pulls the current index snapshot into the caches the tables tab and the overview are built from. */
 	private async refreshEntriesCache(): Promise<TableEntry[]> {
 		const snapshot = await this.index.snapshot();
 		this.cachedEntries = snapshot.tables;
@@ -826,38 +807,17 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		}
 	}
 
+	/**
+	 * The webview HTML shell: CSP with a per-load nonce, stylesheets and the
+	 * unbundled scripts (see editorHtml) — with images allowed, for the icons of
+	 * the tables tab.
+	 */
 	private getHtml(webview: vscode.Webview): string {
-		const nonce = getNonce();
-		const mediaUri = (...segments: string[]) =>
-			webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', ...segments));
-
-		const commonScriptUri = mediaUri('common.js');
-		const diagramScriptUri = mediaUri('diagram.js');
-		const scriptUri = mediaUri('project.js');
-		const styleUri = mediaUri('main.css');
-		const codiconCssUri = mediaUri('codicon.css');
-
-		const htmlLang = vscode.env.language.toLowerCase().startsWith('de') ? 'de' : 'en';
-
-		return /* html */ `<!DOCTYPE html>
-<html lang="${htmlLang}">
-<head>
-	<meta charset="UTF-8" />
-	<meta
-		http-equiv="Content-Security-Policy"
-		content="default-src 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';"
-	/>
-	<link href="${styleUri}" rel="stylesheet" />
-	<link href="${codiconCssUri}" rel="stylesheet" />
-	<title>Project Editor</title>
-</head>
-<body>
-	<div id="app"></div>
-	<script nonce="${nonce}" src="${commonScriptUri}"></script>
-	<script nonce="${nonce}" src="${diagramScriptUri}"></script>
-	<script nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+		return editorHtml(webview, this.context.extensionUri, {
+			title: 'Project Editor',
+			scripts: ['common.js', 'diagram.js', 'project.js'],
+			images: true,
+		});
 	}
 }
 
@@ -885,9 +845,7 @@ export function buildTableRows(project: Project, entries: TableEntry[]): Project
 		}
 
 		const label = tableLabel(entry.table, entry.relativePath);
-		const outgoing = entry.table.columns.find(
-			(column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== label,
-		);
+		const outgoing = outgoingFkColumn(entry.table, label);
 		const lookupDriven = entry.table.drivingLookup.trim() !== '';
 		// A table led by a lookup list has neither a fixed count nor a
 		// cardinality — the list length decides (see Table.drivingLookup).
@@ -952,9 +910,7 @@ function buildPickerTree(project: Project, entries: TableEntry[], generators: Ge
 
 		const checked = explicit.has(entry.relativePath) || required.has(entry.relativePath);
 		const label = tableLabel(entry.table, entry.relativePath);
-		const outgoing = entry.table.columns.find(
-			(column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== label,
-		);
+		const outgoing = outgoingFkColumn(entry.table, label);
 		// A leading lookup list wins over an outgoing FK: the list length is the
 		// record count, so the table is neither primary nor referenced here (the
 		// same rule as in buildTableRows and in the run, see project/run.ts).

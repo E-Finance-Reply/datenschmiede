@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { Project } from './model';
 import { parseProjectText, serializeProject } from './toml';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
-import { fullDocumentRange } from '../util';
+import { replaceDocumentText } from '../editorWebview';
 import { parseCardinality } from '../table/cardinality';
 import { Table } from '../table/model';
 import { TableEntry, generatorsById, listTables, readFileText, tableLabel } from '../table/repository';
@@ -236,9 +236,7 @@ async function linkInterpreterForRun(uri: vscode.Uri, project: Project): Promise
 	// overwritten behind its back.
 	const updated: Project = { ...project, python: link };
 	const document = await vscode.workspace.openTextDocument(uri);
-	const edit = new vscode.WorkspaceEdit();
-	edit.replace(document.uri, fullDocumentRange(document), serializeProject(updated));
-	await vscode.workspace.applyEdit(edit);
+	await replaceDocumentText(document, serializeProject(updated));
 	return updated;
 }
 

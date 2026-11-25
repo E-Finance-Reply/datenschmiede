@@ -57,9 +57,13 @@ export interface GeneratorConfig {
 /** Prefix of the `id` of custom generators (`custom:<name>`, see generator/custom.ts). */
 export const CUSTOM_GENERATOR_PREFIX = 'custom:';
 
-/** A table of the workspace, used to cross-check references (counterpart to KnownTable in table/validation.ts). */
+/**
+ * A table of the workspace as others may reference it — the target of a foreign
+ * key or of a generator parameter of type `table`, and an entry of the table
+ * editor's pickers.
+ */
 export interface KnownTableRef {
-	/** Logical identity (`schema.name`), as stored in parameters of type `table`. */
+	/** Logical identity (`schema.name`, or the file path as a fallback when no name is set), as stored in `fk_table`. */
 	label: string;
 	columns: string[];
 }

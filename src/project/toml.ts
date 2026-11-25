@@ -1,23 +1,13 @@
-import { parse, TomlError } from 'smol-toml';
-import { Project, ProjectTable, PythonLink } from './model';
-import { ParseError, tomlString } from '../tomlUtil';
+import { Project, ProjectTable, PythonLink, createEmptyProject } from './model';
+import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .tdproject file into our project model. */
 export function parseProjectText(text: string): Project {
 	if (!text.trim()) {
-		return { name: '', description: '', python: null, outputPath: '', requirements: '', tables: [] };
+		return createEmptyProject();
 	}
 
-	let data: Record<string, unknown>;
-	try {
-		data = parse(text);
-	} catch (err) {
-		if (err instanceof TomlError) {
-			throw new ParseError(err.message, { line: err.line, column: err.column });
-		}
-		throw new ParseError(err instanceof Error ? err.message : String(err));
-	}
-
+	const data = parseToml(text);
 	const pythonPath = toStr(data.python_path);
 	const python: PythonLink | null = pythonPath ? { path: pythonPath, id: toStr(data.python_id) || undefined } : null;
 
@@ -42,7 +32,7 @@ export function parseProjectText(text: string): Project {
 
 /** Reads one `[[tables]]` block; returns `null` for entries without a usable path. */
 function toProjectTable(raw: unknown): ProjectTable | null {
-	const t = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+	const t = subTable(raw);
 	const path = toStr(t.path);
 	if (!path) {
 		// An entry without a path cannot point at a table -> skip it instead of
@@ -61,11 +51,6 @@ function toProjectTable(raw: unknown): ProjectTable | null {
 		records = t.records.trim();
 	}
 	return records !== undefined ? { path, records } : { path };
-}
-
-/** Coerces an unknown TOML value to a string, treating anything else as empty. */
-function toStr(value: unknown): string {
-	return typeof value === 'string' ? value : '';
 }
 
 /** Line position of a `[[tables]]` block in the raw text, used for diagnostics. */

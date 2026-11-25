@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { pickPythonInterpreter } from '../python';
 import { parseProjectText, serializeProject } from '../toml';
 import { ProjectEditorProvider } from '../editorProvider';
-import { fullDocumentRange } from '../../util';
+import { replaceDocumentText } from '../../editorWebview';
 
 /**
  * "Select Python Interpreter…" command: the same as the "Change…" button on the
@@ -33,9 +33,7 @@ export async function selectPythonInterpreterCommand(): Promise<void> {
 		return;
 	}
 
-	const edit = new vscode.WorkspaceEdit();
-	edit.replace(document.uri, fullDocumentRange(document), serializeProject({ ...project, python: link }));
-	await vscode.workspace.applyEdit(edit);
+	await replaceDocumentText(document, serializeProject({ ...project, python: link }));
 }
 
 /**

@@ -1,7 +1,6 @@
-import { parse, TomlError } from 'smol-toml';
 import { GeneratorFile, createEmptyGeneratorFile } from './model';
 import { GeneratorParameter, PARAMETER_TYPES } from './types';
-import { ParseError, tomlString } from '../tomlUtil';
+import { ensureMultiline, parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .tdgen file into our generator model. */
 export function parseGeneratorText(text: string): GeneratorFile {
@@ -9,20 +8,11 @@ export function parseGeneratorText(text: string): GeneratorFile {
 		return createEmptyGeneratorFile();
 	}
 
-	let data: Record<string, unknown>;
-	try {
-		data = parse(text);
-	} catch (err) {
-		if (err instanceof TomlError) {
-			throw new ParseError(err.message, { line: err.line, column: err.column });
-		}
-		throw new ParseError(err instanceof Error ? err.message : String(err));
-	}
-
+	const data = parseToml(text);
 	const rawParameters = Array.isArray(data.parameters) ? data.parameters : [];
 	const parameters: GeneratorParameter[] = rawParameters.map((raw) => toParameter(raw));
 
-	const code = (data.code && typeof data.code === 'object' ? data.code : {}) as Record<string, unknown>;
+	const code = subTable(data.code);
 
 	return {
 		name: toStr(data.name),
@@ -41,7 +31,7 @@ export function parseGeneratorText(text: string): GeneratorFile {
 
 /** Reads one `[[parameters]]` block; unknown or missing values fall back to defaults. */
 function toParameter(raw: unknown): GeneratorParameter {
-	const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+	const p = subTable(raw);
 	const type = toStr(p.type);
 	const parameter: GeneratorParameter = {
 		name: toStr(p.name),
@@ -60,11 +50,6 @@ function toParameter(raw: unknown): GeneratorParameter {
 		parameter.required = true;
 	}
 	return parameter;
-}
-
-/** Coerces an unknown TOML value to a string, treating anything else as empty. */
-function toStr(value: unknown): string {
-	return typeof value === 'string' ? value : '';
 }
 
 /** `true` when the parameter type is one of the known ones (see PARAMETER_TYPES). */
@@ -114,16 +99,6 @@ export function serializeGenerator(generator: GeneratorFile): string {
 
 	lines.push('');
 	return lines.join('\n');
-}
-
-/**
- * Forces the multi-line TOML string form for code bodies (even for a single
- * line), so the file stays readable as raw text and a save round-trip does not
- * flip between the single-line and multi-line forms.
- */
-function ensureMultiline(code: string): string {
-	const text = code ?? '';
-	return text.includes('\n') ? text : `${text}\n`;
 }
 
 /** Line position of a `[[parameters]]` block in the raw text, for diagnostics (counterpart to findColumnLineInfo in table/toml.ts). */

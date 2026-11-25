@@ -1,9 +1,11 @@
 /**
- * Generic, format-agnostic TOML building blocks — shared by table/toml.ts (.td)
- * and project/toml.ts (.tdproject). Deliberately kept separate from both so
- * that a genuinely shared piece such as `ParseError` is not "hidden" inside one
- * of the two file-format-specific modules.
+ * Generic, format-agnostic TOML building blocks — shared by the four `toml.ts`
+ * modules (.td, .tdproject, .tdgen, .filegen). Deliberately kept separate from
+ * them so that a genuinely shared piece such as `ParseError` is not "hidden"
+ * inside one of the file-format-specific modules.
  */
+
+import { parse, TomlError } from 'smol-toml';
 
 /**
  * Thrown when the TOML text of a .td/.tdproject file cannot be parsed (for
@@ -27,6 +29,38 @@ export class ParseError extends Error {
 		this.line = position?.line;
 		this.column = position?.column;
 	}
+}
+
+/** Parses TOML text into its raw top-level table; a syntax error becomes a {@link ParseError} with its position. */
+export function parseToml(text: string): Record<string, unknown> {
+	try {
+		return parse(text);
+	} catch (err) {
+		if (err instanceof TomlError) {
+			throw new ParseError(err.message, { line: err.line, column: err.column });
+		}
+		throw new ParseError(err instanceof Error ? err.message : String(err));
+	}
+}
+
+/** Coerces an unknown TOML value to a string, treating anything else as empty. */
+export function toStr(value: unknown): string {
+	return typeof value === 'string' ? value : '';
+}
+
+/** Reads a nested TOML table, treating anything else as empty. */
+export function subTable(value: unknown): Record<string, unknown> {
+	return (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+}
+
+/**
+ * Forces the multi-line TOML string form for code bodies (even for a single
+ * line), so the file stays readable as raw text and a save round-trip does not
+ * flip between the single-line and multi-line forms.
+ */
+export function ensureMultiline(code: string): string {
+	const text = code ?? '';
+	return text.includes('\n') ? text : `${text}\n`;
 }
 
 /** Formats a JS string as a TOML string (single-line or multi-line). */

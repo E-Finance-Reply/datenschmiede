@@ -1,4 +1,3 @@
-import { parse, TomlError } from 'smol-toml';
 import {
 	Column,
 	CsvOptions,
@@ -17,31 +16,23 @@ import {
 	Table,
 	XlsxOptions,
 	XmlOptions,
+	createEmptyTable,
 	createDefaultFixedOptions,
 	createDefaultJsonOptions,
 	createDefaultOutput,
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
 } from './model';
-import { ParseError, tomlString } from '../tomlUtil';
+import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 import { encodeGeneratorConfigLines, parseGeneratorConfig } from '../generator/configToml';
 
 /** Parses the TOML text of a .td file into our table model. */
 export function parseTableText(text: string): Table {
 	if (!text.trim()) {
-		return { schema: '', name: '', description: '', drivingLookup: '', columns: [], output: createDefaultOutput() };
+		return createEmptyTable();
 	}
 
-	let data: Record<string, unknown>;
-	try {
-		data = parse(text);
-	} catch (err) {
-		if (err instanceof TomlError) {
-			throw new ParseError(err.message, { line: err.line, column: err.column });
-		}
-		throw new ParseError(err instanceof Error ? err.message : String(err));
-	}
-
+	const data = parseToml(text);
 	const rawColumns = Array.isArray(data.columns) ? data.columns : [];
 	const columns: Column[] = rawColumns.map((raw) => toColumn(raw));
 
@@ -57,7 +48,7 @@ export function parseTableText(text: string): Table {
 
 /** Reads one `[[columns]]` block; unknown or missing values fall back to defaults. */
 function toColumn(raw: unknown): Column {
-	const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+	const c = subTable(raw);
 	const column: Column = {
 		name: toStr(c.name),
 		type: toStr(c.type) || 'string',
@@ -80,27 +71,28 @@ function toColumn(raw: unknown): Column {
 /** Reads the `[output]` block (missing values fall back to the defaults, see createDefaultOutput). */
 function toOutput(raw: unknown): OutputConfig {
 	const output = createDefaultOutput();
-	const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+	const o = subTable(raw);
 	output.fileName = toStr(o.file_name);
 	output.format = toStr(o.format) || 'csv';
-
-	const csv = subTable(o.csv);
-	const defaults = output.csv;
-	output.csv = {
-		delimiter: toStr(csv.delimiter) || defaults.delimiter,
-		quoteAll: typeof csv.quote_all === 'boolean' ? csv.quote_all : defaults.quoteAll,
-		decimal: toStr(csv.decimal) || defaults.decimal,
-		dateFormat: toStr(csv.date_format) || defaults.dateFormat,
-		datetimeFormat: toStr(csv.datetime_format) || defaults.datetimeFormat,
-		includeHeader: typeof csv.include_header === 'boolean' ? csv.include_header : defaults.includeHeader,
-		encoding: toStr(csv.encoding) || defaults.encoding,
-	};
-
+	output.csv = toCsv(subTable(o.csv), output.csv);
 	output.xlsx = toXlsx(subTable(o.xlsx));
 	output.json = toJson(subTable(o.json));
 	output.xml = toXml(subTable(o.xml));
 	output.fixed = toFixed(subTable(o.fixed));
 	return output;
+}
+
+/** Reads the `[output.csv]` block. */
+function toCsv(raw: Record<string, unknown>, defaults: CsvOptions): CsvOptions {
+	return {
+		delimiter: toStr(raw.delimiter) || defaults.delimiter,
+		quoteAll: toBool(raw.quote_all, defaults.quoteAll),
+		decimal: toStr(raw.decimal) || defaults.decimal,
+		dateFormat: toStr(raw.date_format) || defaults.dateFormat,
+		datetimeFormat: toStr(raw.datetime_format) || defaults.datetimeFormat,
+		includeHeader: toBool(raw.include_header, defaults.includeHeader),
+		encoding: toStr(raw.encoding) || defaults.encoding,
+	};
 }
 
 /** Reads the `[output.fixed]` block including its `[[output.fixed.fields]]` layout. */
@@ -231,11 +223,6 @@ function toStructureNodes(raw: unknown): StructureNode[] {
 	return roots;
 }
 
-/** Coerces an unknown TOML value to a string, treating anything else as empty. */
-function toStr(value: unknown): string {
-	return typeof value === 'string' ? value : '';
-}
-
 /** Coerces an unknown TOML value to a boolean, falling back to `fallback`. */
 function toBool(value: unknown, fallback: boolean): boolean {
 	return typeof value === 'boolean' ? value : fallback;
@@ -250,11 +237,6 @@ function toInt(value: unknown, fallback: number): number {
 		return Math.max(0, Number(value));
 	}
 	return fallback;
-}
-
-/** Reads a nested TOML table, treating anything else as empty. */
-function subTable(value: unknown): Record<string, unknown> {
-	return (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 }
 
 /**

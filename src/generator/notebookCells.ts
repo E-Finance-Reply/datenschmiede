@@ -30,6 +30,14 @@ import {
 } from './model';
 import { GeneratorParameter, PARAMETER_TYPES } from './types';
 import { parseReturnLiteral } from './pyliteral';
+import {
+	extraCellText,
+	extractMethodBody,
+	headerCellText,
+	indentBody,
+	readHeaderCell,
+	scratchWithExtras,
+} from '../notebookCells';
 
 /** What a notebook cell means to the serializer; stored in the cell metadata. */
 export type CellRole =
@@ -92,50 +100,17 @@ const METHOD_SIGNATURES: Record<string, string> = {
 	validate: VALIDATE_SIGNATURE,
 };
 
-/** Indents a method body for display beneath its signature in the cell. */
-function indentBody(body: string): string {
-	return (body || 'pass')
-		.split('\n')
-		.map((line) => (line.trim() === '' ? line : `    ${line}`))
-		.join('\n');
-}
-
-/** Removes the indentation of a function body again (counterpart to indentBody). */
-function dedentBody(text: string): string {
-	return text
-		.split('\n')
-		.map((line) => (line.startsWith('    ') ? line.slice(4) : line.startsWith('\t') ? line.slice(1) : line))
-		.join('\n');
-}
+/** Where the body of each method cell lives in `GeneratorFile.code`. */
+const METHOD_CODE_KEYS = {
+	generate: 'generate',
+	parse_params: 'parseParams',
+	display_value: 'displayValue',
+	validate: 'validate',
+} as const;
 
 /** Builds the complete function cell (signature + indented body). */
 function methodCellText(role: string, body: string): string {
 	return `${METHOD_SIGNATURES[role]}\n${indentBody(body)}`;
-}
-
-/**
- * Extracts the body from a function cell: if the cell starts with
- * `def <name>(`, everything after it counts (dedented) as the body; otherwise
- * the whole cell is the body (the canonical signature is restored the next time
- * the file is opened).
- */
-function extractBody(role: string, cellText: string): string {
-	const lines = cellText.split('\n');
-	let firstIndex = 0;
-	while (firstIndex < lines.length && lines[firstIndex].trim() === '') {
-		firstIndex++;
-	}
-	const name = role === 'parameters' ? 'parameters' : role;
-	const normalize = (body: string) => {
-		const trimmed = body.replace(/\s+$/, '');
-		// Empty cells are rendered as `pass` (indentBody) — normalize them back
-		// to empty when reading, so the file stays stable.
-		return trimmed.trim() === 'pass' ? '' : trimmed;
-	};
-	if (firstIndex < lines.length && new RegExp(`^def\\s+${name}\\s*\\(`).test(lines[firstIndex].trim())) {
-		return normalize(dedentBody(lines.slice(firstIndex + 1).join('\n')));
-	}
-	return normalize(cellText);
 }
 
 /** Formats a JS string as a Python string literal (JSON escapes are Python-compatible). */
@@ -235,10 +210,7 @@ export function fileToCells(file: GeneratorFile, locale: 'de' | 'en' = 'en'): Ce
 	const doc = (key: string) =>
 		cells.push({ kind: 'markdown', language: 'markdown', value: `<small>${CELL_DOCS[key][locale]}</small>`, role: 'doc' });
 
-	const header = file.description.trim()
-		? `# ${file.name.trim()}\n\n${file.description.trim()}`
-		: `# ${file.name.trim()}`;
-	cells.push({ kind: 'markdown', language: 'markdown', value: header, role: 'header' });
+	cells.push({ kind: 'markdown', language: 'markdown', value: headerCellText(file.name, file.description), role: 'header' });
 
 	doc('parameters');
 	const parametersBody = file.code.parameters.trim()
@@ -250,24 +222,10 @@ export function fileToCells(file: GeneratorFile, locale: 'de' | 'en' = 'en'): Ce
 	const scratch = file.code.scratch.trim() ? file.code.scratch : defaultScratch(file.parameters);
 	cells.push({ kind: 'code', language: 'python', value: scratch, role: 'scratch' });
 
-	doc('generate');
-	cells.push({ kind: 'code', language: 'python', value: methodCellText('generate', file.code.generate), role: 'generate' });
-	doc('parse_params');
-	cells.push({
-		kind: 'code',
-		language: 'python',
-		value: methodCellText('parse_params', file.code.parseParams),
-		role: 'parse_params',
-	});
-	doc('display_value');
-	cells.push({
-		kind: 'code',
-		language: 'python',
-		value: methodCellText('display_value', file.code.displayValue),
-		role: 'display_value',
-	});
-	doc('validate');
-	cells.push({ kind: 'code', language: 'python', value: methodCellText('validate', file.code.validate), role: 'validate' });
+	for (const role of ['generate', 'parse_params', 'display_value', 'validate'] as const) {
+		doc(role);
+		cells.push({ kind: 'code', language: 'python', value: methodCellText(role, file.code[METHOD_CODE_KEYS[role]]), role });
+	}
 
 	return cells;
 }
@@ -297,23 +255,13 @@ export function cellsToFile(cells: CellSpec[], previous: GeneratorFile): Generat
 				// (edits to them deliberately do not reach the file).
 				break;
 			case 'header': {
-				const lines = cell.value.split('\n');
-				const headingIndex = lines.findIndex((line) => line.trim().startsWith('# '));
-				if (headingIndex >= 0) {
-					file.name = lines[headingIndex].trim().replace(/^#\s+/, '').trim();
-					file.description = lines
-						.slice(headingIndex + 1)
-						.join('\n')
-						.trim();
-				} else {
-					// Without a heading the previous name is kept (the background
-					// validation reports a missing name anyway).
-					file.description = cell.value.trim();
-				}
+				const header = readHeaderCell(cell.value);
+				file.name = header.name ?? file.name;
+				file.description = header.description;
 				break;
 			}
 			case 'parameters': {
-				file.code.parameters = extractBody('parameters', cell.value);
+				file.code.parameters = extractMethodBody('parameters', cell.value);
 				const parsed = parametersFromBody(file.code.parameters);
 				if (parsed !== null) {
 					file.parameters = parsed;
@@ -327,22 +275,12 @@ export function cellsToFile(cells: CellSpec[], previous: GeneratorFile): Generat
 			case 'generate':
 			case 'parse_params':
 			case 'display_value':
-			case 'validate': {
-				const body = extractBody(cell.role, cell.value);
-				if (cell.role === 'generate') {
-					file.code.generate = body;
-				} else if (cell.role === 'parse_params') {
-					file.code.parseParams = body;
-				} else if (cell.role === 'display_value') {
-					file.code.displayValue = body;
-				} else {
-					file.code.validate = body;
-				}
+			case 'validate':
+				file.code[METHOD_CODE_KEYS[cell.role]] = extractMethodBody(cell.role, cell.value);
 				break;
-			}
 			default:
 				if (cell.value.trim()) {
-					extras.push(cell.kind === 'markdown' ? cell.value.replace(/^/gm, '# ') : cell.value);
+					extras.push(extraCellText(cell.kind, cell.value));
 				}
 				break;
 		}
@@ -350,10 +288,7 @@ export function cellsToFile(cells: CellSpec[], previous: GeneratorFile): Generat
 
 	// If the scratch cell was deleted, its previous content is preserved (as
 	// with the method cells: deleting does not take effect permanently).
-	const scratchBase = sawScratch ? scratch : previous.code.scratch;
-	file.code.scratch = [scratchBase, ...extras.map((extra) => `# --- zusätzliche Zelle ---\n${extra}`)]
-		.filter((part) => part.trim())
-		.join('\n\n');
+	file.code.scratch = scratchWithExtras(sawScratch ? scratch : previous.code.scratch, extras);
 
 	return file;
 }

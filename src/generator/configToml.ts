@@ -21,6 +21,7 @@
 import { GeneratorBase } from './base';
 import { findBuiltinGenerator } from './builtins';
 import { GeneratorConfig } from './types';
+import { subTable } from '../tomlUtil';
 
 /** Generic fallback generator for unknown/unresolvable ids (lossless round-tripping). */
 class FallbackGenerator extends GeneratorBase {
@@ -46,10 +47,7 @@ export function parseGeneratorConfig(rawColumn: Record<string, unknown>): Genera
 	if (!id) {
 		return undefined;
 	}
-	const rawParams = (
-		rawColumn.generator_params && typeof rawColumn.generator_params === 'object' ? rawColumn.generator_params : {}
-	) as Record<string, unknown>;
-	return { id, params: resolveGeneratorForToml(id).parseParams(rawParams) };
+	return { id, params: resolveGeneratorForToml(id).parseParams(subTable(rawColumn.generator_params)) };
 }
 
 /**

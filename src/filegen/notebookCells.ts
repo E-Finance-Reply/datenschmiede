@@ -17,6 +17,14 @@
  */
 
 import { FILEGEN_STRUCTURES, FileGeneratorFile, FileGeneratorStructure, WRITE_SIGNATURE } from './model';
+import {
+	extraCellText,
+	extractMethodBody,
+	headerCellText,
+	indentBody,
+	readHeaderCell,
+	scratchWithExtras,
+} from '../notebookCells';
 
 /** What a notebook cell means to the serializer; stored in the cell metadata. */
 export type FileGenCellRole = 'header' | 'doc' | 'settings' | 'scratch' | 'write' | 'extra';
@@ -48,46 +56,6 @@ const CELL_DOCS: Record<string, { en: string; de: string }> = {
 		en: '*__write — required.__ Builds the file contents from the finished records and returns them as `str` (or `bytes`). Ready-made renderings: `ctx.as_csv(df)`, `ctx.as_json(df)`, `ctx.as_xml(df)`, `ctx.as_fixed(df)`, `ctx.as_excel(df)`. About the run: `ctx.table_name`, `ctx.schema`, `ctx.label`, `ctx.records`, `ctx.file_name`, `ctx.now`, `ctx.columns`, `ctx.log(...)`.*',
 	},
 };
-
-/** Indents a method body for display beneath its signature in the cell. */
-function indentBody(body: string): string {
-	return (body || 'pass')
-		.split('\n')
-		.map((line) => (line.trim() === '' ? line : `    ${line}`))
-		.join('\n');
-}
-
-/** Removes the indentation of a function body again (counterpart to indentBody). */
-function dedentBody(text: string): string {
-	return text
-		.split('\n')
-		.map((line) => (line.startsWith('    ') ? line.slice(4) : line.startsWith('\t') ? line.slice(1) : line))
-		.join('\n');
-}
-
-/**
- * Extracts the body from the write cell: if the cell starts with `def write(`,
- * everything after it counts (dedented) as the body; otherwise the whole cell
- * is the body (the canonical signature is restored the next time the file is
- * opened).
- */
-function extractWriteBody(cellText: string): string {
-	const lines = cellText.split('\n');
-	let firstIndex = 0;
-	while (firstIndex < lines.length && lines[firstIndex].trim() === '') {
-		firstIndex++;
-	}
-	const normalize = (body: string) => {
-		const trimmed = body.replace(/\s+$/, '');
-		// Empty cells are rendered as `pass` (indentBody) — normalize them back
-		// to empty when reading, so the file stays stable.
-		return trimmed.trim() === 'pass' ? '' : trimmed;
-	};
-	if (firstIndex < lines.length && /^def\s+write\s*\(/.test(lines[firstIndex].trim())) {
-		return normalize(dedentBody(lines.slice(firstIndex + 1).join('\n')));
-	}
-	return normalize(cellText);
-}
 
 /** The settings cell as Python assignments. */
 function settingsCellText(file: FileGeneratorFile): string {
@@ -130,10 +98,7 @@ export function fileGenToCells(file: FileGeneratorFile, locale: 'de' | 'en' = 'e
 			role: 'doc',
 		});
 
-	const header = file.description.trim()
-		? `# ${file.name.trim()}\n\n${file.description.trim()}`
-		: `# ${file.name.trim()}`;
-	cells.push({ kind: 'markdown', language: 'markdown', value: header, role: 'header' });
+	cells.push({ kind: 'markdown', language: 'markdown', value: headerCellText(file.name, file.description), role: 'header' });
 
 	doc('settings');
 	cells.push({ kind: 'code', language: 'python', value: settingsCellText(file), role: 'settings' });
@@ -176,19 +141,9 @@ export function cellsToFileGen(cells: FileGenCellSpec[], previous: FileGenerator
 				// Description cells are generated on open and not persisted.
 				break;
 			case 'header': {
-				const lines = cell.value.split('\n');
-				const headingIndex = lines.findIndex((line) => line.trim().startsWith('# '));
-				if (headingIndex >= 0) {
-					file.name = lines[headingIndex].trim().replace(/^#\s+/, '').trim();
-					file.description = lines
-						.slice(headingIndex + 1)
-						.join('\n')
-						.trim();
-				} else {
-					// Without a heading the previous name is kept (the background
-					// validation reports a missing name anyway).
-					file.description = cell.value.trim();
-				}
+				const header = readHeaderCell(cell.value);
+				file.name = header.name ?? file.name;
+				file.description = header.description;
 				break;
 			}
 			case 'settings':
@@ -199,11 +154,11 @@ export function cellsToFileGen(cells: FileGenCellSpec[], previous: FileGenerator
 				sawScratch = true;
 				break;
 			case 'write':
-				file.code.write = extractWriteBody(cell.value);
+				file.code.write = extractMethodBody('write', cell.value);
 				break;
 			default:
 				if (cell.value.trim()) {
-					extras.push(cell.kind === 'markdown' ? cell.value.replace(/^/gm, '# ') : cell.value);
+					extras.push(extraCellText(cell.kind, cell.value));
 				}
 				break;
 		}
@@ -211,10 +166,7 @@ export function cellsToFileGen(cells: FileGenCellSpec[], previous: FileGenerator
 
 	// If the scratch cell was deleted, its previous content is preserved (as
 	// with the write cell: deleting does not take effect permanently).
-	const scratchBase = sawScratch ? scratch : previous.code.scratch;
-	file.code.scratch = [scratchBase, ...extras.map((extra) => `# --- zusätzliche Zelle ---\n${extra}`)]
-		.filter((part) => part.trim())
-		.join('\n\n');
+	file.code.scratch = scratchWithExtras(sawScratch ? scratch : previous.code.scratch, extras);
 
 	return file;
 }

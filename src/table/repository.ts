@@ -4,12 +4,13 @@ import { parseTableText } from './toml';
 import { ParseError } from '../tomlUtil';
 import { decodeUtf8 } from '../encoding';
 import { GeneratorBase } from '../generator/base';
+import { KnownTableRef } from '../generator/types';
 
 /**
  * A `.td` file in the workspace, read raw and parsed — the shared basis for
  * everything that scans the workspace for tables: the FK "referenced
  * table"/"referenced column" pickers in the table editor (see
- * TableOption/toTableOptions below), the project table tree (project/tree.ts,
+ * toTableOptions below), the project editor's table picker (grouped by schema,
  * grouped by schema) and the FK dependency resolution there (which needs the
  * full columns including `fk`/`fk_table`, not just their names).
  */
@@ -26,14 +27,6 @@ export interface TableEntry {
 	error: ParseError | null;
 	/** Logical identity (`schema.name`), falling back to `relativePath` when no name is set or on a parse error. */
 	label: string;
-}
-
-/** A table in the workspace, for the FK "referenced table"/"referenced column" pickers. */
-export interface TableOption {
-	/** Logical identity (`schema.name`, or the file path as a fallback when no name is set). */
-	label: string;
-	/** Names of its columns, for the "referenced column" picker. */
-	columns: string[];
 }
 
 /**
@@ -94,12 +87,12 @@ export async function listTables(): Promise<TableEntry[]> {
 }
 
 /**
- * Condenses table entries into the `TableOption`s of the table editor's FK
+ * Condenses table entries into the references offered by the table editor's FK
  * pickers: one row per logical identity (duplicates — two files with the same
  * `schema.name` — collapse to the first match), sorted by label.
  */
-export function toTableOptions(entries: TableEntry[]): TableOption[] {
-	const byLabel = new Map<string, TableOption>();
+export function toTableOptions(entries: TableEntry[]): KnownTableRef[] {
+	const byLabel = new Map<string, KnownTableRef>();
 	for (const entry of entries) {
 		if (byLabel.has(entry.label)) {
 			continue;

@@ -280,8 +280,8 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 		// Circular references: via FK/generator chains between tables, or between
 		// the columns of this table — in either case no generation order can be
 		// resolved.
-		const ownLabel = `${table.schema.trim() ? `${table.schema.trim()}.` : ''}${table.name.trim()}`;
-		if (table.name.trim()) {
+		const ownLabel = logicalTableName(table);
+		if (ownLabel) {
 			const cycle = findTableCycle(ownLabel, ctx.edges);
 			if (cycle) {
 				diagnostics.push(

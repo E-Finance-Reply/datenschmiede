@@ -1,6 +1,5 @@
-import { parse, TomlError } from 'smol-toml';
 import { FILEGEN_STRUCTURES, FileGeneratorFile, FileGeneratorStructure, createEmptyFileGeneratorFile } from './model';
-import { ParseError, tomlString } from '../tomlUtil';
+import { ensureMultiline, parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .filegen file into our file generator model. */
 export function parseFileGeneratorText(text: string): FileGeneratorFile {
@@ -8,17 +7,8 @@ export function parseFileGeneratorText(text: string): FileGeneratorFile {
 		return createEmptyFileGeneratorFile();
 	}
 
-	let data: Record<string, unknown>;
-	try {
-		data = parse(text);
-	} catch (err) {
-		if (err instanceof TomlError) {
-			throw new ParseError(err.message, { line: err.line, column: err.column });
-		}
-		throw new ParseError(err instanceof Error ? err.message : String(err));
-	}
-
-	const code = (data.code && typeof data.code === 'object' ? data.code : {}) as Record<string, unknown>;
+	const data = parseToml(text);
+	const code = subTable(data.code);
 	const structure = toStr(data.structure).toLowerCase() as FileGeneratorStructure;
 
 	return {
@@ -32,11 +22,6 @@ export function parseFileGeneratorText(text: string): FileGeneratorFile {
 			scratch: toStr(code.scratch),
 		},
 	};
-}
-
-/** Coerces an unknown TOML value to a string, treating anything else as empty. */
-function toStr(value: unknown): string {
-	return typeof value === 'string' ? value : '';
 }
 
 /**
@@ -60,14 +45,4 @@ export function serializeFileGenerator(file: FileGeneratorFile): string {
 
 	lines.push('');
 	return lines.join('\n');
-}
-
-/**
- * Forces the multi-line TOML string form for code bodies (even for a single
- * line), so the file stays readable as raw text and a save round-trip does not
- * flip between the single-line and multi-line forms.
- */
-function ensureMultiline(code: string): string {
-	const text = code ?? '';
-	return text.includes('\n') ? text : `${text}\n`;
 }

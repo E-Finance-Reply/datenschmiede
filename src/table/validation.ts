@@ -1,7 +1,7 @@
 import { StructureNode, Table, logicalTableName, walkStructure } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase } from '../generator/base';
-import { GeneratorContext, GeneratorIssueKind, KnownLookupRef } from '../generator/types';
+import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef } from '../generator/types';
 
 /**
  * Semantic checks for a table definition, independent of whether the TOML is
@@ -62,13 +62,6 @@ export interface Issue {
 	nodePath?: string;
 	/** `true` for generator checks — they appear as a warning rather than an error in the Problems view. */
 	warning?: boolean;
-}
-
-/** A table of the workspace, used to cross-check FK references (see TableOption in table/repository.ts). */
-export interface KnownTable {
-	/** Logical identity (`schema.name`, or just `name`), as stored in `fk_table`. */
-	label: string;
-	columns: string[];
 }
 
 /**
@@ -163,7 +156,7 @@ export function findColumnCycle(table: Table, generators: GeneratorBase[]): stri
  */
 export function validateTable(
 	table: Table,
-	knownTables: KnownTable[] = [],
+	knownTables: KnownTableRef[] = [],
 	generators: GeneratorBase[] = [],
 	lookups: KnownLookupRef[] = [],
 	knownFileGenerators: string[] = [],
