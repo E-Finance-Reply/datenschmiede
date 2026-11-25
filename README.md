@@ -293,7 +293,7 @@ Listen, Tabellen), werden standardmäßig gerendert angezeigt und per Klick als
 Rohtext bearbeitet. Ein Link mit relativem Ziel
 (`[laender](../../lookups/laender.lkp)`) öffnet die Datei in ihrem Editor: das
 Ziel wird relativ zur Datei mit der Beschreibung aufgelöst und muss im
-Workspace liegen. Dazu die Karte **„Ausgabe“**:
+Workspace liegen. Dazu die Karten **„Dateiname“** und **„Dateityp“**:
 
 - **Dateiname** als Tag-Feld (an Power Automate angelehnt): fester Text
   frei editierbar, dynamische Teile als klickbare Tags — Datum/Uhrzeit,
@@ -396,7 +396,7 @@ der Vorschau mit 20 Datensätzen zwei leere Werte:
   meldet die Problems-Ansicht
 - Ganzzahlen und Wahrheitswerte bleiben neben leeren Werten, was sie sind
   (`1`, nicht `1.0`); wie ein leerer Wert in der Datei steht, bestimmt der
-  Dateityp (siehe Ausgabe-Karte)
+  Dateityp (siehe Karte „Dateityp“)
 
 Ein Klick auf die **FK-Checkbox** öffnet den Dialog **„Referenzierte Tabelle
 und Spalte“**: eine **Live-Suche** über alle Tabellen und Spalten des
@@ -449,7 +449,8 @@ Lauf und beide mit 20 Datensätzen inklusive aller referenzierten Tabellen:
   an derselben Stelle wie der Run-Knopf des Projekt-Editors) erzeugt die
   **fertige Datei** — für *jeden* Dateityp,
   auch CSV — und öffnet sie als **schreibgeschützten Vorschau-Editor**,
-  benannt nach der Datei, die der Lauf schreiben würde. Damit lässt sich das
+  benannt nach der Tabelle (`schema.name`) mit der Endung der Datei, die der
+  Lauf schreiben würde. Damit lässt sich das
   Ergebnis lesen, durchsuchen und kopieren wie jede andere Datei; geschrieben
   wird nichts, und beim Schließen fragt nichts nach dem Speichern. Excel und
   Parquet entfallen hier, da eine Binärdatei sich nicht als Text anzeigen
@@ -509,9 +510,11 @@ WG-30  Sport & Outdoor         A-001002  WG-10  4000010020007
                                …         (320..640 Zeilen)
 ```
 
-`bezeichnung` und `einzelpreis` in den Bestellpositionen kommen über den
-Generator `elternwert` (intern `ctx.related`) **zeilentreu** vom
-referenzierten Produkt — sie passen also immer zur `artikel_nr` daneben.
+`bezeichnung` und `einzelpreis` in den Bestellpositionen kommen
+**zeilentreu** vom referenzierten Produkt — `einzelpreis` über den
+eingebauten Generator **Related Value**, `bezeichnung` über den eigenen
+Generator `elternwert` (intern `ctx.related`) —, sie passen also immer zur
+`artikel_nr` daneben.
 
 ### Zielstruktur (JSON / XML)
 
@@ -677,7 +680,7 @@ Im Notebook ruft das Ausführen der `write`-Zelle die Methode mit dem `df` der
 Testwerte-Zelle auf und zeigt das Ergebnis darunter — gerendert wie im
 echten Lauf, mit den Standardeinstellungen einer Tabelle.
 
-In der Ausgabe-Karte der Tabelle erscheinen alle Dateigeneratoren des
+In der Karte **„Dateityp“** der Tabelle erscheinen alle Dateigeneratoren des
 Workspace unter **„Eigene Dateigeneratoren“**; die **Datei-Vorschau**
 (Play-Knopf in der Titelleiste) ruft den Generator mit 20
 Vorschau-Datensätzen auf und öffnet die entstehende Datei, ohne etwas zu
@@ -709,7 +712,14 @@ kommt.
 
 Jede Spalte kann einen **Generator** zugewiesen bekommen, der beim Lauf
 ihre Werte erzeugt. Eingebaut sind (je einer pro Datei unter
-[`src/generator/builtins/`](src/generator/builtins/)):
+[`src/generator/builtins/`](src/generator/builtins/); die Auswahlliste nennt
+sie in beiden Sprachen mit diesen englischen Namen):
+
+- **Default by Type**: der Standardwert je Datentyp — eine laufende Nummer
+  für Ganzzahlen, UUID4, zufällige Datumswerte, allgemeine Texte, …
+  Dieselben Werte erzeugt ein Lauf auch für eine Spalte ganz ohne Generator,
+  wie sie jede neue Spalte zunächst ist; dann meldet die Problems-Ansicht
+  aber, dass keiner gewählt ist — ausdrücklich gewählt, meldet sie nichts
 
 **Zahlen**
 
@@ -752,21 +762,21 @@ ihre Werte erzeugt. Eingebaut sind (je einer pro Datei unter
 - **Faker**: realistische Werte (Namen, Adressen, E-Mails, …) über das
   Python-Paket [faker](https://faker.readthedocs.io/), Provider und Locale
   als vordefinierte Auswahl
-- **Nachschlageliste**: gewichtete Werte aus einer `.lkp`-Liste — alle
+- **Lookup List** (Nachschlageliste): gewichtete Werte aus einer `.lkp`-Liste — alle
   Spalten, die aus derselben Liste ziehen, lesen je Datensatz **dieselbe
   Zeile** (z. B. `code` „DE“ und `currency` „EUR“), auch über
   FK-verbundene Tabellen hinweg
 
 **Abgeleitet aus anderen Spalten und Tabellen**
 
-- **Kombinieren**: kombiniert die Werte anderer Spalten derselben Tabelle
+- **Combine**: kombiniert die Werte anderer Spalten derselben Tabelle
   über eine Vorlage mit `{spaltenname}`-Platzhaltern
 - **Related Value**: der Wert einer Spalte **genau des Datensatzes, auf den
   ein Fremdschlüssel zeigt** — der Preis des Produkts in der
   Bestellposition. Gelesen, nicht gezogen, passt also immer zum Schlüssel
   daneben; über mehrere Fremdschlüssel hintereinander geht es mit
   `ctx.related` in einem eigenen Generator
-- **Fremdschlüssel** (wird beim Anhaken der FK-Checkbox automatisch und
+- **Foreign Key** (Fremdschlüssel; wird beim Anhaken der FK-Checkbox automatisch und
   fest zugewiesen): zieht Werte aus der referenzierten Spalte; die erste
   FK-Spalte einer Tabelle bestimmt zusammen mit der Kardinalität des
   Projekts die Datensatzanzahl
@@ -882,8 +892,9 @@ Aufbau:
     Werte
   - `def parse_params(params)` (optional): wandelt die String-Parameter in
     typisierte Werte
-  - `def display_value(params)` (optional): kompakte Zusammenfassung für
-    Lauf-Protokoll/Vorschau
+  - `def display_value(params)` (optional): kompakte einzeilige
+    Zusammenfassung einer Konfiguration — das Notebook zeigt sie beim
+    Ausführen der Zelle; ein Lauf ruft sie nicht auf
   - `def validate(params)` (optional): eigene Prüfungen — Warnungen
     erscheinen an den konfigurierten Spalten in der Problems-Ansicht
 

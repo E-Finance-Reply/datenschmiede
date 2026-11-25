@@ -12,9 +12,10 @@ import { WorkspaceIndex } from '../../workspaceIndex';
  * the run button of the project editor).
  *
  * Generates 20 records with the table's current configuration and opens the
- * resulting file in a new **untitled** editor — the real thing the run would
- * write, for every file type, so it can be read, searched and copied with the
- * normal editor instead of a dialog. Nothing is written to disk.
+ * resulting file as a read-only document (see table/previewDocument.ts) — the
+ * real thing the run would write, for every text file type, so it can be read,
+ * searched and copied with the normal editor instead of a dialog. Nothing is
+ * written to disk.
  *
  * Which table is meant is resolved in three steps, so the one command covers
  * both the button and the Command Palette: an explicitly passed resource (the

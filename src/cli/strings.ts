@@ -157,7 +157,7 @@ Aufruf:
   datenschmiede run <projekt.tdproject> [Optionen]
   datenschmiede validate [Ordner] [Optionen]
 
-run — erzeugt die Dateien eines Projekts, wie „Testdaten erzeugen“
+run — erzeugt die Dateien eines Projekts, wie „Testdaten generieren“
   --root <Ordner>      Workspace-Ordner, auf den sich die Tabellenpfade des
                        Projekts beziehen (Standard: aus der Projektdatei ermittelt)
   --python <Pfad>      Python-Interpreter (Standard: DATENSCHMIEDE_PYTHON, der im
