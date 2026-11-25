@@ -2419,6 +2419,21 @@
 	}
 
 	/**
+	 * Remembers which element has the focus and returns a function that gives it
+	 * back — a dialog calls it when it closes, so the keyboard continues where
+	 * the dialog was opened. An element that a re-render has replaced in the
+	 * meantime is left alone.
+	 */
+	function rememberFocus() {
+		const previous = document.activeElement;
+		return () => {
+			if (previous instanceof HTMLElement && previous.isConnected) {
+				previous.focus();
+			}
+		};
+	}
+
+	/**
 	 * A generator's parameter dialog (a VS-Code-style modal inside the
 	 * webview): one input per parameter matching its data type — a picker for
 	 * predefined value lists and reference types (table/lookup/column),
@@ -2443,10 +2458,12 @@
 		const params = column.generator.params;
 		// State at opening time, to restore it on cancel.
 		const originalParams = JSON.parse(JSON.stringify(params));
+		const restoreFocus = rememberFocus();
 
 		const overlay = el('div', { className: 'dialog-overlay' });
 		const dialog = el('div', { className: 'param-dialog card' });
 		dialog.setAttribute('role', 'dialog');
+		dialog.setAttribute('aria-modal', 'true');
 		dialog.setAttribute('aria-label', option.label);
 
 		const titleRow = el('div', { className: 'param-dialog-title' });
@@ -2702,6 +2719,7 @@
 			abandonParamDialog = null;
 			document.removeEventListener('keydown', onKeyDown, true);
 			overlay.remove();
+			restoreFocus();
 		};
 		abandonParamDialog = cleanup;
 		closeParamDialog = (keepChanges) => {
@@ -2815,10 +2833,12 @@
 		if (closeFkPicker) {
 			closeFkPicker(false);
 		}
+		const restoreFocus = rememberFocus();
 
 		const overlay = el('div', { className: 'dialog-overlay' });
 		const dialog = el('div', { className: 'param-dialog fk-dialog card' });
 		dialog.setAttribute('role', 'dialog');
+		dialog.setAttribute('aria-modal', 'true');
 		dialog.setAttribute('aria-label', strings.fkPickerTitle);
 
 		const titleRow = el('div', { className: 'param-dialog-title' });
@@ -3066,6 +3086,7 @@
 			closeFkPicker = null;
 			document.removeEventListener('keydown', onKeyDown, true);
 			overlay.remove();
+			restoreFocus();
 			if (!picked && onCancelled) {
 				onCancelled();
 			}
@@ -3168,6 +3189,7 @@
 		const overlay = el('div', { className: 'dialog-overlay' });
 		const dialog = el('div', { className: 'param-dialog preview-dialog card' });
 		dialog.setAttribute('role', 'dialog');
+		dialog.setAttribute('aria-modal', 'true');
 		dialog.setAttribute('aria-label', title);
 
 		const titleRow = el('div', { className: 'param-dialog-title' });
@@ -3208,7 +3230,15 @@
 			closePreviewDialog = null;
 			document.removeEventListener('keydown', onKeyDown, true);
 			overlay.remove();
+			// Back to the button that asked for the preview (it was disabled while
+			// the preview ran, so it no longer had the focus when the dialog opened).
+			if (previewButton && previewButton.isConnected) {
+				previewButton.focus();
+			}
 		};
+		// The dialog takes the focus, so Tab and Enter act inside it instead of
+		// on the form behind the overlay.
+		closeIcon.focus();
 		return body;
 	}
 
