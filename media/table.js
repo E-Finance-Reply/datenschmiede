@@ -1360,7 +1360,9 @@
 		name: 300,
 		kind: 120,
 		valueType: 130,
-		sourceKind: 130,
+		// Wide enough for the table of a child-records node (`shop.sales.positionen`),
+		// which sits here instead of the short "Column" / "Constant".
+		sourceKind: 210,
 		source: 190,
 		actions: 118,
 	};
