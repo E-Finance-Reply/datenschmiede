@@ -530,6 +530,11 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 	};
 }
 
+/** A number of records per referenced record as written in a project: `1..3`, or `1` where both ends agree. */
+export function recordRangeText(records: { min: number; max: number }): string {
+	return records.min === records.max ? String(records.min) : `${records.min}..${records.max}`;
+}
+
 /**
  * What a plan table will generate, as one line for the run log:
  * `shop.core.kunden: 2000 records`.
@@ -542,7 +547,7 @@ export function planTableSummary(table: PlanTable): string {
 		? `one record per row of lookup list "${table.driving_lookup}"`
 		: typeof table.records === 'number'
 			? `${table.records} records`
-			: `${table.records.min}..${table.records.max} per ${table.driving_fk?.table ?? '?'}`;
+			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
 	return `${table.label}: ${records}`;
 }
 

@@ -6,7 +6,7 @@ import { Column, StructureNode, Table, createEmptyTable, createStructureNode } f
 import { WorkspaceItems, toGeneratorList } from '../workspace/items';
 import { readWorkspace } from '../workspace/source';
 import { Project, createEmptyProject } from './model';
-import { Plan, PlanSources, buildPlan, planTableSummary, scalePlan, toPlanFileGenerators, toPlanLookups, toPlanOutput } from './plan';
+import { Plan, PlanSources, buildPlan, planTableSummary, recordRangeText, scalePlan, toPlanFileGenerators, toPlanLookups, toPlanOutput } from './plan';
 
 // The plan of a run: what python/generate.py is handed, built without VS Code.
 
@@ -111,6 +111,14 @@ test('a leading lookup list decides the count, and a missing one stops the run',
 	assert.deepEqual(errorsOf(buildPlan('/work', project([{ path: 'groups.td' }]), sources({ 'groups.td': groups }))), [
 		'Table "shop.groups": leading lookup list "groups" was not found.',
 	]);
+});
+
+test('the run log names a count per referenced record as the project writes it', () => {
+	const plan = planOf(buildPlan('/work', project([{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '1..3' }]), sources(BOTH)));
+	assert.equal(planTableSummary(plan.tables[0]), 'shop.customers: 100 records');
+	assert.equal(planTableSummary(plan.tables[1]), 'shop.orders: 1..3 per shop.customers');
+	assert.equal(recordRangeText({ min: 1, max: 1 }), '1');
+	assert.equal(recordRangeText({ min: 0, max: 2 }), '0..2');
 });
 
 test('scaling multiplies fixed counts only, and leaves a table at least one record', () => {

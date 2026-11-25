@@ -28,7 +28,7 @@ export interface CliStrings {
 	pythonLine: string;
 	/** What a table will generate: `{0}` = table, `{1}` = number of records. */
 	planFixed: string;
-	/** `{1}`..`{2}` records for every record of table `{3}`. */
+	/** `{1}` records (`1..3`, or `1`) for every record of table `{2}`. */
 	planPerParent: string;
 	/** `{1}` = the lookup list that leads the table. */
 	planPerLookupRow: string;
@@ -119,7 +119,7 @@ Exit codes
 	workspaceLine: 'Workspace: {0}',
 	pythonLine: 'Python {1}: {0}',
 	planFixed: '  {0}: {1} records',
-	planPerParent: '  {0}: {1}..{2} for each record of {3}',
+	planPerParent: '  {0}: {1} for each record of {2}',
 	planPerLookupRow: '  {0}: one record for each row of lookup list "{1}"',
 	pythonNotStarted: 'The Python interpreter "{0}" could not be started: {1}',
 	pythonTooOld: 'The Python interpreter "{0}" is version {1} — Python 3.10 or newer is required.',
@@ -205,7 +205,7 @@ Rückgabewerte
 	workspaceLine: 'Workspace: {0}',
 	pythonLine: 'Python {1}: {0}',
 	planFixed: '  {0}: {1} Datensätze',
-	planPerParent: '  {0}: {1}..{2} je Datensatz von {3}',
+	planPerParent: '  {0}: {1} je Datensatz von {2}',
 	planPerLookupRow: '  {0}: ein Datensatz je Zeile der Nachschlageliste „{1}“',
 	pythonNotStarted: 'Der Python-Interpreter „{0}“ ließ sich nicht starten: {1}',
 	pythonTooOld: 'Der Python-Interpreter „{0}“ hat die Version {1} — nötig ist Python 3.10 oder neuer.',
