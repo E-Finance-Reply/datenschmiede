@@ -3,8 +3,8 @@ import { Table, logicalTableName } from './model';
 import { parseTableText } from './toml';
 import { ParseError } from '../tomlUtil';
 import { decodeUtf8 } from '../encoding';
-import { GeneratorBase } from '../generator/base';
-import { KnownTableRef } from '../generator/types';
+import { GeneratorBase, generatorsById } from '../generator/base';
+import { KnownTableRef, referenceContext } from '../generator/types';
 
 /**
  * A `.td` file in the workspace, read raw and parsed — the shared basis for
@@ -115,7 +115,7 @@ export function tableLabel(table: Table, fallbackPath: string): string {
  * FK columns and from the `table` references of the configured generators.
  * Shared building block of buildTableRefEdges and buildRequiredEdges.
  */
-function collectRefLabels(table: Table, ownLabel: string, generatorsById: Map<string, GeneratorBase>): Set<string> {
+function collectRefLabels(table: Table, ownLabel: string, byId: Map<string, GeneratorBase>): Set<string> {
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
 	const targets = new Set<string>();
 	for (const column of table.columns) {
@@ -126,16 +126,9 @@ function collectRefLabels(table: Table, ownLabel: string, generatorsById: Map<st
 			}
 		}
 		if (column.generator?.id.trim()) {
-			const generator = generatorsById.get(column.generator.id);
+			const generator = byId.get(column.generator.id);
 			if (generator) {
-				const refs = generator.requiredRefs(column.generator, {
-					ownColumnName: column.name.trim(),
-					ownColumns,
-					fkTable: column.fkTable,
-					fkColumn: column.fkColumn,
-					tables: [],
-					lookups: [],
-				});
+				const refs = generator.requiredRefs(column.generator, referenceContext(column, ownColumns));
 				for (const label of refs.tables) {
 					const trimmed = label.trim();
 					if (trimmed && trimmed !== ownLabel) {
@@ -146,11 +139,6 @@ function collectRefLabels(table: Table, ownLabel: string, generatorsById: Map<st
 		}
 	}
 	return targets;
-}
-
-/** Generators keyed by their `id`, so reference resolution avoids a linear search per column. */
-export function generatorsById(generators: GeneratorBase[]): Map<string, GeneratorBase> {
-	return new Map(generators.map((generator) => [generator.id, generator] as const));
 }
 
 /**

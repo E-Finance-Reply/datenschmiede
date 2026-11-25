@@ -92,6 +92,24 @@ export interface GeneratorContext {
 	lookups: KnownLookupRef[];
 }
 
+/**
+ * The context for asking a generator which references it requires: only the
+ * column itself and its neighbours matter for that, not the workspace lists.
+ */
+export function referenceContext(
+	column: { name: string; fkTable: string; fkColumn: string },
+	ownColumns: string[],
+): GeneratorContext {
+	return {
+		ownColumnName: column.name.trim(),
+		ownColumns,
+		fkTable: column.fkTable,
+		fkColumn: column.fkColumn,
+		tables: [],
+		lookups: [],
+	};
+}
+
 /** Kinds of validation result for a generator configuration — the caller (src/diagnostics.ts) translates them via vscode.l10n. */
 export type GeneratorIssueKind =
 	| 'gen-param-missing'

@@ -5,9 +5,9 @@ import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
 import { parseCardinality } from '../table/cardinality';
 import { Table } from '../table/model';
-import { TableEntry, generatorsById, listTables, readFileText, tableLabel } from '../table/repository';
-import { GeneratorConfig } from '../generator/types';
-import { GeneratorBase } from '../generator/base';
+import { TableEntry, listTables, readFileText, tableLabel } from '../table/repository';
+import { GeneratorConfig, referenceContext } from '../generator/types';
+import { GeneratorBase, generatorsById } from '../generator/base';
 import { listGenerators, toGeneratorList } from '../generator/repository';
 import { CustomGenerator } from '../generator/custom';
 import { listLookups } from '../lookup/repository';
@@ -401,14 +401,7 @@ export function buildPlanColumns(
 				if (resolved instanceof CustomGenerator) {
 					usedCustomGenerators.set(resolved.name, resolved);
 				}
-				const refs = resolved.requiredRefs(config, {
-					ownColumnName: column.name.trim(),
-					ownColumns,
-					fkTable: column.fkTable,
-					fkColumn: column.fkColumn,
-					tables: [],
-					lookups: [],
-				});
+				const refs = resolved.requiredRefs(config, referenceContext(column, ownColumns));
 				generator = { ...config, table_refs: refs.tables, own_column_refs: refs.ownColumns };
 			}
 		}

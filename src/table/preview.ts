@@ -68,8 +68,9 @@ export async function runTablePreview(
 	]);
 	const generators = toGeneratorList(generatorEntries);
 
+	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
 	const targetPath = vscode.workspace.asRelativePath(document.uri, false);
-	const target = entries.find((entry) => entry.relativePath === targetPath);
+	const target = byPath.get(targetPath);
 	if (!target?.table) {
 		void vscode.window.showErrorMessage(vscode.l10n.t('"{0}" was not found.', targetPath));
 		return null;
@@ -83,7 +84,7 @@ export async function runTablePreview(
 	const usedCustomGenerators = new Map<string, CustomGenerator>();
 	const tables: PlanTable[] = [];
 	for (const path of [targetPath, ...closure]) {
-		const entry = entries.find((e) => e.relativePath === path);
+		const entry = byPath.get(path);
 		if (!entry?.table) {
 			continue;
 		}

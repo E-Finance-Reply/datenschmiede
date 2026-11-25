@@ -170,14 +170,13 @@ export interface OutputFileRow {
  * nothing at all for the temporary type. Mirrors what python/generate.py does
  * with the same configuration.
  */
-function outputRowExtension(format: string, fileGenerators: FileGeneratorEntry[]): string {
+function outputRowExtension(format: string, customExtensions: Map<string, string>): string {
 	const value = (format || 'csv').trim();
 	if (isCustomFormat(value)) {
-		const name = customFormatName(value);
-		const generator = toFileGeneratorOptions(fileGenerators).find((option) => option.name === name);
 		// An unresolvable generator (renamed, deleted) has no known extension —
 		// showing none is honest, the reference itself is reported separately.
-		return generator ? `.${generator.extension}` : '';
+		const extension = customExtensions.get(customFormatName(value));
+		return extension !== undefined ? `.${extension}` : '';
 	}
 	const extension = outputExtension(value);
 	return extension ? `.${extension}` : '';
@@ -209,6 +208,10 @@ function buildOutputFiles(
 		}
 	}
 	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+	/** Extension per file generator name, as each `.filegen` declares it. */
+	const customExtensions = new Map(
+		toFileGeneratorOptions(fileGenerators).map((option) => [option.name, option.extension] as const),
+	);
 
 	// Selected tables keyed by logical identity, so a referenced table's FK
 	// chain can be traced back to the primary table.
@@ -290,7 +293,7 @@ function buildOutputFiles(
 			// applies (see python/generate.py) — shown as a template so the
 			// overview displays the same variable tags as the table editor.
 			fileName: entry.table.output.fileName.trim() || '{schema}_{table}',
-			ext: outputRowExtension(entry.table.output.format, fileGenerators),
+			ext: outputRowExtension(entry.table.output.format, customExtensions),
 			temporary: isTemporaryFormat(entry.table.output.format),
 			records: table.records,
 			estimatedMin: estimated?.min,

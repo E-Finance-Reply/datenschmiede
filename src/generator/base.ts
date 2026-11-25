@@ -272,3 +272,8 @@ export class GeneratorBase {
 		return null;
 	}
 }
+
+/** Generators keyed by their `id`, so resolving a column's generator needs no search per column. */
+export function generatorsById(generators: readonly GeneratorBase[]): Map<string, GeneratorBase> {
+	return new Map(generators.map((generator) => [generator.id, generator] as const));
+}

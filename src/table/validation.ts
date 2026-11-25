@@ -1,7 +1,7 @@
 import { StructureNode, Table, logicalTableName, walkStructure } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
-import { GeneratorBase } from '../generator/base';
-import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef } from '../generator/types';
+import { GeneratorBase, generatorsById } from '../generator/base';
+import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef, referenceContext } from '../generator/types';
 
 /**
  * Semantic checks for a table definition, independent of whether the TOML is
@@ -113,24 +113,18 @@ export function findTableCycle(ownLabel: string, edges: Map<string, string[]>): 
  */
 export function findColumnCycle(table: Table, generators: GeneratorBase[]): string[] | null {
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const byId = generatorsById(generators);
 	const edges = new Map<string, string[]>();
 	for (const column of table.columns) {
 		const name = column.name.trim();
 		if (!name || !column.generator?.id.trim()) {
 			continue;
 		}
-		const generator = generators.find((g) => g.id === column.generator?.id);
+		const generator = byId.get(column.generator.id);
 		if (!generator) {
 			continue;
 		}
-		const refs = generator.requiredRefs(column.generator, {
-			ownColumnName: name,
-			ownColumns,
-			fkTable: column.fkTable,
-			fkColumn: column.fkColumn,
-			tables: [],
-			lookups: [],
-		});
+		const refs = generator.requiredRefs(column.generator, referenceContext(column, ownColumns));
 		if (refs.ownColumns.length > 0) {
 			edges.set(name, refs.ownColumns);
 		}
@@ -167,6 +161,7 @@ export function validateTable(
 	// comparison below only kicks in once a name exists).
 	const ownLabel = logicalTableName(table);
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const byId = generatorsById(generators);
 
 	table.columns.forEach((column, columnIndex) => {
 		if (column.fk) {
@@ -200,7 +195,7 @@ export function validateTable(
 			return;
 		}
 
-		const generator = generators.find((g) => g.id === column.generator?.id);
+		const generator = byId.get(column.generator.id);
 		if (!generator) {
 			// The configured (usually custom) generator no longer exists — its
 			// file was deleted or its name changed.
