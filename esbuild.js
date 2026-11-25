@@ -1,6 +1,7 @@
-// Build script: bundles the extension host (src/extension.ts) with esbuild and
-// copies the codicon assets into media/. The webview scripts in media/ are
-// deliberately NOT bundled — they are loaded as plain, uncompiled scripts.
+// Build script: bundles the extension host (src/extension.ts) and the command
+// line (src/cli/main.ts) with esbuild and copies the codicon assets into
+// media/. The webview scripts in media/ are deliberately NOT bundled — they are
+// loaded as plain, uncompiled scripts.
 
 const esbuild = require('esbuild');
 const fs = require('fs');
@@ -51,26 +52,41 @@ const problemMatcherPlugin = {
 async function main() {
 	copyCodicons();
 
-	const ctx = await esbuild.context({
-		entryPoints: ['src/extension.ts'],
+	const shared = {
 		bundle: true,
 		format: 'cjs',
 		platform: 'node',
 		target: 'node20',
-		outfile: 'dist/extension.js',
-		external: ['vscode'],
 		minify: production,
 		sourcemap: !production,
 		sourcesContent: false,
 		logLevel: 'silent',
 		plugins: [problemMatcherPlugin],
-	});
+	};
+	const contexts = await Promise.all([
+		esbuild.context({
+			...shared,
+			entryPoints: ['src/extension.ts'],
+			outfile: 'dist/extension.js',
+			external: ['vscode'],
+		}),
+		// The command line runs in plain Node: `vscode` is not marked external
+		// here, so an import that reaches it fails the build instead of the call.
+		esbuild.context({
+			...shared,
+			entryPoints: ['src/cli/main.ts'],
+			outfile: 'dist/cli.js',
+			banner: { js: '#!/usr/bin/env node' },
+		}),
+	]);
 
-	if (watch) {
-		await ctx.watch();
-	} else {
-		await ctx.rebuild();
-		await ctx.dispose();
+	for (const ctx of contexts) {
+		if (watch) {
+			await ctx.watch();
+		} else {
+			await ctx.rebuild();
+			await ctx.dispose();
+		}
 	}
 }
 

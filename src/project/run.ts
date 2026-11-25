@@ -1,21 +1,16 @@
 import * as vscode from 'vscode';
-import { Project, parseReferenceDate, parseSeed } from './model';
+import { Project } from './model';
+import { buildPlan, planTableSummary } from './plan';
 import { parseProjectText, serializeProject } from './toml';
-import { validateProjectSettings } from './validation';
-import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
-import { parseCardinality, parseCount } from '../table/cardinality';
-import { Table, parseNullPercent } from '../table/model';
-import { TableEntry, listTables, readFileText, tableLabel } from '../table/repository';
-import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
-import { GeneratorBase, generatorsById } from '../generator/base';
-import { listGenerators, toGeneratorList } from '../generator/repository';
-import { CustomGenerator } from '../generator/custom';
+import { listTables, readFileText } from '../table/repository';
+import { listGenerators } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
-import { listFileGenerators, toPlanFileGenerators } from '../filegen/repository';
+import { listFileGenerators } from '../filegen/repository';
+import { toGeneratorList } from '../workspace/items';
 import { checkRequirements, reportRequirements } from './requirements';
-import { runPlanProcess, toPlanOutput, writePlanFile } from './planRunner';
+import { runPlanProcess, writePlanFile } from './planRunner';
 import { RunOrigin, saveRunResult } from './runResults';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
 
@@ -145,9 +140,12 @@ async function runGeneration(
 		listLookups(),
 		listFileGenerators(),
 	]);
-	const generators = toGeneratorList(generatorEntries);
-
-	const plan = buildPlan(uri, project, entries, generators, lookupEntries, fileGeneratorEntries);
+	const plan = buildPlan(vscode.Uri.joinPath(uri, '..').fsPath, project, {
+		tables: entries,
+		generators: toGeneratorList(generatorEntries),
+		lookups: lookupEntries,
+		fileGenerators: fileGeneratorEntries,
+	});
 	if ('errors' in plan) {
 		void vscode.window.showErrorMessage(
 			vscode.l10n.t('Cannot generate test data: {0}', plan.errors[0]) +
@@ -167,15 +165,7 @@ async function runGeneration(
 	channel.show(true);
 	log(`Run "${projectName}" — ${pythonPath}`);
 	for (const table of plan.plan.tables) {
-		// A leading lookup list carries `records: 0` in the plan (the runner
-		// ignores it, the list length decides) — printing that zero would claim
-		// the table generates nothing.
-		const records = table.driving_lookup
-			? `one record per row of lookup list "${table.driving_lookup}"`
-			: typeof table.records === 'number'
-				? `${table.records} records`
-				: `${table.records.min}..${table.records.max} per ${table.driving_fk?.table ?? '?'}`;
-		channel.appendLine(`    ${table.label}: ${records}`);
+		channel.appendLine(`    ${planTableSummary(table)}`);
 	}
 	const startedAt = Date.now();
 
@@ -343,7 +333,7 @@ async function linkInterpreterForRun(uri: vscode.Uri, project: Project): Promise
 }
 
 /** Project URI of the active editor tab, if a .tdproject is open there (invocation via the Command Palette). */
-function activeProjectUri(): vscode.Uri | undefined {
+export function activeProjectUri(): vscode.Uri | undefined {
 	const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
 	if (input instanceof vscode.TabInputCustom && input.uri.path.endsWith('.tdproject')) {
 		return input.uri;
@@ -352,368 +342,4 @@ function activeProjectUri(): vscode.Uri | undefined {
 		return input.uri;
 	}
 	return undefined;
-}
-
-/** One column as handed to python/generate.py (snake_case: this is the wire format). */
-export interface PlanColumn {
-	name: string;
-	type: string;
-	pk: boolean;
-	fk: boolean;
-	fk_table: string;
-	fk_column: string;
-	/** Column is generated but not written to the output file (see Column.hidden). */
-	hidden: boolean;
-	/** The values must be distinct (see Column.unique); a primary key is read from `pk`. */
-	unique: boolean;
-	/** Share of the values to leave empty, 0..100 (see Column.nullPercent). */
-	null_percent: number;
-	generator: (GeneratorConfig & { table_refs: string[]; own_column_refs: string[] }) | null;
-}
-
-/** One table of the plan, including its record count and output settings. */
-export interface PlanTable {
-	path: string;
-	schema: string;
-	name: string;
-	label: string;
-	records: number | { min: number; max: number };
-	driving_fk: { table: string; column: string } | null;
-	driving_fk_column: string | null;
-	/**
-	 * Name of the lookup list leading this table: it then gets exactly one
-	 * record per list row (each row used once, in list order) and `records` is
-	 * ignored — see Table.drivingLookup and run_table in python/generate.py.
-	 */
-	driving_lookup: string | null;
-	columns: PlanColumn[];
-	output: PlanOutput;
-}
-
-/** One node of the JSON/XML target structure in plan format (see StructureNode). */
-export interface PlanStructureNode {
-	name: string;
-	kind: string;
-	value_type: string;
-	source_kind: string;
-	source: string;
-	/** `children` nodes only: the table whose records are nested, and its foreign key column that links them. */
-	table?: string;
-	via?: string;
-	children: PlanStructureNode[];
-}
-
-/** A table's output configuration in plan format (snake_case: this is the wire format). */
-export interface PlanOutput {
-	file_name: string;
-	format: string;
-	csv: {
-		delimiter: string;
-		quote_all: boolean;
-		decimal: string;
-		date_format: string;
-		datetime_format: string;
-		include_header: boolean;
-		encoding: string;
-		line_ending: string;
-		null_token: string;
-		bool_true: string;
-		bool_false: string;
-	};
-	xlsx: {
-		sheet_name: string;
-		start_cell: string;
-		include_header: boolean;
-		freeze_header: boolean;
-		auto_filter: boolean;
-		auto_fit_columns: boolean;
-		date_format: string;
-		datetime_format: string;
-	};
-	json: {
-		root_name: string;
-		indent: number;
-		json_lines: boolean;
-		ascii_only: boolean;
-		date_format: string;
-		datetime_format: string;
-		encoding: string;
-		omit_nulls: boolean;
-		nodes: PlanStructureNode[];
-	};
-	xml: {
-		root_element: string;
-		record_element: string;
-		indent: number;
-		declaration: boolean;
-		date_format: string;
-		datetime_format: string;
-		encoding: string;
-		null_handling: string;
-		nodes: PlanStructureNode[];
-	};
-	fixed: {
-		include_header: boolean;
-		truncate: boolean;
-		line_ending: string;
-		date_format: string;
-		datetime_format: string;
-		decimal: string;
-		encoding: string;
-		fields: { column: string; width: number; align: string; pad: string }[];
-	};
-	sql: {
-		dialect: string;
-		table_name: string;
-		create_table: string;
-		constraints: boolean;
-		batch_size: number;
-		transaction: boolean;
-		line_ending: string;
-		encoding: string;
-	};
-	parquet: {
-		compression: string;
-		timestamp_unit: string;
-		/** Scale of exact decimals, or `null` to write `decimal` columns as floating point numbers. */
-		decimal_scale: number | null;
-	};
-}
-
-/** The complete job handed to the Python runner on stdin. */
-export interface Plan {
-	/** Folder of the project (or table) file — the anchor for the (relative) output folder. */
-	project_dir: string;
-	/** Output folder template with `{…}` variables (empty -> `output`), resolved in python/generate.py. */
-	output_path: string;
-	/** Project name for the `{project}` variable. */
-	project_name: string;
-	tables: PlanTable[];
-	lookups: { name: string; columns: string[]; rows: { values: string[]; weight: string }[] }[];
-	custom_generators: {
-		name: string;
-		parameters: { name: string; type: string }[];
-		generate: string;
-		parse_params: string;
-		display_value: string;
-		validate: string;
-	}[];
-	/** Custom file generators (.filegen) used by the plan's tables. */
-	file_generators: { name: string; extension: string; structure: string; write: string }[];
-	/** Preview mode (see table/preview.ts): write nothing, report this table's rows back instead. */
-	preview?: { table: string; limit: number };
-	/**
-	 * Seed all random values derive from (see Project.seed). Left out, the
-	 * runner draws one per run and reports it with its `start` event.
-	 */
-	seed?: number;
-	/** "Today" for generated values, as `2026-01-31T14:30:00` (see Project.referenceDate); left out, the moment of the run. */
-	reference_date?: string;
-}
-
-/**
- * Builds a table's plan columns including the resolved generator references
- * (table_refs/own_column_refs, which drive the generation order in
- * python/generate.py). Unresolvable generators are appended to `errors` as a
- * message; custom generators actually used are collected in
- * `usedCustomGenerators`. Shared basis for the full run (buildPlan) and the
- * table preview (table/preview.ts).
- */
-export function buildPlanColumns(
-	table: Table,
-	label: string,
-	generators: GeneratorBase[],
-	errors: string[],
-	usedCustomGenerators: Map<string, CustomGenerator>,
-): PlanColumn[] {
-	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
-	const ownForeignKeys = ownForeignKeysOf(table.columns);
-	const byId = generatorsById(generators);
-	return table.columns.map((column, columnIndex): PlanColumn => {
-		let generator: PlanColumn['generator'] = null;
-		const config = column.generator;
-		if (config?.id.trim()) {
-			const resolved = byId.get(config.id);
-			if (!resolved) {
-				errors.push(vscode.l10n.t('Column "{0}.{1}": generator "{2}" was not found.', label, column.name, config.id));
-			} else {
-				if (resolved instanceof CustomGenerator) {
-					usedCustomGenerators.set(resolved.name, resolved);
-				}
-				const refs = resolved.requiredRefs(config, referenceContext(column, ownColumns, ownForeignKeys));
-				generator = { ...config, table_refs: refs.tables, own_column_refs: refs.ownColumns };
-			}
-		}
-		// A share that is no number stops the run with the message the Problems
-		// view shows for it — generating without gaps would hide the mistake.
-		const rawNullPercent = (column.nullPercent ?? '').trim();
-		const nullPercent = rawNullPercent === '' ? 0 : parseNullPercent(rawNullPercent);
-		if (nullPercent === null) {
-			errors.push(
-				formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'null-invalid', detail: rawNullPercent }),
-			);
-		}
-		return {
-			name: column.name,
-			type: column.type,
-			pk: column.pk,
-			fk: column.fk,
-			fk_table: column.fkTable.trim(),
-			fk_column: column.fkColumn.trim(),
-			hidden: column.hidden,
-			unique: !!column.unique,
-			null_percent: nullPercent ?? 0,
-			generator,
-		};
-	});
-}
-
-/** Condenses the custom generators actually used into the plan format. */
-export function toPlanCustomGenerators(usedCustomGenerators: Map<string, CustomGenerator>): Plan['custom_generators'] {
-	return [...usedCustomGenerators.values()].map((generator) => ({
-		name: generator.name,
-		parameters: generator.file.parameters.map((p) => ({ name: p.name, type: p.type })),
-		generate: generator.file.code.generate,
-		parse_params: generator.file.code.parseParams,
-		display_value: generator.file.code.displayValue,
-		validate: generator.file.code.validate,
-	}));
-}
-
-/** All readable lookup lists in plan format — custom code can address any list via ctx.lookup(...). */
-export function toPlanLookups(lookupEntries: Awaited<ReturnType<typeof listLookups>>): Plan['lookups'] {
-	// Of two lists with the same name the first one counts, as in the editors
-	// and in validation (see toLookupRefs) — the runner would take the last.
-	const seen = new Set<string>();
-	return lookupEntries
-		.filter((entry) => {
-			if (!entry.lookup || seen.has(entry.name)) {
-				return false;
-			}
-			seen.add(entry.name);
-			return true;
-		})
-		.map((entry) => ({
-			name: entry.name,
-			columns: entry.lookup?.columns ?? [],
-			rows: (entry.lookup?.rows ?? []).map((row) => ({ values: row.values, weight: row.weight })),
-		}));
-}
-
-/**
- * Builds the plan for python/generate.py — or a list of errors if the project
- * is not runnable yet (missing files, missing or invalid record counts,
- * unresolvable generators). The errors mirror the editors' diagnostics; here
- * they are merely summarized briefly for the run notification.
- */
-function buildPlan(
-	projectUri: vscode.Uri,
-	project: Project,
-	entries: TableEntry[],
-	generators: GeneratorBase[],
-	lookupEntries: Awaited<ReturnType<typeof listLookups>>,
-	fileGeneratorEntries: Awaited<ReturnType<typeof listFileGenerators>>,
-): { plan: Plan } | { errors: string[] } {
-	// A seed or reference date that cannot be used stops the run with the
-	// message the Problems view shows for it — silently generating with another
-	// one would defeat what they are for.
-	const errors: string[] = validateProjectSettings(project).map(formatProjectIssueMessage);
-	const seed = parseSeed(project.seed);
-	const referenceDate = parseReferenceDate(project.referenceDate);
-	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
-	const selectedLabels = new Set<string>();
-	for (const projectTable of project.tables) {
-		const entry = byPath.get(projectTable.path);
-		if (entry?.table) {
-			selectedLabels.add(tableLabel(entry.table, entry.relativePath));
-		}
-	}
-
-	const usedCustomGenerators = new Map<string, CustomGenerator>();
-	const tables: PlanTable[] = [];
-
-	for (const projectTable of project.tables) {
-		const entry = byPath.get(projectTable.path);
-		if (!entry?.table) {
-			errors.push(vscode.l10n.t('"{0}" was not found.', projectTable.path));
-			continue;
-		}
-		const table = entry.table;
-		const label = tableLabel(table, entry.relativePath);
-
-		// Driving FK column: the first FK column with a valid target — together
-		// with the cardinality it determines the row count (see
-		// python/generate.py#run_table).
-		const driving = table.columns.find(
-			(column) =>
-				column.fk &&
-				column.fkTable.trim() !== '' &&
-				column.fkTable.trim() !== label &&
-				selectedLabels.has(column.fkTable.trim()),
-		);
-
-		// A leading lookup list determines the record count entirely (one per
-		// list row), so neither a fixed count nor a cardinality is read.
-		const drivingLookup = table.drivingLookup.trim();
-		if (drivingLookup && !lookupEntries.some((entry) => entry.name === drivingLookup)) {
-			errors.push(
-				vscode.l10n.t('Table "{0}": leading lookup list "{1}" was not found.', label, drivingLookup),
-			);
-			continue;
-		}
-
-		const rawRecords = (projectTable.records ?? '').trim();
-		let records: number | { min: number; max: number };
-		if (drivingLookup) {
-			// Ignored by the runner; kept as a number so the plan type stays simple.
-			records = 0;
-		} else if (driving) {
-			const cardinality = parseCardinality(rawRecords);
-			if (!cardinality) {
-				errors.push(vscode.l10n.t('Table "{0}": invalid number of related records (use e.g. "5" or "1..3").', label));
-				continue;
-			}
-			records = cardinality;
-		} else {
-			const count = parseCount(rawRecords);
-			if (count === null) {
-				errors.push(vscode.l10n.t('Table "{0}": invalid number of records (use e.g. "100").', label));
-				continue;
-			}
-			records = count;
-		}
-
-		const columns = buildPlanColumns(table, label, generators, errors, usedCustomGenerators);
-
-		tables.push({
-			path: entry.relativePath,
-			schema: table.schema.trim(),
-			name: table.name.trim() || entry.relativePath,
-			label,
-			records,
-			driving_fk: driving && !drivingLookup ? { table: driving.fkTable.trim(), column: driving.fkColumn.trim() } : null,
-			driving_fk_column: driving && !drivingLookup ? driving.name : null,
-			driving_lookup: drivingLookup || null,
-			columns,
-			output: toPlanOutput(table),
-		});
-	}
-
-	if (errors.length > 0) {
-		return { errors };
-	}
-
-	return {
-		plan: {
-			project_dir: vscode.Uri.joinPath(projectUri, '..').fsPath,
-			output_path: project.outputPath,
-			project_name: project.name.trim(),
-			tables,
-			lookups: toPlanLookups(lookupEntries),
-			custom_generators: toPlanCustomGenerators(usedCustomGenerators),
-			file_generators: toPlanFileGenerators(fileGeneratorEntries),
-			...(seed !== null ? { seed } : {}),
-			...(referenceDate !== null ? { reference_date: referenceDate } : {}),
-		},
-	};
 }

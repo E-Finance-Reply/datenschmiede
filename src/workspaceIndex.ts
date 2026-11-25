@@ -1,64 +1,29 @@
 import * as vscode from 'vscode';
-import { Project } from './project/model';
-import { parseProjectText } from './project/toml';
-import { ParseError } from './tomlUtil';
-import { TableEntry, buildTableEntry, readFileText, sortByPath } from './table/repository';
+import { TableEntry, buildTableEntry, readFileText } from './table/repository';
 import { GeneratorEntry, buildGeneratorEntry } from './generator/repository';
 import { LookupEntry, buildLookupEntry } from './lookup/repository';
 import { FileGeneratorEntry, buildFileGeneratorEntry } from './filegen/repository';
+import { ProjectItem, WorkspaceFileKind, fileKindOf, readProjectItem, sortByPath } from './workspace/items';
 
 /** Every file type of this extension that the index watches. */
 const WATCH_PATTERN = '**/*.{td,tdproject,lkp,tdgen,filegen}';
 
 /** File kind derived from the extension — lets consumers be notified selectively. */
-export type IndexedFileKind = 'td' | 'tdgen' | 'lkp' | 'tdproject' | 'filegen';
+export type IndexedFileKind = WorkspaceFileKind;
 
 /** Maps a URI to its indexed file kind, or `null` for unrelated files. */
-
 function kindOf(uri: vscode.Uri): IndexedFileKind | null {
-	const path = uri.path;
-	if (path.endsWith('.td')) {
-		return 'td';
-	}
-	if (path.endsWith('.tdgen')) {
-		return 'tdgen';
-	}
-	if (path.endsWith('.filegen')) {
-		return 'filegen';
-	}
-	if (path.endsWith('.lkp')) {
-		return 'lkp';
-	}
-	if (path.endsWith('.tdproject')) {
-		return 'tdproject';
-	}
-	return null;
+	return fileKindOf(uri.path);
 }
 
-/** A `.tdproject` file in the workspace — the project counterpart to TableEntry (only needed by the diagnostics). */
-export interface ProjectEntry {
+/** A `.tdproject` file in the workspace — the project counterpart to TableEntry. */
+export interface ProjectEntry extends ProjectItem {
 	uri: vscode.Uri;
-	/** Workspace-relative path (POSIX separators), via `vscode.workspace.asRelativePath`. */
-	relativePath: string;
-	/** Raw text at the time it was read. */
-	text: string;
-	/** The parsed project, or `null` if the file is not valid TOML (or could not be read). */
-	project: Project | null;
-	/** The parse error including its position if the TOML is broken (unset for read errors). */
-	error: ParseError | null;
 }
 
 /** Parses one `.tdproject` file into a {@link ProjectEntry}, capturing parse errors instead of throwing. */
 function buildProjectEntry(uri: vscode.Uri, relativePath: string, text: string | null): ProjectEntry {
-	if (text === null) {
-		return { uri, relativePath, text: '', project: null, error: null };
-	}
-	try {
-		return { uri, relativePath, text, project: parseProjectText(text), error: null };
-	} catch (err) {
-		const error = err instanceof ParseError ? err : new ParseError(err instanceof Error ? err.message : String(err));
-		return { uri, relativePath, text, project: null, error };
-	}
+	return { uri, ...readProjectItem(relativePath, text) };
 }
 
 /** A complete, internally consistent view of every Datenschmiede file in the workspace. */

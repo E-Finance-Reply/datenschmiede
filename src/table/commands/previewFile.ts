@@ -1,11 +1,10 @@
 import * as vscode from 'vscode';
 import { parseTableText } from '../toml';
 import { runTablePreview } from '../preview';
-import { tableLabel } from '../repository';
 import { Table, outputExtension } from '../model';
 import { setPreviewContent } from '../previewDocument';
 import { customFormatName, isCustomFormat } from '../../filegen/model';
-import { toFileGeneratorOptions } from '../../filegen/repository';
+import { tableLabel, toFileGeneratorOptions } from '../../workspace/items';
 import { WorkspaceIndex } from '../../workspaceIndex';
 
 /**

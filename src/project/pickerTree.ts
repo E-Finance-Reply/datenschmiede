@@ -1,5 +1,5 @@
 import { Project } from './model';
-import type { TableEntry } from '../table/repository';
+import type { TableItem } from '../workspace/items';
 import { buildRequiredEdges, closureOf } from '../table/references';
 import { logicalTableName, outgoingFkColumn } from '../table/model';
 import { GeneratorBase } from '../generator/base';
@@ -60,7 +60,7 @@ export type ProjectPickerNode = ProjectPickerGroupNode | ProjectPickerTableNode;
  * including per-table selection and lock state. Tables without a schema (or
  * with broken TOML) end up at the root level.
  */
-export function buildPickerTree(project: Project, entries: TableEntry[], generators: GeneratorBase[] = []): ProjectPickerNode[] {
+export function buildPickerTree(project: Project, entries: TableItem[], generators: GeneratorBase[] = []): ProjectPickerNode[] {
 	const explicit = new Set(project.tables.map((t) => t.path));
 	// Derive the reference edges from the entries ONCE (resolving FK columns +
 	// generator references is the expensive part) — each of the following
@@ -87,7 +87,7 @@ export function buildPickerTree(project: Project, entries: TableEntry[], generat
 		return closureOf(others, edges).has(path);
 	}
 
-	function toTableNode(entry: TableEntry): ProjectPickerTableNode {
+	function toTableNode(entry: TableItem): ProjectPickerTableNode {
 		if (!entry.table) {
 			return {
 				kind: 'table',
@@ -129,7 +129,7 @@ export function buildPickerTree(project: Project, entries: TableEntry[], generat
 	interface MutableGroup {
 		segment: string;
 		children: Map<string, MutableGroup>;
-		entries: TableEntry[];
+		entries: TableItem[];
 	}
 	const root: MutableGroup = { segment: '', children: new Map(), entries: [] };
 	for (const entry of entries) {

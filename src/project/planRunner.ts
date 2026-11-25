@@ -1,123 +1,19 @@
 import * as vscode from 'vscode';
-import { spawn } from 'child_process';
-import { promises as fs } from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions } from '../table/model';
-import type { Plan, PlanOutput, PlanStructureNode } from './run';
+import type { Plan } from './plan';
+import { runRunnerProcess } from './runnerProcess';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
-import { createStreamDecoder, encodeUtf8, pythonEnv } from '../encoding';
+import { encodeUtf8 } from '../encoding';
 import { installWithPip } from './requirements';
 
 /**
- * Shared building blocks for the two callers of the Python runner
- * (python/generate.py): the full generator run (project/run.ts) and the table
- * preview (table/preview.ts). Everything both do identically lives here —
- * writing the plan file, starting the process, reading the JSON-lines protocol,
- * handling `log`/`error` events, cleaning up — so it does not have to be
- * maintained twice.
+ * Shared building blocks for the callers of the Python runner inside VS Code:
+ * the full generator run (project/run.ts), the table preview (table/preview.ts)
+ * and the profiling of data files (import/profile/run.ts). Everything they do
+ * identically lives here — writing the plan file, handling `log`/`error`
+ * events, cleaning up — so it does not have to be maintained twice. The process
+ * itself and its protocol are those of runnerProcess.ts, which the command line
+ * uses as well.
  */
-
-/** A table's output configuration in plan format (counterpart to Table.output, snake_case for Python). */
-export function toPlanOutput(table: Table): PlanOutput {
-	const { csv, xlsx, json, xml, fixed } = table.output;
-	// A table handed over by a form that predates these two blocks has none.
-	const sql = { ...createDefaultSqlOptions(), ...(table.output.sql ?? {}) };
-	const parquet = { ...createDefaultParquetOptions(), ...(table.output.parquet ?? {}) };
-	const decimalScale = (parquet.decimalScale ?? '').trim();
-	return {
-		file_name: table.output.fileName,
-		format: table.output.format || 'csv',
-		csv: {
-			delimiter: csv.delimiter,
-			quote_all: csv.quoteAll,
-			decimal: csv.decimal,
-			date_format: csv.dateFormat,
-			datetime_format: csv.datetimeFormat,
-			include_header: csv.includeHeader,
-			encoding: csv.encoding,
-			line_ending: csv.lineEnding || '',
-			null_token: csv.nullToken ?? '',
-			bool_true: csv.boolTrue || 'True',
-			bool_false: csv.boolFalse || 'False',
-		},
-		xlsx: {
-			sheet_name: xlsx.sheetName,
-			start_cell: xlsx.startCell,
-			include_header: xlsx.includeHeader,
-			freeze_header: xlsx.freezeHeader,
-			auto_filter: xlsx.autoFilter,
-			auto_fit_columns: xlsx.autoFitColumns,
-			date_format: xlsx.dateFormat,
-			datetime_format: xlsx.datetimeFormat,
-		},
-		json: {
-			root_name: json.rootName,
-			indent: json.indent,
-			json_lines: json.jsonLines,
-			ascii_only: json.asciiOnly,
-			date_format: json.dateFormat,
-			datetime_format: json.datetimeFormat,
-			encoding: json.encoding,
-			omit_nulls: !!json.omitNulls,
-			nodes: toPlanStructureNodes(json.nodes),
-		},
-		xml: {
-			root_element: xml.rootElement,
-			record_element: xml.recordElement,
-			indent: xml.indent,
-			declaration: xml.declaration,
-			date_format: xml.dateFormat,
-			datetime_format: xml.datetimeFormat,
-			encoding: xml.encoding,
-			null_handling: xml.nullHandling || 'empty',
-			nodes: toPlanStructureNodes(xml.nodes),
-		},
-		fixed: {
-			include_header: fixed.includeHeader,
-			truncate: fixed.truncate,
-			line_ending: fixed.lineEnding,
-			date_format: fixed.dateFormat,
-			datetime_format: fixed.datetimeFormat,
-			decimal: fixed.decimal,
-			encoding: fixed.encoding,
-			fields: fixed.fields.map((field) => ({
-				column: field.column.trim(),
-				width: Math.max(0, Math.trunc(field.width)),
-				align: field.align || 'left',
-				pad: field.pad || ' ',
-			})),
-		},
-		sql: {
-			dialect: sql.dialect || 'ansi',
-			table_name: sql.tableName,
-			create_table: sql.createTable || 'none',
-			constraints: sql.constraints,
-			batch_size: Math.max(0, Math.trunc(sql.batchSize) || 0),
-			transaction: sql.transaction,
-			line_ending: sql.lineEnding || 'lf',
-			encoding: sql.encoding || 'utf-8',
-		},
-		parquet: {
-			compression: parquet.compression || 'snappy',
-			timestamp_unit: parquet.timestampUnit || 'us',
-			decimal_scale: /^\d+$/.test(decimalScale) ? Number(decimalScale) : null,
-		},
-	};
-}
-
-/** The JSON/XML target structure in plan format — nested, unlike the flat list on disk. */
-function toPlanStructureNodes(nodes: StructureNode[]): PlanStructureNode[] {
-	return nodes.map((node) => ({
-		name: node.name.trim(),
-		kind: node.kind,
-		value_type: node.valueType || 'auto',
-		source_kind: node.sourceKind || 'column',
-		source: node.source,
-		...(node.kind === 'children' ? { table: (node.table ?? '').trim(), via: (node.via ?? '').trim() } : {}),
-		children: toPlanStructureNodes(node.children),
-	}));
-}
 
 /**
  * Writes the plan as JSON into the extension's global storage (not part of the
@@ -188,39 +84,25 @@ export interface PlanProcessResult {
 export async function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcessResult> {
 	const channel = getOutputChannel();
 	const scriptPath = vscode.Uri.joinPath(options.context.extensionUri, 'python', options.script ?? 'generate.py').fsPath;
-	// The runner keeps finished tables in a DuckDB file and removes it when it
-	// ends — but not when it is killed, which is what cancelling a run does. So
-	// the folder for it is created here and removed here, whatever happened to
-	// the process. Without it the runner falls back to a folder of its own.
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'datenschmiede-')).catch(() => undefined);
+	const abort = new AbortController();
+	const cancelSub = options.token?.onCancellationRequested(() => {
+		if (options.onCancel) {
+			options.onCancel();
+		}
+		abort.abort();
+	});
+	let reportedError = false;
 
-	return new Promise<PlanProcessResult>((resolve) => {
-		const child = spawn(options.pythonPath, [scriptPath, options.planUri.fsPath, ...(tempDir ? [tempDir] : [])], {
-			cwd: options.cwd,
-			env: pythonEnv(),
-		});
-		options.token?.onCancellationRequested(() => {
-			if (options.onCancel) {
-				options.onCancel();
-			}
-			child.kill();
-		});
-
-		let stdoutRest = '';
-		let stderrText = '';
-		let reportedError = false;
-
-		const handleEvent = (line: string) => {
-			const trimmed = line.trim();
-			if (!trimmed) {
-				return;
-			}
-			let event: Record<string, unknown>;
-			try {
-				event = JSON.parse(trimmed);
-			} catch {
-				return;
-			}
+	const result = await runRunnerProcess({
+		pythonPath: options.pythonPath,
+		scriptPath,
+		planPath: options.planUri.fsPath,
+		cwd: options.cwd,
+		signal: abort.signal,
+		// Python stderr (warnings, unexpected output) goes to the
+		// "Datenschmiede" output channel in full.
+		onStderr: (text) => channel.append(text),
+		onEvent: (event) => {
 			switch (event.event) {
 				case 'log': {
 					// ctx.log(...) from (custom) generators.
@@ -259,48 +141,20 @@ export async function runPlanProcess(options: PlanProcessOptions): Promise<PlanP
 					options.onEvent(event);
 					break;
 			}
-		};
-
-		// One decoder per stream, so that a multi-byte character split across two
-		// chunks survives (see createStreamDecoder).
-		const decodeStdout = createStreamDecoder();
-		const decodeStderr = createStreamDecoder();
-
-		child.stdout.on('data', (chunk: Buffer) => {
-			stdoutRest += decodeStdout(chunk);
-			const lines = stdoutRest.split('\n');
-			stdoutRest = lines.pop() ?? '';
-			for (const line of lines) {
-				handleEvent(line);
-			}
-		});
-		child.stderr.on('data', (chunk: Buffer) => {
-			const text = decodeStderr(chunk);
-			stderrText += text;
-			// Python stderr (warnings, unexpected output) goes to the
-			// "Datenschmiede" output channel in full.
-			channel.append(text);
-		});
-
-		child.on('error', (err) => {
-			reportedError = true;
-			log(`ERROR: unable to start python: ${String(err.message)}`);
-			void showErrorWithDetails(vscode.l10n.t('Unable to start Python: {0}', String(err.message)));
-		});
-		child.on('close', (code) => {
-			handleEvent(stdoutRest);
-			void vscode.workspace.fs.delete(options.planUri).then(undefined, () => undefined);
-			if (tempDir) {
-				// A few retries: on Windows the file of a process that was just
-				// killed can stay locked for a moment.
-				void fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
-			}
-			resolve({
-				code,
-				cancelled: options.token?.isCancellationRequested ?? false,
-				reportedError,
-				stderrText,
-			});
-		});
+		},
 	});
+
+	cancelSub?.dispose();
+	void vscode.workspace.fs.delete(options.planUri).then(undefined, () => undefined);
+	if (result.spawnError) {
+		reportedError = true;
+		log(`ERROR: unable to start python: ${String(result.spawnError.message)}`);
+		void showErrorWithDetails(vscode.l10n.t('Unable to start Python: {0}', String(result.spawnError.message)));
+	}
+	return {
+		code: result.code,
+		cancelled: options.token?.isCancellationRequested ?? false,
+		reportedError,
+		stderrText: result.stderrText,
+	};
 }

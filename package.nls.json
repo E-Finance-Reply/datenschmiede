@@ -13,6 +13,7 @@
 	"command.newFileGenerator.title": "New File Generator…",
 	"command.runGeneration.title": "Generate Test Data",
 	"command.generateTestData.title": "Generate Test Data (Select Project)…",
+	"command.copyCommandLine.title": "Copy Command Line",
 	"command.previewFile.title": "Preview File",
 	"command.selectPythonInterpreter.title": "Select Python Interpreter…",
 	"viewsContainer.datenschmiede.title": "Datenschmiede",

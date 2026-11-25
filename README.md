@@ -1145,6 +1145,80 @@ beim Schreiben geladen.
 Solange der Lauf eines Projekts läuft, startet kein zweiter für dasselbe
 Projekt: ein weiterer Start meldet nur, dass bereits generiert wird.
 
+## Kommandozeile
+
+Ein Projekt lässt sich auch **ohne den Editor** erzeugen — in einem Terminal,
+einem Skript oder einer Pipeline. Die Erweiterung bringt dafür `dist/cli.js`
+mit: dieselben Dateien, derselbe Plan und derselbe Läufer wie beim Run-Knopf,
+nur dass **Node.js** (ab Version 20) den Aufruf übernimmt statt VS Code.
+
+```bash
+node <Erweiterung>/dist/cli.js run webshop.tdproject
+node <Erweiterung>/dist/cli.js validate .
+```
+
+Den fertigen Aufruf für ein Projekt legt **„Datenschmiede: Kommandozeile
+kopieren“** in die Zwischenablage (Befehlspalette, Kontextmenü des Projekts in
+Seitenleiste und Explorer) — samt dem Pfad der installierten Erweiterung, der
+sich mit jeder Version ändert. Für eine Pipeline genügt die `.vsix` eines
+Releases: sie ist ein ZIP-Archiv, entpackt liegt die Kommandozeile unter
+`extension/dist/cli.js` und bringt alles mit, was sie braucht. In einem
+ausgecheckten und gebauten Repository macht `npm link` daraus den Befehl
+`datenschmiede`.
+
+### `run <projekt.tdproject>`
+
+Erzeugt die Dateien des Projekts und meldet Tabelle für Tabelle, was
+entstanden ist.
+
+| Option | Wirkung |
+| --- | --- |
+| `--root <Ordner>` | Workspace-Ordner: darauf beziehen sich die Tabellenpfade des Projekts, und darin werden Nachschlagelisten und Generatoren gesucht. Ohne die Option ist es der nächste Ordner oberhalb der Projektdatei, unter dem alle Tabellen des Projekts liegen |
+| `--python <Pfad>` | Interpreter (Python ab 3.10). Ohne die Option: die Umgebungsvariable `DATENSCHMIEDE_PYTHON`, dann der im Projekt verknüpfte Interpreter, sofern es ihn auf diesem Rechner gibt, dann `python` bzw. `python3` aus dem Suchpfad |
+| `--seed <Zahl>`, `--date <Datum>` | Seed und Stichtag dieses Laufs statt der im Projekt gesetzten |
+| `--output <Ordner>` | Ausgabeordner statt des im Projekt gesetzten, relativ zum aktuellen Ordner; Variablen wie `{date}` gelten weiter |
+| `--scale <Faktor>` | multipliziert die festen Datensatzanzahlen — `0.1` für einen schnellen Probelauf, `10` für einen Lasttest. Anzahlen je referenziertem Datensatz (`1..3`) bleiben, sie wachsen über ihre Elterntabellen mit |
+| `--check` | hält vor dem Erzeugen an: liest alles, baut den Plan, prüft Interpreter und Pakete und sagt, ob der Lauf starten kann |
+| `--emit-plan <Datei>` | schreibt den Plan des Laufs als JSON (`-` für die Standardausgabe) und hält an — ganz ohne Python |
+| `--json` | gibt den Fortschritt als JSON-Zeilen aus: die Ereignisse des Läufers, unverändert |
+
+Fehlt ein Python-Paket — eines des Läufers oder eines aus der
+Requirements-Datei des Projekts —, nennt der Aufruf den passenden
+`pip install`-Befehl und endet; installiert wird nichts von selbst. Ein mit
+<kbd>Strg</kbd>+<kbd>C</kbd> abgebrochener Lauf räumt seine temporären Dateien
+auf.
+
+### `validate [Ordner]`
+
+Prüft alle Dateien des Ordners (ohne Angabe: des aktuellen) nach denselben
+Regeln wie die Ansicht **Probleme** und gibt je Befund eine Zeile aus:
+
+```text
+tables/sales/positionen.td:64:1: Fehler [fk-table-not-found] Fremdschlüssel-Spalte „artikel_nr“ referenziert die Tabelle „shop.core.artikel“, die nicht gefunden wurde. …
+```
+
+| Option | Wirkung |
+| --- | --- |
+| `--python <Pfad>` | prüft mit diesem Interpreter auch den Code der Generatoren: die Syntax aller Methoden und die `validate`-Methode je Spalte. Ohne die Option entfallen diese beiden Prüfungen — der Editor hat immer einen Interpreter, eine Pipeline nicht unbedingt |
+| `--strict` | Warnungen zählen als Probleme |
+| `--json` | ein JSON-Dokument mit allen Befunden statt der Zeilen |
+
+### Rückgabewerte und Sprache
+
+| Wert | Bedeutung |
+| --- | --- |
+| `0` | fertig |
+| `1` | das Erzeugen ist fehlgeschlagen (Fehler im Läufer oder in eigenem Code) |
+| `2` | Probleme in den Dateien: das Projekt ist nicht lauffähig, oder `validate` hat Fehler gefunden |
+| `3` | kein brauchbarer Interpreter, oder es fehlen Pakete |
+| `4` | Datei oder Ordner nicht gefunden |
+| `64` | falscher Aufruf |
+| `130` | abgebrochen |
+
+Die Meldungen erscheinen in der Sprache des Systems; `--lang de` bzw.
+`--lang en` oder die Umgebungsvariable `DATENSCHMIEDE_LANG` legen sie fest.
+`--help` listet alle Optionen, `--version` nennt die Version der Erweiterung.
+
 ## Dateiformat (`.td`)
 
 ```toml
@@ -1246,19 +1320,21 @@ npm run watch          # esbuild im Watch-Modus
 npm run check-types    # TypeScript-Typprüfung
 npm test               # Tests des Extension-Hosts (node:test)
 npm run test:py        # Tests des Python-Läufers (pytest)
-npm run package        # Produktions-Build (dist/extension.js)
+npm run package        # Produktions-Build (dist/extension.js, dist/cli.js)
 npm run vsix           # .vsix-Paket (ruft Typprüfung und Produktions-Build auf)
 ```
 
 Die Tests des Extension-Hosts liegen als `<name>.test.ts` neben dem Code, den
 sie prüfen, und decken alles ab, was ohne VS Code läuft (Lesen und Schreiben
-der Dateiformate, Validierung, Generator-Definitionen); jede Datei unter
-`samples/` muss dabei Lesen und Schreiben unverändert überstehen. Die Tests des
+der Dateiformate, Validierung, Generator-Definitionen, der Plan eines Laufs,
+die Kommandozeile); jede Datei unter `samples/` muss dabei Lesen und Schreiben
+unverändert überstehen. Die Tests des
 Läufers liegen unter [`python/tests/`](python/tests/) und brauchen die Pakete
 aus [`python/tests/requirements.txt`](python/tests/requirements.txt). Beide
 laufen bei jedem Push und Pull Request im Workflow
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml), auf Linux und Windows
-und mit Python 3.10 sowie der neuesten Version.
+und mit Python 3.10 sowie der neuesten Version; dort prüft und erzeugt
+außerdem die Kommandozeile die Beispielprojekte.
 
 Anschließend in VS Code mit **F5** starten („Extension ausführen“) — öffnet
 ein Extension Development Host-Fenster. Da die Extension `ms-python.python`

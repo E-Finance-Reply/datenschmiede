@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { GeneratorFile, createEmptyGeneratorFile } from './model';
 import { parseGeneratorText, serializeGenerator } from './toml';
 import { CellRole, CellSpec, cellsToFile, fileToCells } from './notebookCells';
-import { toPlanLookups } from '../project/run';
+import { toPlanLookups } from '../project/plan';
 import { listLookups } from '../lookup/repository';
 import { decodeUtf8, encodeUtf8 } from '../encoding';
 import { NotebookKernelController, ROLE_KEY } from '../notebookKernel';

@@ -1,14 +1,23 @@
 import * as vscode from 'vscode';
 import { parseTableText } from './toml';
-import { listTables, tableLabel } from './repository';
+import { listTables } from './repository';
 import { computeRequiredClosure } from './references';
-import { listGenerators, toGeneratorList } from '../generator/repository';
+import { listGenerators } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
-import { listFileGenerators, toPlanFileGenerators } from '../filegen/repository';
+import { listFileGenerators } from '../filegen/repository';
 import { CustomGenerator } from '../generator/custom';
 import { resolveAnyInterpreter } from '../project/python';
-import { Plan, PlanTable, buildPlanColumns, toPlanCustomGenerators, toPlanLookups } from '../project/run';
-import { runPlanProcess, toPlanOutput, writePlanFile } from '../project/planRunner';
+import {
+	Plan,
+	PlanTable,
+	buildPlanColumns,
+	toPlanCustomGenerators,
+	toPlanFileGenerators,
+	toPlanLookups,
+	toPlanOutput,
+} from '../project/plan';
+import { runPlanProcess, writePlanFile } from '../project/planRunner';
+import { tableLabel, toGeneratorList } from '../workspace/items';
 import { log, showErrorWithDetails } from '../outputChannel';
 
 /** Number of records produced for a table preview. */

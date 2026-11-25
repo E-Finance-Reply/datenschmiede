@@ -1,11 +1,9 @@
-import type { LookupEntry } from '../lookup/repository';
 import { Project } from './model';
 import type { RunResult } from './runResults';
-import type { TableEntry } from '../table/repository';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, isTemporaryFormat, logicalTableName, outgoingFkColumn, outputExtension } from '../table/model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
-import type { FileGeneratorOption } from '../filegen/repository';
+import type { FileGeneratorOption, LookupItem, TableItem } from '../workspace/items';
 
 /**
  * A row of the output files overview on the overview tab: which file the
@@ -74,8 +72,8 @@ function labelOf(table: Table, fallbackPath: string): string {
 /** Builds the overview tab's output files list (one row per selected table). */
 export function buildOutputFiles(
 	project: Project,
-	entries: TableEntry[],
-	lookups: LookupEntry[] = [],
+	entries: TableItem[],
+	lookups: LookupItem[] = [],
 	lastRun?: RunResult | null,
 	fileGenerators: FileGeneratorOption[] = [],
 ): OutputFileRow[] {
@@ -93,7 +91,7 @@ export function buildOutputFiles(
 
 	// Selected tables keyed by logical identity, so a referenced table's FK
 	// chain can be traced back to the primary table.
-	const byLabel = new Map<string, { entry: TableEntry; records?: string }>();
+	const byLabel = new Map<string, { entry: TableItem; records?: string }>();
 	for (const projectTable of project.tables) {
 		const entry = byPath.get(projectTable.path);
 		if (entry?.table) {
@@ -102,7 +100,7 @@ export function buildOutputFiles(
 	}
 
 	/** First outgoing FK reference (the same rule as the run's driving FK column, see project/run.ts). */
-	function outgoingLabel(entry: TableEntry): string | undefined {
+	function outgoingLabel(entry: TableItem): string | undefined {
 		if (!entry.table) {
 			return undefined;
 		}

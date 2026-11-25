@@ -1,7 +1,8 @@
 # Checks every push and pull request: type check, build, the tests of the
 # extension host code that runs without VS Code (node:test) and of the Python
-# runner (pytest), and what the .vsix would contain. The release workflow calls
-# this one first, so nothing is packaged that fails here.
+# runner (pytest), a run of the samples through the command line, and what the
+# .vsix would contain. The release workflow calls this one first, so nothing is
+# packaged that fails here.
 name: CI
 
 on:
@@ -79,6 +80,15 @@ jobs:
       - name: Tests of the Python runner
         run: npm run test:py
 
+      # The built command line end to end, with the interpreter of the tests:
+      # the samples have no findings, and both sample projects generate.
+      - name: Command line on the samples
+        shell: bash
+        run: |
+          node dist/cli.js validate samples --python python --strict --lang en
+          node dist/cli.js run samples/webshop.tdproject --python python --scale 0.1 --output "$RUNNER_TEMP/webshop" --lang en
+          node dist/cli.js run samples/exporte.tdproject --python python --output "$RUNNER_TEMP/exporte" --lang en
+
   package:
     name: Contents of the .vsix
     runs-on: ubuntu-latest
@@ -102,5 +112,7 @@ jobs:
             exit 1
           fi
           grep -qx 'dist/extension.js' files.txt
+          grep -qx 'dist/cli.js' files.txt
+          grep -qx 'l10n/bundle.l10n.de.json' files.txt
           grep -qx 'python/generate.py' files.txt
           grep -qx 'python/profile_data.py' files.txt

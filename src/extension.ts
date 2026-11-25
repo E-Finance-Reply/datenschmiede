@@ -15,6 +15,7 @@ import { newGeneratorCommand } from './generator/commands/newGenerator';
 import { newFileGeneratorCommand } from './filegen/commands/newFileGenerator';
 import { selectPythonInterpreterCommand } from './project/commands/selectPythonInterpreter';
 import { generateWithProjectPickCommand } from './project/commands/generateWithProjectPick';
+import { copyCommandLineCommand } from './project/commands/copyCommandLine';
 import { runGenerationCommand } from './project/run';
 import { checkPython310Available } from './project/python';
 import { disposeOutputChannel } from './outputChannel';
@@ -24,6 +25,7 @@ import { registerSidebarCommands, toUri } from './sidebar/commands';
 import { registerReferenceCommands } from './refs/commands';
 import { registerReferenceFollower } from './refs/follow';
 import { copyBigQuerySchemaQueryCommand, importTablesCommand } from './import/commands/importTables';
+import { useTranslator } from './l10n';
 
 /**
  * Extension entry point: wires up the three custom editors (.td, .tdproject,
@@ -32,6 +34,10 @@ import { copyBigQuerySchemaQueryCommand, importTablesCommand } from './import/co
  * `context.subscriptions` so VS Code disposes it on deactivation.
  */
 export function activate(context: vscode.ExtensionContext): void {
+	// The checks and the plan building run without VS Code and translate
+	// through src/l10n.ts — inside the editor that is VS Code's own bundle.
+	useTranslator((message, ...args) => vscode.l10n.t(message, ...args));
+
 	// Shared workspace index (ONE set of file watchers, ONE parse cache) used by
 	// diagnostics, the table editor and the project editor — see workspaceIndex.ts.
 	const index = new WorkspaceIndex();
@@ -102,6 +108,13 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(
 		vscode.commands.registerCommand('datenschmiede.generateTestData', () =>
 			generateWithProjectPickCommand(context, index),
+		),
+	);
+
+	// The call that generates a project without the editor (see src/cli).
+	context.subscriptions.push(
+		vscode.commands.registerCommand('datenschmiede.copyCommandLine', (argument: unknown) =>
+			copyCommandLineCommand(context, toUri(argument)),
 		),
 	);
 

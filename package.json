@@ -35,6 +35,9 @@
 		"workspaceContains:**/*.filegen"
 	],
 	"main": "./dist/extension.js",
+	"bin": {
+		"datenschmiede": "./dist/cli.js"
+	},
 	"extensionDependencies": [
 		"ms-python.python"
 	],
@@ -309,6 +312,11 @@
 				"icon": "$(play)"
 			},
 			{
+				"command": "datenschmiede.copyCommandLine",
+				"title": "%command.copyCommandLine.title%",
+				"category": "Datenschmiede"
+			},
+			{
 				"command": "datenschmiede.previewFile",
 				"title": "%command.previewFile.title%",
 				"category": "Datenschmiede",
@@ -414,6 +422,11 @@
 					"group": "0_run@1"
 				},
 				{
+					"command": "datenschmiede.copyCommandLine",
+					"when": "resourceExtname == .tdproject",
+					"group": "0_run@3"
+				},
+				{
 					"command": "datenschmiede.previewFile",
 					"when": "resourceExtname == .td",
 					"group": "0_run@2"
@@ -496,6 +509,10 @@
 				},
 				{
 					"command": "datenschmiede.generateTestData"
+				},
+				{
+					"command": "datenschmiede.copyCommandLine",
+					"when": "activeCustomEditorId == datenschmiede.projectEditor || resourceExtname == .tdproject"
 				},
 				{
 					"command": "datenschmiede.previewFile"
@@ -583,6 +600,11 @@
 					"command": "datenschmiede.runGeneration",
 					"when": "viewItem == datenschmiede.project",
 					"group": "1_run@1"
+				},
+				{
+					"command": "datenschmiede.copyCommandLine",
+					"when": "viewItem == datenschmiede.project",
+					"group": "1_run@2"
 				},
 				{
 					"command": "datenschmiede.previewFile",

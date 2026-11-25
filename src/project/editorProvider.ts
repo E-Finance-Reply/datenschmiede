@@ -11,13 +11,13 @@ import { openRelativeLink } from '../util';
 import { encodeUtf8 } from '../encoding';
 import { SelfEdits, editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getProjectWebviewStrings } from './webviewStrings';
-import { tableLabel, TableEntry } from '../table/repository';
+import { TableEntry } from '../table/repository';
 import { computeRequiredClosure } from '../table/references';
 import { ResolvedPythonStatus, ensurePythonLinked, pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { GeneratorBase } from '../generator/base';
-import { toGeneratorList } from '../generator/repository';
 import { WorkspaceIndex } from '../workspaceIndex';
-import { FileGeneratorEntry, toFileGeneratorOptions } from '../filegen/repository';
+import { FileGeneratorEntry } from '../filegen/repository';
+import { tableLabel, toFileGeneratorOptions, toGeneratorList } from '../workspace/items';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { toGeneratorList } from '../generator/repository';
+import { toGeneratorList } from '../workspace/items';
 import { WorkspaceIndex, WorkspaceSnapshot } from '../workspaceIndex';
 import { ExistingNames, LineEdit, RefFile, RefWorkspace, RenamePlan, lineEdits } from './rename';
 

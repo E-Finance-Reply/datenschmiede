@@ -1,0 +1,564 @@
+import { Project, parseReferenceDate, parseSeed } from './model';
+import { validateProjectSettings } from './validation';
+import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
+import { l10n } from '../l10n';
+import { parseCardinality, parseCount } from '../table/cardinality';
+import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions, parseNullPercent } from '../table/model';
+import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
+import { GeneratorBase, generatorsById } from '../generator/base';
+import { CustomGenerator } from '../generator/custom';
+import { LookupList } from '../lookup/model';
+import { FileGeneratorFile } from '../filegen/model';
+import { tableLabel } from '../workspace/items';
+
+/**
+ * The plan of a run: everything python/generate.py needs to know, as one JSON
+ * document — and how it is built from a project, its tables, the lookup lists
+ * and the generators. Without VS Code, so the generator run of the editor
+ * (project/run.ts), the table preview (table/preview.ts) and the command line
+ * (src/cli) build the very same plan.
+ */
+
+/** One column as handed to python/generate.py (snake_case: this is the wire format). */
+export interface PlanColumn {
+	name: string;
+	type: string;
+	pk: boolean;
+	fk: boolean;
+	fk_table: string;
+	fk_column: string;
+	/** Column is generated but not written to the output file (see Column.hidden). */
+	hidden: boolean;
+	/** The values must be distinct (see Column.unique); a primary key is read from `pk`. */
+	unique: boolean;
+	/** Share of the values to leave empty, 0..100 (see Column.nullPercent). */
+	null_percent: number;
+	generator: (GeneratorConfig & { table_refs: string[]; own_column_refs: string[] }) | null;
+}
+
+/** One table of the plan, including its record count and output settings. */
+export interface PlanTable {
+	path: string;
+	schema: string;
+	name: string;
+	label: string;
+	records: number | { min: number; max: number };
+	driving_fk: { table: string; column: string } | null;
+	driving_fk_column: string | null;
+	/**
+	 * Name of the lookup list leading this table: it then gets exactly one
+	 * record per list row (each row used once, in list order) and `records` is
+	 * ignored — see Table.drivingLookup and run_table in python/generate.py.
+	 */
+	driving_lookup: string | null;
+	columns: PlanColumn[];
+	output: PlanOutput;
+}
+
+/** One node of the JSON/XML target structure in plan format (see StructureNode). */
+export interface PlanStructureNode {
+	name: string;
+	kind: string;
+	value_type: string;
+	source_kind: string;
+	source: string;
+	/** `children` nodes only: the table whose records are nested, and its foreign key column that links them. */
+	table?: string;
+	via?: string;
+	children: PlanStructureNode[];
+}
+
+/** A table's output configuration in plan format (snake_case: this is the wire format). */
+export interface PlanOutput {
+	file_name: string;
+	format: string;
+	csv: {
+		delimiter: string;
+		quote_all: boolean;
+		decimal: string;
+		date_format: string;
+		datetime_format: string;
+		include_header: boolean;
+		encoding: string;
+		line_ending: string;
+		null_token: string;
+		bool_true: string;
+		bool_false: string;
+	};
+	xlsx: {
+		sheet_name: string;
+		start_cell: string;
+		include_header: boolean;
+		freeze_header: boolean;
+		auto_filter: boolean;
+		auto_fit_columns: boolean;
+		date_format: string;
+		datetime_format: string;
+	};
+	json: {
+		root_name: string;
+		indent: number;
+		json_lines: boolean;
+		ascii_only: boolean;
+		date_format: string;
+		datetime_format: string;
+		encoding: string;
+		omit_nulls: boolean;
+		nodes: PlanStructureNode[];
+	};
+	xml: {
+		root_element: string;
+		record_element: string;
+		indent: number;
+		declaration: boolean;
+		date_format: string;
+		datetime_format: string;
+		encoding: string;
+		null_handling: string;
+		nodes: PlanStructureNode[];
+	};
+	fixed: {
+		include_header: boolean;
+		truncate: boolean;
+		line_ending: string;
+		date_format: string;
+		datetime_format: string;
+		decimal: string;
+		encoding: string;
+		fields: { column: string; width: number; align: string; pad: string }[];
+	};
+	sql: {
+		dialect: string;
+		table_name: string;
+		create_table: string;
+		constraints: boolean;
+		batch_size: number;
+		transaction: boolean;
+		line_ending: string;
+		encoding: string;
+	};
+	parquet: {
+		compression: string;
+		timestamp_unit: string;
+		/** Scale of exact decimals, or `null` to write `decimal` columns as floating point numbers. */
+		decimal_scale: number | null;
+	};
+}
+
+/** The complete job handed to the Python runner on stdin. */
+export interface Plan {
+	/** Folder of the project (or table) file — the anchor for the (relative) output folder. */
+	project_dir: string;
+	/** Output folder template with `{…}` variables (empty -> `output`), resolved in python/generate.py. */
+	output_path: string;
+	/** Project name for the `{project}` variable. */
+	project_name: string;
+	tables: PlanTable[];
+	lookups: { name: string; columns: string[]; rows: { values: string[]; weight: string }[] }[];
+	custom_generators: {
+		name: string;
+		parameters: { name: string; type: string }[];
+		generate: string;
+		parse_params: string;
+		display_value: string;
+		validate: string;
+	}[];
+	/** Custom file generators (.filegen) used by the plan's tables. */
+	file_generators: { name: string; extension: string; structure: string; write: string }[];
+	/** Preview mode (see table/preview.ts): write nothing, report this table's rows back instead. */
+	preview?: { table: string; limit: number };
+	/**
+	 * Seed all random values derive from (see Project.seed). Left out, the
+	 * runner draws one per run and reports it with its `start` event.
+	 */
+	seed?: number;
+	/** "Today" for generated values, as `2026-01-31T14:30:00` (see Project.referenceDate); left out, the moment of the run. */
+	reference_date?: string;
+}
+
+/** A table file as the plan building needs it (see TableItem in workspace/items.ts). */
+export interface PlanTableSource {
+	relativePath: string;
+	table: Table | null;
+}
+
+/** A lookup list as the plan building needs it (see LookupItem). */
+export interface PlanLookupSource {
+	name: string;
+	lookup: LookupList | null;
+}
+
+/** A file generator as the plan building needs it (see FileGeneratorItem). */
+export interface PlanFileGeneratorSource {
+	file: FileGeneratorFile | null;
+}
+
+/** The files of the workspace a plan is built from, each list in path order. */
+export interface PlanSources {
+	tables: PlanTableSource[];
+	/** Built-in and custom generators (see toGeneratorList). */
+	generators: GeneratorBase[];
+	lookups: PlanLookupSource[];
+	fileGenerators: PlanFileGeneratorSource[];
+}
+
+/** Builds a table's output configuration in plan format (counterpart to Table.output). */
+export function toPlanOutput(table: Table): PlanOutput {
+	const { csv, xlsx, json, xml, fixed } = table.output;
+	// A table handed over by a form that predates these two blocks has none.
+	const sql = { ...createDefaultSqlOptions(), ...(table.output.sql ?? {}) };
+	const parquet = { ...createDefaultParquetOptions(), ...(table.output.parquet ?? {}) };
+	const decimalScale = (parquet.decimalScale ?? '').trim();
+	return {
+		file_name: table.output.fileName,
+		format: table.output.format || 'csv',
+		csv: {
+			delimiter: csv.delimiter,
+			quote_all: csv.quoteAll,
+			decimal: csv.decimal,
+			date_format: csv.dateFormat,
+			datetime_format: csv.datetimeFormat,
+			include_header: csv.includeHeader,
+			encoding: csv.encoding,
+			line_ending: csv.lineEnding || '',
+			null_token: csv.nullToken ?? '',
+			bool_true: csv.boolTrue || 'True',
+			bool_false: csv.boolFalse || 'False',
+		},
+		xlsx: {
+			sheet_name: xlsx.sheetName,
+			start_cell: xlsx.startCell,
+			include_header: xlsx.includeHeader,
+			freeze_header: xlsx.freezeHeader,
+			auto_filter: xlsx.autoFilter,
+			auto_fit_columns: xlsx.autoFitColumns,
+			date_format: xlsx.dateFormat,
+			datetime_format: xlsx.datetimeFormat,
+		},
+		json: {
+			root_name: json.rootName,
+			indent: json.indent,
+			json_lines: json.jsonLines,
+			ascii_only: json.asciiOnly,
+			date_format: json.dateFormat,
+			datetime_format: json.datetimeFormat,
+			encoding: json.encoding,
+			omit_nulls: !!json.omitNulls,
+			nodes: toPlanStructureNodes(json.nodes),
+		},
+		xml: {
+			root_element: xml.rootElement,
+			record_element: xml.recordElement,
+			indent: xml.indent,
+			declaration: xml.declaration,
+			date_format: xml.dateFormat,
+			datetime_format: xml.datetimeFormat,
+			encoding: xml.encoding,
+			null_handling: xml.nullHandling || 'empty',
+			nodes: toPlanStructureNodes(xml.nodes),
+		},
+		fixed: {
+			include_header: fixed.includeHeader,
+			truncate: fixed.truncate,
+			line_ending: fixed.lineEnding,
+			date_format: fixed.dateFormat,
+			datetime_format: fixed.datetimeFormat,
+			decimal: fixed.decimal,
+			encoding: fixed.encoding,
+			fields: fixed.fields.map((field) => ({
+				column: field.column.trim(),
+				width: Math.max(0, Math.trunc(field.width)),
+				align: field.align || 'left',
+				pad: field.pad || ' ',
+			})),
+		},
+		sql: {
+			dialect: sql.dialect || 'ansi',
+			table_name: sql.tableName,
+			create_table: sql.createTable || 'none',
+			constraints: sql.constraints,
+			batch_size: Math.max(0, Math.trunc(sql.batchSize) || 0),
+			transaction: sql.transaction,
+			line_ending: sql.lineEnding || 'lf',
+			encoding: sql.encoding || 'utf-8',
+		},
+		parquet: {
+			compression: parquet.compression || 'snappy',
+			timestamp_unit: parquet.timestampUnit || 'us',
+			decimal_scale: /^\d+$/.test(decimalScale) ? Number(decimalScale) : null,
+		},
+	};
+}
+
+/** The JSON/XML target structure in plan format — nested, unlike the flat list on disk. */
+function toPlanStructureNodes(nodes: StructureNode[]): PlanStructureNode[] {
+	return nodes.map((node) => ({
+		name: node.name.trim(),
+		kind: node.kind,
+		value_type: node.valueType || 'auto',
+		source_kind: node.sourceKind || 'column',
+		source: node.source,
+		...(node.kind === 'children' ? { table: (node.table ?? '').trim(), via: (node.via ?? '').trim() } : {}),
+		children: toPlanStructureNodes(node.children),
+	}));
+}
+
+/**
+ * Builds a table's plan columns including the resolved generator references
+ * (table_refs/own_column_refs, which drive the generation order in
+ * python/generate.py). Unresolvable generators are appended to `errors` as a
+ * message; custom generators actually used are collected in
+ * `usedCustomGenerators`. Shared basis for the full run (buildPlan) and the
+ * table preview (table/preview.ts).
+ */
+export function buildPlanColumns(
+	table: Table,
+	label: string,
+	generators: GeneratorBase[],
+	errors: string[],
+	usedCustomGenerators: Map<string, CustomGenerator>,
+): PlanColumn[] {
+	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const ownForeignKeys = ownForeignKeysOf(table.columns);
+	const byId = generatorsById(generators);
+	return table.columns.map((column, columnIndex): PlanColumn => {
+		let generator: PlanColumn['generator'] = null;
+		const config = column.generator;
+		if (config?.id.trim()) {
+			const resolved = byId.get(config.id);
+			if (!resolved) {
+				errors.push(l10n.t('Column "{0}.{1}": generator "{2}" was not found.', label, column.name, config.id));
+			} else {
+				if (resolved instanceof CustomGenerator) {
+					usedCustomGenerators.set(resolved.name, resolved);
+				}
+				const refs = resolved.requiredRefs(config, referenceContext(column, ownColumns, ownForeignKeys));
+				generator = { ...config, table_refs: refs.tables, own_column_refs: refs.ownColumns };
+			}
+		}
+		// A share that is no number stops the run with the message the Problems
+		// view shows for it — generating without gaps would hide the mistake.
+		const rawNullPercent = (column.nullPercent ?? '').trim();
+		const nullPercent = rawNullPercent === '' ? 0 : parseNullPercent(rawNullPercent);
+		if (nullPercent === null) {
+			errors.push(
+				formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'null-invalid', detail: rawNullPercent }),
+			);
+		}
+		return {
+			name: column.name,
+			type: column.type,
+			pk: column.pk,
+			fk: column.fk,
+			fk_table: column.fkTable.trim(),
+			fk_column: column.fkColumn.trim(),
+			hidden: column.hidden,
+			unique: !!column.unique,
+			null_percent: nullPercent ?? 0,
+			generator,
+		};
+	});
+}
+
+/** Condenses the custom generators actually used into the plan format. */
+export function toPlanCustomGenerators(usedCustomGenerators: Map<string, CustomGenerator>): Plan['custom_generators'] {
+	return [...usedCustomGenerators.values()].map((generator) => ({
+		name: generator.name,
+		parameters: generator.file.parameters.map((p) => ({ name: p.name, type: p.type })),
+		generate: generator.file.code.generate,
+		parse_params: generator.file.code.parseParams,
+		display_value: generator.file.code.displayValue,
+		validate: generator.file.code.validate,
+	}));
+}
+
+/** All readable lookup lists in plan format — custom code can address any list via ctx.lookup(...). */
+export function toPlanLookups(lookupEntries: PlanLookupSource[]): Plan['lookups'] {
+	// Of two lists with the same name the first one counts, as in the editors
+	// and in validation (see toLookupRefs) — the runner would take the last.
+	const seen = new Set<string>();
+	return lookupEntries
+		.filter((entry) => {
+			if (!entry.lookup || seen.has(entry.name)) {
+				return false;
+			}
+			seen.add(entry.name);
+			return true;
+		})
+		.map((entry) => ({
+			name: entry.name,
+			columns: entry.lookup?.columns ?? [],
+			rows: (entry.lookup?.rows ?? []).map((row) => ({ values: row.values, weight: row.weight })),
+		}));
+}
+
+/**
+ * The readable file generators in plan format — the runner compiles the `write`
+ * body and calls it once per table that points at the generator.
+ */
+export function toPlanFileGenerators(entries: PlanFileGeneratorSource[]): Plan['file_generators'] {
+	const result: Plan['file_generators'] = [];
+	const seen = new Set<string>();
+	for (const entry of entries) {
+		const file = entry.file;
+		const name = file?.name.trim();
+		if (!file || !name || seen.has(name)) {
+			continue;
+		}
+		seen.add(name);
+		result.push({
+			name,
+			extension: (file.extension || 'txt').trim().replace(/^\./, '') || 'txt',
+			structure: file.structure || 'none',
+			write: file.code.write,
+		});
+	}
+	return result;
+}
+
+/**
+ * Builds the plan for python/generate.py — or a list of errors if the project
+ * is not runnable yet (missing files, missing or invalid record counts,
+ * unresolvable generators). The errors mirror the editors' diagnostics; here
+ * they are merely summarized briefly for the run notification.
+ *
+ * @param projectDir Folder of the project file — the anchor of a relative output folder.
+ */
+export function buildPlan(projectDir: string, project: Project, sources: PlanSources): { plan: Plan } | { errors: string[] } {
+	const { tables: entries, generators, lookups: lookupEntries, fileGenerators: fileGeneratorEntries } = sources;
+	// A seed or reference date that cannot be used stops the run with the
+	// message the Problems view shows for it — silently generating with another
+	// one would defeat what they are for.
+	const errors: string[] = validateProjectSettings(project).map(formatProjectIssueMessage);
+	const seed = parseSeed(project.seed);
+	const referenceDate = parseReferenceDate(project.referenceDate);
+	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+	const selectedLabels = new Set<string>();
+	for (const projectTable of project.tables) {
+		const entry = byPath.get(projectTable.path);
+		if (entry?.table) {
+			selectedLabels.add(tableLabel(entry.table, entry.relativePath));
+		}
+	}
+
+	const usedCustomGenerators = new Map<string, CustomGenerator>();
+	const tables: PlanTable[] = [];
+
+	for (const projectTable of project.tables) {
+		const entry = byPath.get(projectTable.path);
+		if (!entry?.table) {
+			errors.push(l10n.t('"{0}" was not found.', projectTable.path));
+			continue;
+		}
+		const table = entry.table;
+		const label = tableLabel(table, entry.relativePath);
+
+		// Driving FK column: the first FK column with a valid target — together
+		// with the cardinality it determines the row count (see
+		// python/generate.py#run_table).
+		const driving = table.columns.find(
+			(column) =>
+				column.fk &&
+				column.fkTable.trim() !== '' &&
+				column.fkTable.trim() !== label &&
+				selectedLabels.has(column.fkTable.trim()),
+		);
+
+		// A leading lookup list determines the record count entirely (one per
+		// list row), so neither a fixed count nor a cardinality is read.
+		const drivingLookup = table.drivingLookup.trim();
+		if (drivingLookup && !lookupEntries.some((entry) => entry.name === drivingLookup)) {
+			errors.push(
+				l10n.t('Table "{0}": leading lookup list "{1}" was not found.', label, drivingLookup),
+			);
+			continue;
+		}
+
+		const rawRecords = (projectTable.records ?? '').trim();
+		let records: number | { min: number; max: number };
+		if (drivingLookup) {
+			// Ignored by the runner; kept as a number so the plan type stays simple.
+			records = 0;
+		} else if (driving) {
+			const cardinality = parseCardinality(rawRecords);
+			if (!cardinality) {
+				errors.push(l10n.t('Table "{0}": invalid number of related records (use e.g. "5" or "1..3").', label));
+				continue;
+			}
+			records = cardinality;
+		} else {
+			const count = parseCount(rawRecords);
+			if (count === null) {
+				errors.push(l10n.t('Table "{0}": invalid number of records (use e.g. "100").', label));
+				continue;
+			}
+			records = count;
+		}
+
+		const columns = buildPlanColumns(table, label, generators, errors, usedCustomGenerators);
+
+		tables.push({
+			path: entry.relativePath,
+			schema: table.schema.trim(),
+			name: table.name.trim() || entry.relativePath,
+			label,
+			records,
+			driving_fk: driving && !drivingLookup ? { table: driving.fkTable.trim(), column: driving.fkColumn.trim() } : null,
+			driving_fk_column: driving && !drivingLookup ? driving.name : null,
+			driving_lookup: drivingLookup || null,
+			columns,
+			output: toPlanOutput(table),
+		});
+	}
+
+	if (errors.length > 0) {
+		return { errors };
+	}
+
+	return {
+		plan: {
+			project_dir: projectDir,
+			output_path: project.outputPath,
+			project_name: project.name.trim(),
+			tables,
+			lookups: toPlanLookups(lookupEntries),
+			custom_generators: toPlanCustomGenerators(usedCustomGenerators),
+			file_generators: toPlanFileGenerators(fileGeneratorEntries),
+			...(seed !== null ? { seed } : {}),
+			...(referenceDate !== null ? { reference_date: referenceDate } : {}),
+		},
+	};
+}
+
+/**
+ * What a plan table will generate, as one line for the run log:
+ * `shop.core.kunden: 2000 records`.
+ */
+export function planTableSummary(table: PlanTable): string {
+	// A leading lookup list carries `records: 0` in the plan (the runner
+	// ignores it, the list length decides) — printing that zero would claim
+	// the table generates nothing.
+	const records = table.driving_lookup
+		? `one record per row of lookup list "${table.driving_lookup}"`
+		: typeof table.records === 'number'
+			? `${table.records} records`
+			: `${table.records.min}..${table.records.max} per ${table.driving_fk?.table ?? '?'}`;
+	return `${table.label}: ${records}`;
+}
+
+/**
+ * Multiplies the fixed record counts of a plan — a tenth of the data for a
+ * quick check, ten times as much for a load test. Counts per referenced record
+ * ("1..3 per customer") stay as they are: they scale with the tables they hang
+ * on. A table that had records keeps at least one.
+ */
+export function scalePlan(plan: Plan, factor: number): Plan {
+	return {
+		...plan,
+		tables: plan.tables.map((table) =>
+			typeof table.records === 'number' && !table.driving_lookup && table.records > 0
+				? { ...table, records: Math.max(1, Math.round(table.records * factor)) }
+				: table,
+		),
+	};
+}
