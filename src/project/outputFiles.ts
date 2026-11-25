@@ -2,7 +2,7 @@ import type { LookupEntry } from '../lookup/repository';
 import { Project } from './model';
 import type { RunResult } from './runResults';
 import type { TableEntry } from '../table/repository';
-import { parseCardinality } from '../table/cardinality';
+import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, isTemporaryFormat, logicalTableName, outgoingFkColumn, outputExtension } from '../table/model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import type { FileGeneratorOption } from '../filegen/repository';
@@ -133,7 +133,8 @@ export function buildOutputFiles(
 		const raw = (selected.records ?? '').trim();
 		const parentLabel = outgoingLabel(selected.entry);
 		if (!parentLabel || !byLabel.has(parentLabel)) {
-			return /^\d+$/.test(raw) ? { min: Number(raw), max: Number(raw) } : null;
+			const count = parseCount(raw);
+			return count === null ? null : { min: count, max: count };
 		}
 		const cardinality = parseCardinality(raw);
 		if (!cardinality) {

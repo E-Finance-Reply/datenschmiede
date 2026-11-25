@@ -42,7 +42,7 @@
 	/** @typedef {{path:string,id?:string}} PythonLink */
 	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,tables:ProjectTable[]}} Project */
 	/** @typedef {{kind:'group',segment:string,children:ProjectPickerNode[]}} ProjectPickerGroupNode */
-	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string,records?:string}} ProjectPickerTableNode */
+	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string}} ProjectPickerTableNode */
 	/** @typedef {ProjectPickerGroupNode | ProjectPickerTableNode} ProjectPickerNode */
 	/** @typedef {{path:string,label:string,resolved:boolean,ok:boolean}} PythonStatus */
 	/** @typedef {{path:string,label:string,fileName:string,ext:string,records?:string,estimatedMin?:number,estimatedMax?:number,lastRunRecords?:number,found:boolean,secondary:boolean,temporary?:boolean,referencedTable?:string}} OutputFileRow */
@@ -113,6 +113,19 @@
 		return value.replace(/[^0-9]/g, '');
 	}
 
+	/**
+	 * Drops the leading zeros of a plain count ("0500" -> "500", "000" -> "0");
+	 * anything else (a range, invalid input) is returned unchanged. TOML has no
+	 * integer with a leading zero and the number meant is the same, so the form
+	 * holds what the file will say — the same pattern as tomlInteger in
+	 * src/tomlUtil.ts, which does this once more when the file is written.
+	 * @param {string} value
+	 */
+	function stripLeadingZeros(value) {
+		const match = /^0*([1-9]\d*|0)$/.exec(value);
+		return match ? match[1] : value;
+	}
+
 	/** Number of non-digit characters before `pos` in `str` — used to adjust the cursor while cleaning the input live. @param {string} str @param {number} pos */
 	function countNonDigitsBefore(str, pos) {
 		let count = 0;
@@ -126,7 +139,7 @@
 
 	// Cardinality for referenced tables ("5" or "1..3") — a small counterpart to
 	// src/table/cardinality.ts for immediate input feedback.
-	/** Parses a cardinality; `null` for malformed input. @param {string} raw */
+	/** Parses a cardinality; `null` for malformed input or a bound too large to be an exact number. @param {string} raw */
 	function parseCardinality(raw) {
 		const match = /^\s*(\d+)\s*(?:\.\.\s*(\d+)\s*)?$/.exec(raw || '');
 		if (!match) {
@@ -134,7 +147,7 @@
 		}
 		const min = Number(match[1]);
 		const max = match[2] !== undefined ? Number(match[2]) : min;
-		if (min > max) {
+		if (min > max || !Number.isSafeInteger(max)) {
 			return null;
 		}
 		return { min, max };
@@ -146,7 +159,26 @@
 	 * @param {string} raw
 	 */
 	function formatRecordsDisplay(raw) {
-		return /^\d+$/.test(raw) ? formatRecordsNumber(Number(raw)) : raw;
+		// A count too large to be an exact number (see parseCount in
+		// src/table/cardinality.ts) stays as it is: through Number() it would be
+		// shown rounded, as a count that is not the stored one.
+		return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? formatRecordsNumber(Number(raw)) : raw;
+	}
+
+	/**
+	 * The record count the form holds for a table — '' while there is none.
+	 *
+	 * This is what a record field shows. The tree of the tables tab carries no
+	 * count on purpose (see ProjectPickerTableNode in src/project/pickerTree.ts):
+	 * it is derived from the document by the extension host and so is older than
+	 * whatever was typed since. A field filled from it would show the old count
+	 * again after the next rebuild (a tab switch, a search, a collapsed group),
+	 * and leaving that field would write the old count back.
+	 * @param {string} path
+	 */
+	function recordsOf(path) {
+		const entry = project.tables.find((t) => t.path === path);
+		return entry && entry.records !== undefined ? entry.records : '';
 	}
 
 	const app = document.getElementById('app');
@@ -157,14 +189,31 @@
 
 	const postEditDebounced = debounce(postEdit, 250);
 
-	// Anti-flicker: tree/overview broadcasts from the extension host (after file
-	// changes in the workspace) no longer trigger an immediate re-render —
-	// unchanged payloads are ignored, and for real changes the re-render is
-	// deferred while an input has focus. For the mechanism see
-	// createDeferredRenderer in common.js.
+	// Anti-flicker: what the extension host derives from the project and the
+	// workspace (tree, output files, diagram) arrives after file changes, after a
+	// run and after every edit made in this form. It is always taken over, but it
+	// only leads to a re-render when the visible tab would look different (see
+	// hostViewKey) — and that one is deferred while an input has focus. For the
+	// mechanism see createDeferredRenderer in common.js.
 
-	/** Last processed tree/overview state (JSON), used to ignore unchanged broadcasts. */
-	let lastBroadcastJson = '';
+	/** What the visible tab showed of the extension host's state when it was last rendered (see hostViewKey). */
+	let renderedHostView = '';
+
+	/**
+	 * What the visible tab shows of the state the extension host supplies, as one
+	 * comparable string.
+	 *
+	 * The tables tab shows nothing of it but the tree, and the tree carries no
+	 * record counts. So the answer to a count typed there — new estimates for
+	 * the overview and the diagram — changes nothing on the tab it was typed on,
+	 * and that tab is left alone: rebuilding it would take the focus from the
+	 * field or button the user moved on to, and swallow the click that was used
+	 * to leave the field (its mousedown and mouseup would hit two different
+	 * elements).
+	 */
+	function hostViewKey() {
+		return activeTab === 'tables' ? JSON.stringify(pickerTree) : JSON.stringify([pickerTree, outputFiles, diagram, lastRunAt]);
+	}
 
 	const deferredRender = createDeferredRenderer(() => render());
 
@@ -174,6 +223,7 @@
 		const restoreScroll = keepTabScroll(app, activeTab);
 		app.innerHTML = '';
 		deferredRender.clearPending();
+		renderedHostView = hostViewKey();
 		pendingColumnSizing = null;
 		if (!strings) {
 			return;
@@ -1173,6 +1223,10 @@
 			checkbox.title = strings.tablesLockedTooltip;
 		}
 		checkbox.addEventListener('change', () => {
+			// The box now shows what was asked for, not what the tree says. Whatever
+			// the extension host answers has to be drawn — also the unchanged tree it
+			// sends when it refuses, so that the box snaps back.
+			renderedHostView = '';
 			vscode.postMessage({ type: 'toggleTable', path: node.path, checked: checkbox.checked });
 		});
 		row.appendChild(checkbox);
@@ -1267,7 +1321,7 @@
 	function renderRecordsInput(node) {
 		const input = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input cell-input records-input' }));
 		input.type = 'text';
-		const raw = node.records !== undefined ? node.records : '';
+		const raw = recordsOf(node.path);
 
 		if (node.secondary) {
 			input.placeholder = strings.tablesRecordsRangePlaceholder;
@@ -1284,7 +1338,9 @@
 			const commit = () => {
 				const entry = project.tables.find((t) => t.path === node.path);
 				if (entry) {
-					const value = input.value.trim();
+					// A plain count loses its leading zeros ("05" -> "5"); a range
+					// stays as typed.
+					const value = stripLeadingZeros(input.value.trim());
 					entry.records = value === '' ? undefined : value;
 				}
 			};
@@ -1294,11 +1350,11 @@
 				refreshError();
 			});
 			input.addEventListener('blur', () => {
-				commit();
+				// No commit here: every keystroke has been committed already, and a
+				// field that was only entered and left must not write anything.
 				postEdit();
 				refreshError();
-				const entry = project.tables.find((t) => t.path === node.path);
-				input.value = entry && entry.records !== undefined ? entry.records : '';
+				input.value = recordsOf(node.path);
 			});
 			refreshError();
 			return input;
@@ -1308,11 +1364,17 @@
 		input.placeholder = strings.tablesRecordsPlaceholder;
 		input.value = formatRecordsDisplay(raw);
 
-		const refreshError = () => updateFieldError(input, strings.tablesRecordsRequiredError, digitsOnly(input.value) === '');
+		const refreshError = () => {
+			const digits = digitsOnly(input.value);
+			// Besides a missing value, a count too large to be an exact number is
+			// marked as well — the Problems view reports it as invalid (see
+			// validateProjectRecords in src/project/validation.ts).
+			updateFieldError(input, strings.tablesRecordsRequiredError, digits === '' || !Number.isSafeInteger(Number(digits)));
+		};
 		const commit = () => {
 			const entry = project.tables.find((t) => t.path === node.path);
 			if (entry) {
-				const digits = digitsOnly(input.value);
+				const digits = stripLeadingZeros(digitsOnly(input.value));
 				entry.records = digits === '' ? undefined : digits;
 			}
 		};
@@ -1337,12 +1399,15 @@
 			refreshError();
 		});
 		input.addEventListener('blur', () => {
-			commit();
+			// No commit here: every keystroke has been committed already. Committing
+			// the field's text again would rewrite the count of a field that was only
+			// entered and left — and on focus that text is reduced to its digits, so
+			// a value that is not a plain number ("1..3", left over from when the
+			// table still had a foreign key) would silently become 13.
 			postEdit();
 			refreshError();
 			// Back to the formatted display now that editing has finished.
-			const entry = project.tables.find((t) => t.path === node.path);
-			input.value = entry && entry.records !== undefined ? formatRecordsDisplay(entry.records) : '';
+			input.value = formatRecordsDisplay(recordsOf(node.path));
 		});
 
 		refreshError();
@@ -1384,7 +1449,6 @@
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				lastRunAt = message.lastRunAt;
 				diagram = message.diagram || null;
-				lastBroadcastJson = JSON.stringify([message.pickerTree, message.outputFiles, message.diagram]);
 				pythonStatus = message.pythonStatus || null;
 				treeIcons = message.icons || null;
 				columnWidths = message.columnWidths && typeof message.columnWidths === 'object' ? message.columnWidths : {};
@@ -1401,7 +1465,6 @@
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				lastRunAt = message.lastRunAt;
 				diagram = message.diagram || null;
-				lastBroadcastJson = JSON.stringify([message.pickerTree, message.outputFiles, message.diagram]);
 				pythonStatus = message.pythonStatus || null;
 				render();
 				break;
@@ -1410,11 +1473,11 @@
 				render();
 				break;
 			case 'pickerTree': {
-				// Tree/overview broadcast after file changes in the workspace:
-				// unchanged -> ignore, changed -> re-render deferred (see
-				// renderSoon) — otherwise the records field, for example, would
-				// lose focus and cursor while typing.
-				const broadcastJson = JSON.stringify([message.pickerTree, message.outputFiles, message.diagram]);
+				// What the extension host derives, without the project itself:
+				// after file changes in the workspace, after a run, and as its
+				// answer to an edit made in this form. The project is deliberately
+				// not part of it — the answer to one keystroke may arrive after the
+				// next one, and the form's own model is the newer of the two.
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				if (Array.isArray(message.outputFiles)) {
 					outputFiles = message.outputFiles;
@@ -1423,11 +1486,14 @@
 				if (message.diagram) {
 					diagram = message.diagram;
 				}
-				if (broadcastJson === lastBroadcastJson) {
-					break;
-				}
-				lastBroadcastJson = broadcastJson;
-				if (!parseError) {
+				// Drawn only if the visible tab would look different (see
+				// hostViewKey) — the other tabs pick the new state up when they
+				// are switched to — and then deferred while an input has focus
+				// (see renderSoon): otherwise the field would lose focus and
+				// cursor while typing. A re-render that is already waiting keeps
+				// waiting even if this state is the drawn one again: a search may
+				// have redrawn the tree from what came in between.
+				if (!parseError && hostViewKey() !== renderedHostView) {
 					deferredRender.renderSoon();
 				}
 				break;

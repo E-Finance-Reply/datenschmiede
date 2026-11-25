@@ -3,7 +3,7 @@ import { Project } from './model';
 import { parseProjectText, serializeProject } from './toml';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
-import { parseCardinality } from '../table/cardinality';
+import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table } from '../table/model';
 import { TableEntry, listTables, readFileText, tableLabel } from '../table/repository';
 import { GeneratorConfig, referenceContext } from '../generator/types';
@@ -571,11 +571,12 @@ function buildPlan(
 			}
 			records = cardinality;
 		} else {
-			if (!/^\d+$/.test(rawRecords)) {
+			const count = parseCount(rawRecords);
+			if (count === null) {
 				errors.push(vscode.l10n.t('Table "{0}": invalid number of records (use e.g. "100").', label));
 				continue;
 			}
-			records = Number(rawRecords);
+			records = count;
 		}
 
 		const columns = buildPlanColumns(table, label, generators, errors, usedCustomGenerators);

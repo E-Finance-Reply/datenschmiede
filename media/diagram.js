@@ -426,7 +426,9 @@
 					: `${formatNumber(table.estimatedMin)}..${formatNumber(table.estimatedMax)}`;
 			}
 			const raw = (table.records || '').trim();
-			return /^\d+$/.test(raw) ? formatNumber(Number(raw)) : raw;
+			// As in formatRecordsDisplay (project.js): a count too large to be an
+			// exact number is shown as it stands rather than rounded.
+			return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? formatNumber(Number(raw)) : raw;
 		}
 
 		/**

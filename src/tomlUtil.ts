@@ -63,6 +63,25 @@ export function ensureMultiline(code: string): string {
 	return text.includes('\n') ? text : `${text}\n`;
 }
 
+/** A string of decimal digits; the group holds them without leading zeros ("0500" -> "500", "000" -> "0"). */
+const DIGITS_PATTERN = /^0*([1-9]\d*|0)$/;
+
+/**
+ * Formats a string of decimal digits as a TOML integer — or returns `null` if
+ * there is none for it, so that the caller can write the value as a string.
+ *
+ * Leading zeros are dropped: TOML has no such integer (`0500` is a syntax
+ * error that makes the whole file unreadable), and it is the same number.
+ * Beyond Number.MAX_SAFE_INTEGER there is no integer for us either: the parser
+ * refuses to read what it cannot represent losslessly. The digits are only
+ * tested, never converted — nothing is rounded on the way into the file.
+ */
+export function tomlInteger(digits: string): string | null {
+	const canonical = DIGITS_PATTERN.exec(digits)?.[1];
+	// The parser's own limit (parseInt and Number.isSafeInteger in smol-toml).
+	return canonical !== undefined && Number.isSafeInteger(Number(canonical)) ? canonical : null;
+}
+
 /** Formats a JS string as a TOML string (single-line or multi-line). */
 export function tomlString(value: string): string {
 	const text = value ?? '';

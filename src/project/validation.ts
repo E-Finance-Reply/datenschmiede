@@ -11,7 +11,7 @@
  */
 
 import { Project } from './model';
-import { parseCardinality } from '../table/cardinality';
+import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, logicalTableName, outgoingFkColumn } from '../table/model';
 
 export type ProjectIssueKind =
@@ -77,7 +77,7 @@ export function validateProjectRecords(rows: ProjectRecordsRow[]): ProjectIssue[
 				kind: WRONG_RANGE_SEPARATOR_PATTERN.test(raw) ? 'invalid-records-range-separator' : 'invalid-records',
 				detail: raw,
 			});
-		} else if (!row.secondary && !/^\d+$/.test(raw)) {
+		} else if (!row.secondary && parseCount(raw) === null) {
 			issues.push({ path: row.path, label: row.label, kind: 'invalid-records', detail: raw });
 		}
 	}

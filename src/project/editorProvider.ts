@@ -166,22 +166,25 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			selfEdits.showsDocument();
 			const state = this.readState(document);
 			if ('project' in state) {
-				const pickerTree = buildPickerTree(state.project, this.cachedEntries, this.cachedGenerators);
-				const lastRun = getRunResult(this.context, document.uri);
-				const outputFiles = buildOutputFiles(state.project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators));
-				const diagram = buildProjectDiagram(state.project, this.cachedEntries, outputFiles, lastRun);
+				const derived = this.buildDerivedState(state.project, document);
 				const pythonStatus = state.project.python ? await this.resolvePythonStatus(state.project.python, false) : null;
-				void webviewPanel.webview.postMessage({
-					type: 'update',
-					project: state.project,
-					pickerTree,
-					outputFiles,
-					diagram,
-					lastRunAt: lastRun?.finishedAt,
-					pythonStatus,
-				});
+				void webviewPanel.webview.postMessage({ type: 'update', project: state.project, ...derived, pythonStatus });
 			} else {
 				void webviewPanel.webview.postMessage({ type: 'parseError', message: state.parseError });
+			}
+		};
+
+		// The form shows what it wrote itself, but not what is derived from it
+		// here: the file list and the diagram carry the record counts and multiply
+		// them along the foreign keys. That goes back on its own, WITHOUT the
+		// project — by the time it arrives the form may have moved on, and an
+		// older project would take typed characters back. For the same reason
+		// the webview fills no input from this message (see recordsOf in
+		// media/project.js).
+		const postDerivedState = () => {
+			const state = this.readState(document);
+			if ('project' in state) {
+				void webviewPanel.webview.postMessage({ type: 'pickerTree', ...this.buildDerivedState(state.project, document) });
 			}
 		};
 
@@ -190,6 +193,11 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 				return;
 			}
 			if (selfEdits.isOwnChange()) {
+				// A save arrives here as well: the dirty state changed, the text
+				// did not, and nothing derived from it can differ.
+				if (e.contentChanges.length > 0) {
+					postDerivedState();
+				}
 				return;
 			}
 			void postState();
@@ -205,28 +213,13 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 				case 'ready': {
 					await this.refreshEntriesCache();
 					const state = this.readState(document);
-					const pickerTree =
-						'project' in state ? buildPickerTree(state.project, this.cachedEntries, this.cachedGenerators) : [];
-					const lastRun = getRunResult(this.context, document.uri);
-					const outputFiles =
-						'project' in state ? buildOutputFiles(state.project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators)) : [];
-					const diagram =
-						'project' in state ? buildProjectDiagram(state.project, this.cachedEntries, outputFiles, lastRun) : null;
+					// Nothing to derive from a file that does not parse: the
+					// webview then shows its error state instead of the form.
+					const derived = 'project' in state ? this.buildDerivedState(state.project, document) : {};
 					const pythonStatus =
 						'project' in state && state.project.python ? await this.resolvePythonStatus(state.project.python, true) : null;
 					const columnWidths = this.context.globalState.get<Record<string, number>>(COLUMN_WIDTHS_STATE_KEY, {});
-					void webviewPanel.webview.postMessage({
-						type: 'init',
-						strings,
-						pickerTree,
-						outputFiles,
-						diagram,
-						lastRunAt: lastRun?.finishedAt,
-						pythonStatus,
-						icons,
-						columnWidths,
-						...state,
-					});
+					void webviewPanel.webview.postMessage({ type: 'init', strings, ...derived, pythonStatus, icons, columnWidths, ...state });
 					if ('project' in state) {
 						void this.maybePromptForPython(document, state.project);
 					}
@@ -511,6 +504,22 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		}
 	}
 
+	/**
+	 * What is derived here for a project webview: the tree of the tables tab,
+	 * the file list of the overview and the diagram, with the time of the last
+	 * run. Built in one place for every message that carries it — the webview
+	 * tells a state it has already drawn from a new one by comparing them (see
+	 * hostViewKey in media/project.js), which only works if the same document
+	 * and the same workspace always give the same payload.
+	 */
+	private buildDerivedState(project: Project, document: vscode.TextDocument) {
+		const pickerTree = buildPickerTree(project, this.cachedEntries, this.cachedGenerators);
+		const lastRun = getRunResult(this.context, document.uri);
+		const outputFiles = buildOutputFiles(project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators));
+		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun);
+		return { pickerTree, outputFiles, diagram, lastRunAt: lastRun?.finishedAt };
+	}
+
 	/** Pulls the current index snapshot into the caches the tables tab and the overview are built from. */
 	private async refreshEntriesCache(): Promise<TableEntry[]> {
 		const snapshot = await this.index.snapshot();
@@ -533,17 +542,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		for (const [panel, document] of this.panelDocuments) {
 			const state = this.readState(document);
 			if ('project' in state) {
-				const pickerTree = buildPickerTree(state.project, this.cachedEntries, this.cachedGenerators);
-				const lastRun = getRunResult(this.context, document.uri);
-				const outputFiles = buildOutputFiles(state.project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators));
-				const diagram = buildProjectDiagram(state.project, this.cachedEntries, outputFiles, lastRun);
-				void panel.webview.postMessage({
-					type: 'pickerTree',
-					pickerTree,
-					outputFiles,
-					diagram,
-					lastRunAt: lastRun?.finishedAt,
-				});
+				void panel.webview.postMessage({ type: 'pickerTree', ...this.buildDerivedState(state.project, document) });
 			}
 		}
 	}

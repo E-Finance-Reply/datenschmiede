@@ -1,5 +1,5 @@
 import { Project, ProjectTable, PythonLink, createEmptyProject } from './model';
-import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
+import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .tdproject file into our project model. */
 export function parseProjectText(text: string): Project {
@@ -139,8 +139,11 @@ export function serializeProject(project: Project): string {
 		lines.push(`path = ${tomlString(table.path)}`);
 		if (table.records !== undefined) {
 			// Fixed number unquoted (as before), a range ("1..3") as a TOML
-			// string — the counterpart to toProjectTable.
-			lines.push(/^\d+$/.test(table.records) ? `records = ${table.records}` : `records = ${tomlString(table.records)}`);
+			// string — the counterpart to toProjectTable. A number TOML has no
+			// integer for (see tomlInteger) is written as a string as well: the
+			// file stays readable and validation reports the value, instead of
+			// one typed count making the whole project unparseable.
+			lines.push(`records = ${tomlInteger(table.records) ?? tomlString(table.records)}`);
 		}
 	}
 

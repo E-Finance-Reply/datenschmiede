@@ -11,7 +11,15 @@ export interface ProjectPickerGroupNode {
 	children: ProjectPickerNode[];
 }
 
-/** A table row in the tables tab — display and selection info for a `.td` file of the workspace, whether or not it already belongs to the project. */
+/**
+ * A table row in the tables tab — display and selection info for a `.td` file
+ * of the workspace, whether or not it already belongs to the project.
+ *
+ * The record count is deliberately not part of it: the form holds that value
+ * itself (`Project.tables`) and is ahead of this tree with every keystroke. A
+ * copy in here would be older than the field showing it, and a field filled
+ * from it would write the older count back.
+ */
 export interface ProjectPickerTableNode {
 	kind: 'table';
 	path: string;
@@ -41,8 +49,6 @@ export interface ProjectPickerTableNode {
 	lookupDriven?: boolean;
 	/** Name of the leading lookup list (only set when `lookupDriven`). */
 	drivingLookup?: string;
-	/** Only relevant when `checked` and not `lookupDriven` — mandatory for both kinds of table (see `secondary` for the meaning). */
-	records?: string;
 }
 
 export type ProjectPickerNode = ProjectPickerGroupNode | ProjectPickerTableNode;
@@ -51,8 +57,8 @@ export type ProjectPickerNode = ProjectPickerGroupNode | ProjectPickerTableNode;
  * Builds the complete picker tree for the tables tab: all `.td` tables of the
  * workspace, grouped by the dot-separated segments of their `schema` field
  * (e.g. `ag.cor.sapbp` -> three levels deep) rather than by folder structure,
- * including per-table selection, lock and record state. Tables without a schema
- * (or with broken TOML) end up at the root level.
+ * including per-table selection and lock state. Tables without a schema (or
+ * with broken TOML) end up at the root level.
  */
 export function buildPickerTree(project: Project, entries: TableEntry[], generators: GeneratorBase[] = []): ProjectPickerNode[] {
 	const explicit = new Set(project.tables.map((t) => t.path));
@@ -62,7 +68,6 @@ export function buildPickerTree(project: Project, entries: TableEntry[], generat
 	// then pure graph traversal.
 	const edges = buildRequiredEdges(entries, generators);
 	const required = closureOf(explicit, edges);
-	const existingRecords = new Map(project.tables.map((t) => [t.path, t.records] as const));
 
 	/**
 	 * A table is locked (cannot be deselected) when the *remaining* selected
@@ -110,7 +115,6 @@ export function buildPickerTree(project: Project, entries: TableEntry[], generat
 			found: true,
 			checked,
 			locked: checked && isLockedSelection(entry.relativePath),
-			records: existingRecords.get(entry.relativePath),
 		};
 
 		if (drivingLookup) {
