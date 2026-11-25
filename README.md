@@ -41,7 +41,8 @@ Ort, entfällt die Frage).
 Die eigene **Seitenleiste** (Symbol „Datenschmiede“ in der Aktivitätsleiste)
 zeigt alle Dateien des Workspace in vier Ansichten — **Projekte**, **Schema**
 (die Tabellen als Baum ihrer Namensräume, über **„Schema filtern…“**
-eingrenzbar), **Nachschlagelisten** und **Generatoren** (Spalten- und
+eingrenzbar, mit **„Schema-Filter aufheben“** wieder vollständig und mit
+**„Alle aufklappen“** ganz geöffnet), **Nachschlagelisten** und **Generatoren** (Spalten- und
 Dateigeneratoren) —, jeweils unter dem Namen aus der Datei: der Tooltip zeigt
 die Beschreibung, ein Klick öffnet den Editor. Ein Projekt lässt sich direkt
 aus seiner Zeile **erzeugen**, eine Tabelle als **Vorschau** öffnen (Symbol in
@@ -89,7 +90,11 @@ ausführlichen Markdown-Beschreibung, welche Funktion sie demonstriert.
 [`samples/webshop.tdproject`](samples/webshop.tdproject) — **die
 Beziehungen**: sieben Tabellen in zwei Namensräumen (`shop.core` und
 `shop.sales`), FK-Ketten über drei Ebenen, Kardinalitäten, führende
-Nachschlageliste, temporäre Tabelle als Wertevorrat.
+Nachschlageliste, temporäre Tabelle als Wertevorrat, eine **Hierarchie**
+(Kunden werben Kunden: `geworben_von` verweist auf die eigene Tabelle) und
+Bestellungen als **JSON mit verschachtelten Kind-Datensätzen** (jede
+Bestellung enthält ihre Positionen und ihre Lieferung). **Seed** und
+**Stichtag** sind gesetzt, jeder Lauf erzeugt also dieselben Datensätze.
 
 [`samples/exporte.tdproject`](samples/exporte.tdproject) — **die
 Ausgabeformate**: je eine eigenständige Tabelle pro Dateityp, alle ohne
