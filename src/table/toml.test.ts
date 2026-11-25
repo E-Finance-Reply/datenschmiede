@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseTableText, serializeTable } from './toml';
+import { Column, Table, createEmptyTable, parseNullPercent } from './model';
+
+function column(overrides: Partial<Column>): Column {
+	return {
+		name: 'col',
+		type: 'string',
+		pk: false,
+		fk: false,
+		fkTable: '',
+		fkColumn: '',
+		description: '',
+		hidden: false,
+		nullPercent: '',
+		...overrides,
+	};
+}
+
+function tableWith(columns: Column[]): Table {
+	return { ...createEmptyTable('orders'), schema: 'shop', columns };
+}
+
+/** The text of a table with one column of defaults: what a file looks like that uses nothing optional. */
+const PLAIN = serializeTable(tableWith([column({ name: 'id' })]));
+
+test('a table that uses nothing optional is written with the csv block only', () => {
+	assert.equal(
+		PLAIN,
+		[
+			'# Datenschmiede Tabellendefinition',
+			'schema = "shop"',
+			'name = "orders"',
+			'description = ""',
+			'',
+			'[output]',
+			'file_name = ""',
+			'format = "csv"',
+			'',
+			'[output.csv]',
+			'delimiter = ";"',
+			'quote_all = true',
+			'decimal = "."',
+			'date_format = "%Y-%m-%d"',
+			'datetime_format = "%Y-%m-%d %H:%M:%S"',
+			'include_header = true',
+			'encoding = "utf-8"',
+			'',
+			'[[columns]]',
+			'name = "id"',
+			'type = "string"',
+			'pk = false',
+			'fk = false',
+			'description = ""',
+			'',
+		].join('\n'),
+	);
+});
+
+const NULL_PERCENTS: [input: string, expected: number | null][] = [
+	['10', 10],
+	['0', 0],
+	['100', 100],
+	['2.5', 2.5],
+	['2,5', 2.5],
+	[' 7 ', 7],
+	['100.1', null],
+	['-1', null],
+	['ten', null],
+	['', null],
+];
+
+for (const [input, expected] of NULL_PERCENTS) {
+	test(`parseNullPercent(${JSON.stringify(input)}) is ${expected}`, () => {
+		assert.equal(parseNullPercent(input), expected);
+	});
+}
+
+const NULL_PERCENT_LINES: [stored: string, line: string | null, readBack: string][] = [
+	['10', 'null_percent = 10', '10'],
+	['2,5', 'null_percent = 2.5', '2.5'],
+	['some', 'null_percent = "some"', 'some'],
+	['0', null, ''],
+	['', null, ''],
+];
+
+for (const [stored, line, readBack] of NULL_PERCENT_LINES) {
+	test(`a share of empty values of ${JSON.stringify(stored)} is written as ${JSON.stringify(line)}`, () => {
+		const text = serializeTable(tableWith([column({ name: 'id', nullPercent: stored })]));
+		assert.equal(text.includes('null_percent'), line !== null);
+		if (line !== null) {
+			// After `hidden`, before the description.
+			assert.match(text, new RegExp(`\\nfk = false\\n${line.replace(/[.]/g, '\\.')}\\ndescription = ""\\n`));
+		}
+		assert.equal(parseTableText(text).columns[0].nullPercent, readBack);
+	});
+}
+
+test('the later csv settings are written only where they differ from the default', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	Object.assign(table.output.csv, { lineEnding: 'crlf', nullToken: 'NULL', boolTrue: '1', boolFalse: '0' });
+	const text = serializeTable(table);
+	assert.match(text, /encoding = "utf-8"\nline_ending = "crlf"\nnull_token = "NULL"\nbool_true = "1"\nbool_false = "0"\n/);
+	assert.deepEqual(parseTableText(text).output.csv, table.output.csv);
+});
+
+test('a csv block from a form that predates the later settings is written like a plain one', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	// The webview hands the block over as plain JSON, here without the new keys.
+	const { delimiter, quoteAll, decimal, dateFormat, datetimeFormat, includeHeader, encoding } = table.output.csv;
+	table.output.csv = { delimiter, quoteAll, decimal, dateFormat, datetimeFormat, includeHeader, encoding } as Table['output']['csv'];
+	assert.equal(serializeTable(table), PLAIN);
+});
+
+test('json and xml name how they treat a missing value only when it is not the default', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'json';
+	assert.doesNotMatch(serializeTable(table), /omit_nulls/);
+	table.output.json.omitNulls = true;
+	assert.match(serializeTable(table), /encoding = "utf-8"\nomit_nulls = true\n/);
+	assert.equal(parseTableText(serializeTable(table)).output.json.omitNulls, true);
+
+	table.output.format = 'xml';
+	assert.doesNotMatch(serializeTable(table), /null_handling/);
+	table.output.xml.nullHandling = 'nil';
+	assert.match(serializeTable(table), /encoding = "utf-8"\nnull_handling = "nil"\n/);
+	assert.equal(parseTableText(serializeTable(table)).output.xml.nullHandling, 'nil');
+});
+
+test('unknown values of the new settings fall back to their defaults', () => {
+	const text = PLAIN.replace('encoding = "utf-8"\n', 'encoding = "utf-8"\nline_ending = "cr"\n');
+	assert.equal(parseTableText(text).output.csv.lineEnding, '');
+});
+
+test('the structure of a json file keeps its nesting and the order of its nodes', () => {
+	const table = tableWith([column({ name: 'id' }), column({ name: 'name' })]);
+	table.output.format = 'json';
+	table.output.json.nodes = [
+		{
+			name: 'Person',
+			kind: 'object',
+			valueType: 'auto',
+			sourceKind: 'column',
+			source: '',
+			children: [
+				{ name: 'Tag', kind: 'value', valueType: 'string', sourceKind: 'column', source: 'id', children: [] },
+				// Two siblings of one name: identity is by position.
+				{ name: 'Tag', kind: 'value', valueType: 'auto', sourceKind: 'constant', source: 'fixed', children: [] },
+			],
+		},
+		{ name: 'Name', kind: 'value', valueType: 'auto', sourceKind: 'column', source: 'name', children: [] },
+	];
+	assert.deepEqual(parseTableText(serializeTable(table)).output.json.nodes, table.output.json.nodes);
+});
+
+test('a structure written with name paths by the first release is still read', () => {
+	const text = PLAIN.replace(
+		'\n[[columns]]',
+		[
+			'',
+			'[output.json]',
+			'',
+			'[[output.json.nodes]]',
+			'path = ["Person"]',
+			'kind = "object"',
+			'',
+			'[[output.json.nodes]]',
+			'path = ["Person", "Name"]',
+			'kind = "value"',
+			'source = "id"',
+			'',
+			'[[columns]]',
+		].join('\n'),
+	);
+	const nodes = parseTableText(text).output.json.nodes;
+	assert.equal(nodes.length, 1);
+	assert.deepEqual(
+		nodes[0].children.map((node) => [node.name, node.source]),
+		[['Name', 'id']],
+	);
+});

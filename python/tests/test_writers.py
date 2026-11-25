@@ -1,6 +1,7 @@
 """The file writers: what each file type makes of the same records."""
 
 import json
+import os
 from datetime import datetime
 
 import pandas as pd
@@ -59,6 +60,136 @@ def test_csv_is_written_in_the_configured_encoding(tmp_path):
     path = runner_for(tmp_path, definition).write_output(definition, pd.DataFrame({"name": ["Müller"]}), 1)
 
     assert "Müller" in read(path, encoding="cp1252")
+
+
+def frame_with_gaps():
+    """Three records with a gap in a column of every kind of type."""
+    return pd.DataFrame(
+        {
+            "id": pd.array([1, None, 3], dtype="Int64"),
+            "name": pd.Series(["Ann", None, "Cy"], dtype=object),
+            "amount": [1.5, float("nan"), 3.0],
+            "active": pd.array([True, None, False], dtype="boolean"),
+            "day": pd.to_datetime(["2026-01-01", None, "2026-01-03"]),
+        }
+    )
+
+
+def gaps_table(output):
+    return table(
+        "shop.gaps",
+        [column("id", "integer"), column("name"), column("amount", "float"), column("active", "boolean"), column("day", "date")],
+        output=output,
+    )
+
+
+def test_csv_writes_missing_values_unquoted(tmp_path):
+    definition = gaps_table({"csv": {"line_ending": "lf"}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+
+    # Every value is quoted, a missing one is not — an empty text ("") and no
+    # value at all can be told apart.
+    assert read(path) == (
+        '"id";"name";"amount";"active";"day"\n'
+        '"1";"Ann";"1.5";"True";"2026-01-01"\n'
+        ";;;;\n"
+        '"3";"Cy";"3.0";"False";"2026-01-03"\n'
+    )
+
+
+def test_csv_writes_the_configured_null_text_and_boolean_words(tmp_path):
+    definition = gaps_table(
+        {"csv": {"line_ending": "crlf", "null_token": "NULL", "bool_true": "J", "bool_false": "N", "include_header": False}}
+    )
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+
+    assert read(path) == (
+        '"1";"Ann";"1.5";"J";"2026-01-01"\r\n'
+        "NULL;NULL;NULL;NULL;NULL\r\n"
+        '"3";"Cy";"3.0";"N";"2026-01-03"\r\n'
+    )
+
+
+def test_csv_without_quotes_writes_the_null_text_as_it_is(tmp_path):
+    definition = gaps_table({"csv": {"line_ending": "lf", "null_token": "\\N", "quote_all": False, "include_header": False}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+
+    assert read(path).splitlines()[1] == "\\N;\\N;\\N;\\N;\\N"
+
+
+def test_a_single_column_keeps_its_quotes_around_a_missing_value(tmp_path):
+    # Unquoted it would be an empty line, which a CSV reader skips.
+    definition = table("shop.one", [column("name")], output={"csv": {"line_ending": "lf"}})
+    path = runner_for(tmp_path, definition).write_output(definition, pd.DataFrame({"name": ["a", None]}), 2)
+
+    assert read(path) == '"name"\n"a"\n""\n'
+
+
+def test_csv_without_a_line_ending_uses_the_one_of_the_platform(tmp_path):
+    definition = table("shop.one", [column("name")], output={})
+    path = runner_for(tmp_path, definition).write_output(definition, pd.DataFrame({"name": ["a"]}), 1)
+
+    assert read(path) == f'"name"{os.linesep}"a"{os.linesep}'
+
+
+def test_json_writes_missing_values_as_null_or_leaves_them_out(tmp_path):
+    definition = gaps_table({"format": "json", "json": {"indent": 0}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+    assert json.loads(read(path))[1] == {"id": None, "name": None, "amount": None, "active": None, "day": None}
+    assert json.loads(read(path))[0] == {"id": 1, "name": "Ann", "amount": 1.5, "active": True, "day": "2026-01-01"}
+
+    definition = gaps_table({"format": "json", "json": {"indent": 0, "omit_nulls": True}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+    assert json.loads(read(path))[1] == {}
+
+
+XML_NULLS = [
+    ("empty", '<rows><row id=""><name></name></row></rows>\n'),
+    ("omit", "<rows><row /></rows>\n"),
+    ("nil", '<rows xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><row><name xsi:nil="true" /></row></rows>\n'),
+]
+
+
+@pytest.mark.parametrize("handling, expected", XML_NULLS)
+def test_xml_writes_a_missing_value_as_configured(tmp_path, handling, expected):
+    nodes = [
+        {"name": "id", "kind": "attribute", "value_type": "auto", "source_kind": "column", "source": "id", "children": []},
+        {"name": "name", "kind": "value", "value_type": "auto", "source_kind": "column", "source": "name", "children": []},
+    ]
+    definition = table(
+        "shop.gaps",
+        [column("id", "integer"), column("name")],
+        output={"format": "xml", "xml": {"indent": 0, "declaration": False, "null_handling": handling, "nodes": nodes}},
+    )
+    frame = pd.DataFrame({"id": pd.array([None], dtype="Int64"), "name": pd.Series([None], dtype=object)})
+    path = runner_for(tmp_path, definition).write_output(definition, frame, 1)
+
+    assert read(path) == expected
+
+
+def test_fixed_length_pads_a_missing_value(tmp_path):
+    fields = [{"column": "id", "width": 3, "align": "right", "pad": "0"}, {"column": "name", "width": 3, "align": "left", "pad": "."}]
+    definition = gaps_table({"format": "fixed", "fixed": {"fields": fields}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+
+    assert read(path) == "001Ann\n000...\n003Cy.\n"
+
+
+def test_excel_leaves_the_cell_of_a_missing_value_empty(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    definition = gaps_table({"format": "xlsx", "xlsx": {"sheet_name": "s"}})
+    path = runner_for(tmp_path, definition).write_output(definition, frame_with_gaps(), 3)
+
+    sheet = openpyxl.load_workbook(path)["s"]
+    assert [cell.value for cell in sheet[2]] == [1, "Ann", 1.5, True, "2026-01-01"]
+    assert [cell.value for cell in sheet[3]] == [None, None, None, None, None]
+
+
+def test_an_unknown_file_type_stops_instead_of_writing_csv(tmp_path):
+    definition = people({"format": "parquett"})
+
+    with pytest.raises(RuntimeError, match='unknown file type "parquett"'):
+        runner_for(tmp_path, definition).write_output(definition, people_frame(), 2)
 
 
 def test_dates_are_formatted_per_file_type(tmp_path):

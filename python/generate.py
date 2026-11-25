@@ -39,7 +39,8 @@ import sys
 import tempfile
 import traceback
 import zlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 
 # The event protocol and the log output are UTF-8, independently of the
@@ -93,6 +94,14 @@ RUN_DT = datetime.now()
 STREAM_TABLE = 1
 STREAM_COLUMN = 2
 STREAM_LOOKUP = 3
+STREAM_NULL = 4
+
+# Stands in for a missing value while pandas writes a CSV in which every value
+# is quoted: pandas would quote the configured NULL text like any other value,
+# and a quoted "NULL" (or "") can no longer be told from a string that says so.
+# NullTokenWriter swaps it for the unquoted text on the way into the file. Made
+# of private-use characters, which no generated value contains.
+NULL_SENTINEL = "NULL"
 
 
 def parse_reference_date(raw):
@@ -131,6 +140,87 @@ PARAM_TEMPLATE_RE = re.compile(r"(\{[^{}]+\})")
 PARAM_GROUP_WARN = 1000
 
 _faker_instances = {}
+
+
+def is_missing(value):
+    """
+    `True` for every form a missing value takes in a pandas column: None, NaN,
+    NaT and pd.NA — the last two are what an integer, boolean or date column
+    holds once some of its values have been set to NULL.
+    """
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        # A list or dict (pd.isna answers per element) is a value, not a gap.
+        return False
+
+
+def null_out(series, mask):
+    """
+    Sets the values at `mask` to missing while keeping the column's type.
+
+    A plain integer or boolean column cannot hold a missing value — numpy would
+    turn it into floats, and a file would then say "1.0" instead of "1". Those
+    two switch to pandas' nullable types; everything else already has a
+    missing value of its own (NaN, NaT, None).
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if not mask.any():
+        return series
+    series = pd.Series(series).reset_index(drop=True)
+    dtype = series.dtype
+    if dtype == bool:
+        return series.astype("boolean").mask(mask)
+    if pd.api.types.is_integer_dtype(dtype) and not pd.api.types.is_extension_array_dtype(dtype):
+        return series.astype("Int64").mask(mask)
+    if dtype == object:
+        result = series.copy()
+        result[mask] = None
+        return result
+    return series.mask(mask)
+
+
+def records_of(frame):
+    """
+    The rows of a frame as dictionaries, with every missing value as None —
+    what the writers that go row by row (JSON, XML, fixed length) work on, so
+    that none of them has to know NaN from NaT from pd.NA.
+    """
+    return frame.astype(object).where(frame.notna(), None).to_dict("records")
+
+
+def key_mapping(values, keys):
+    """
+    A lookup from key to value for joining a child's foreign key against its
+    parent: the first row wins for a key that occurs twice, and rows without a
+    key are left out — a missing foreign key must not find a parent that
+    happens to have no key either.
+    """
+    mapping = pd.Series(pd.Series(values).values, index=pd.Series(keys).values)
+    mapping = mapping[mapping.index.notna()]
+    return mapping[~mapping.index.duplicated(keep="first")]
+
+
+class NullTokenWriter(io.TextIOBase):
+    """
+    Passes CSV text through to a file and replaces the quoted placeholder of a
+    missing value (see NULL_SENTINEL) by the configured NULL text, unquoted.
+    """
+
+    def __init__(self, handle, token):
+        super().__init__()
+        self._handle = handle
+        self._token = token
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if NULL_SENTINEL in text:
+            text = text.replace(f'"{NULL_SENTINEL}"', self._token).replace(NULL_SENTINEL, self._token)
+        return self._handle.write(text)
 
 
 def get_faker(locale):
@@ -378,9 +468,7 @@ class Context:
             else:
                 # Further hop: translate the keys collected so far into the FK
                 # values of the table just reached.
-                mapping = pd.Series(hop_values.values, index=self._runner.values(table_def["label"], parent_key).values)
-                mapping = mapping[~mapping.index.duplicated(keep="first")]
-                keys = keys.map(mapping)
+                keys = keys.map(key_mapping(hop_values, self._runner.values(table_def["label"], parent_key)))
             parent_label, parent_key = col_def["fk_table"], col_def["fk_column"]
             next_table = self._runner.tables.get(parent_label)
             if next_table is None:
@@ -393,9 +481,9 @@ class Context:
             raise RuntimeError(
                 f'ctx.related("{fk_path}", "{column}"): values of {table_def["label"]}.{column} are not available (yet)'
             )
-        mapping = pd.Series(final_column.values, index=final_keys.values)
-        mapping = mapping[~mapping.index.duplicated(keep="first")]
-        return self._slice(pd.Series(keys).map(mapping))
+        # A record without a parent (a foreign key left empty) has no parent
+        # value either: it stays missing.
+        return self._slice(pd.Series(keys).map(key_mapping(final_column, final_keys)))
 
     def lookup(self, name, column):
         """All (raw) values of a column of a lookup list (.lkp) — no drawing, no weighting."""
@@ -463,17 +551,11 @@ class FileContext:
         """
         The records as CSV text. Without arguments the table's own CSV settings
         apply; individual ones can be overridden (delimiter, include_header,
-        decimal, quote_all).
+        decimal, quote_all, line_ending, null_token, bool_true, bool_false).
+        Lines end with "\\n" unless a line ending is configured.
         """
         cfg = {**(self._table["output"].get("csv") or {}), **overrides}
-        return df.to_csv(
-            index=False,
-            sep=cfg.get("delimiter") or ";",
-            decimal=cfg.get("decimal") or ".",
-            header=cfg.get("include_header", True),
-            quoting=csv_module.QUOTE_ALL if cfg.get("quote_all", True) else csv_module.QUOTE_MINIMAL,
-            lineterminator="\n",
-        )
+        return self._runner.csv_text(df, cfg)
 
     def as_json(self, df):
         """The records as a JSON document, using the table's JSON structure tab."""
@@ -580,8 +662,8 @@ def json_scalar(value, value_type):
     are already formatted as text); a value that does not fit the requested
     type is written as text instead of failing the whole run.
     """
-    if value is None or (isinstance(value, float) and value != value):
-        # None and NaN (pandas' missing marker) both become JSON null.
+    if is_missing(value):
+        # Every form of a missing value becomes JSON null.
         return None
     if hasattr(value, "item"):
         # numpy scalars (int64, bool_, float64) are not JSON-serializable.
@@ -601,18 +683,27 @@ def json_scalar(value, value_type):
     return value
 
 
-def json_node_value(node, row):
-    """Builds the JSON value of one structure node for one record (recursive)."""
+def json_node_value(node, row, omit_nulls=False):
+    """
+    Builds the JSON value of one structure node for one record (recursive).
+    With `omit_nulls` an object leaves out the properties that have no value,
+    instead of writing them as `null`.
+    """
     kind = node.get("kind")
     if kind == "object":
-        return {
-            sanitize_json_key(child, index): json_node_value(child, row)
-            for index, child in enumerate(node.get("children") or [])
-        }
+        result = {}
+        for index, child in enumerate(node.get("children") or []):
+            value = json_node_value(child, row, omit_nulls)
+            if omit_nulls and value is None:
+                continue
+            result[sanitize_json_key(child, index)] = value
+        return result
     if kind == "array":
         # An array node writes one entry per child — the child names are
-        # irrelevant there, only their values and order.
-        return [json_node_value(child, row) for child in (node.get("children") or [])]
+        # irrelevant there, only their values and order. An entry without a
+        # value stays as null even with `omit_nulls`: dropping it would move
+        # every entry behind it to another position.
+        return [json_node_value(child, row, omit_nulls) for child in (node.get("children") or [])]
     return json_scalar(node_source_value(node, row), node.get("value_type") or "auto")
 
 
@@ -623,7 +714,7 @@ def sanitize_json_key(node, index):
 
 def xml_text(value):
     """Renders one mapped value as XML text (missing values become an empty element)."""
-    if value is None or (isinstance(value, float) and value != value):
+    if is_missing(value):
         return ""
     if hasattr(value, "item"):
         value = value.item()
@@ -634,7 +725,7 @@ def xml_text(value):
 
 def fixed_text(value, decimal="."):
     """Renders one value as the text that goes into a fixed-length field."""
-    if value is None or (isinstance(value, float) and value != value):
+    if is_missing(value):
         return ""
     if hasattr(value, "item"):
         value = value.item()
@@ -665,12 +756,27 @@ def pad_fixed(text, field, truncate):
     return text.ljust(width, pad)
 
 
-def xml_render_node(node, row, depth, step, newline, index=0):
+def xml_value_element(name, value, pad, newline, nulls):
+    """
+    One element holding a single value. A missing value is written the way the
+    table's `null_handling` says: as an empty element ("empty", what a value of
+    an empty string gives too), not at all ("omit"), or marked with
+    `xsi:nil="true"` ("nil" — the document element declares the namespace).
+    """
+    if is_missing(value):
+        if nulls == "omit":
+            return []
+        if nulls == "nil":
+            return [f'{pad}<{name} xsi:nil="true" />{newline}']
+    return [f"{pad}<{name}>{xml_escape(xml_text(value))}</{name}>{newline}"]
+
+
+def xml_render_node(node, row, depth, step, newline, index=0, nulls="empty"):
     """Renders ONE structure node (object/array/value) of one record as XML text parts."""
     name = sanitize_xml_name(node.get("name") or f"field_{index + 1}")
     kind = node.get("kind")
     if kind == "object":
-        return xml_element(name, node.get("children") or [], row, depth, step, newline)
+        return xml_element(name, node.get("children") or [], row, depth, step, newline, nulls)
     if kind == "array":
         # A repeating element: every child produces ONE element named after the
         # ARRAY node, not after the child. The child names are irrelevant here —
@@ -685,19 +791,17 @@ def xml_render_node(node, row, depth, step, newline, index=0):
             if child_kind == "object":
                 # An object entry contributes its own children inside the
                 # repeated element.
-                parts.extend(xml_element(name, child.get("children") or [], row, depth, step, newline))
+                parts.extend(xml_element(name, child.get("children") or [], row, depth, step, newline, nulls))
             elif child_kind == "array":
                 # A nested list keeps its own name (that is what it is for).
-                parts.extend(xml_render_node(child, row, depth, step, newline))
+                parts.extend(xml_render_node(child, row, depth, step, newline, nulls=nulls))
             else:
-                text = xml_escape(xml_text(node_source_value(child, row)))
-                parts.append(f"{step * depth}<{name}>{text}</{name}>{newline}")
+                parts.extend(xml_value_element(name, node_source_value(child, row), step * depth, newline, nulls))
         return parts
-    text = xml_escape(xml_text(node_source_value(node, row)))
-    return [f"{step * depth}<{name}>{text}</{name}>{newline}"]
+    return xml_value_element(name, node_source_value(node, row), step * depth, newline, nulls)
 
 
-def xml_element(name, children, row, depth, step, newline):
+def xml_element(name, children, row, depth, step, newline, nulls="empty"):
     """
     Renders one XML element with its children for one record: `attribute`
     children become attributes of this element, everything else a nested node.
@@ -708,10 +812,14 @@ def xml_element(name, children, row, depth, step, newline):
     inner = []
     for index, child in enumerate(children or []):
         if child.get("kind") == "attribute":
+            value = node_source_value(child, row)
+            if nulls != "empty" and is_missing(value):
+                # An attribute cannot say "nil" — without a value it is left out.
+                continue
             attr_name = sanitize_xml_name(child.get("name") or f"attr_{index + 1}")
-            attributes += f" {attr_name}={xml_quoteattr(xml_text(node_source_value(child, row)))}"
+            attributes += f" {attr_name}={xml_quoteattr(xml_text(value))}"
         else:
-            inner.extend(xml_render_node(child, row, depth + 1, step, newline, index))
+            inner.extend(xml_render_node(child, row, depth + 1, step, newline, index, nulls))
 
     if not inner:
         return [f"{pad}<{name}{attributes} />{newline}"]
@@ -935,6 +1043,22 @@ class Runner:
         if key in self.lookup_row_indices:
             return self.lookup_row_indices[key]
 
+        lookup = self.lookups.get(name)
+        if lookup is None:
+            raise RuntimeError(f'Lookup list "{name}" was not found')
+        count = len(lookup["rows"])
+
+        def drawn():
+            """A fresh weighted draw for every record of this table."""
+            if count == 0:
+                return np.zeros(0, dtype=np.int64) if n == 0 else np.full(n, -1, dtype=np.int64)
+            _values, weights = self.lookup_column(name, lookup["columns"][0]) if lookup["columns"] else ([], [])
+            total = sum(weights)
+            p = [w / total for w in weights] if total > 0 else None
+            # A stream of its own per table and list: which column happens to
+            # ask for the row first then makes no difference to what is drawn.
+            return self.stream(STREAM_LOOKUP, table["label"], name).choice(count, size=n, p=p)
+
         for column in table["columns"]:
             if not column.get("fk") or not column.get("fk_table"):
                 continue
@@ -943,31 +1067,20 @@ class Runner:
             parent_keys = self.values(column["fk_table"], column["fk_column"])
             if parent_indices is None or own_fk is None or parent_keys is None:
                 continue
-            mapping = pd.Series(np.asarray(parent_indices), index=parent_keys.values)
-            mapping = mapping[~mapping.index.duplicated(keep="first")]
-            mapped = pd.Series(own_fk).map(mapping)
-            if mapped.isna().any():
-                # FK values without a match (should not happen) -> do not guess,
-                # draw fresh below instead.
-                break
-            indices = mapped.to_numpy(dtype=np.int64)
+            mapped = pd.Series(own_fk).reset_index(drop=True).map(key_mapping(parent_indices, parent_keys))
+            orphans = mapped.isna().to_numpy()
+            if orphans.all() and n > 0:
+                # Not one record points at a parent — nothing to take over here.
+                continue
+            # A record without a parent (a foreign key left empty) has no row to
+            # inherit: it draws one of its own, the others keep their parent's.
+            indices = mapped.where(~orphans, -1).to_numpy(dtype=np.int64)
+            if orphans.any():
+                indices = np.where(orphans, drawn(), indices)
             self.lookup_row_indices[key] = indices
             return indices
 
-        lookup = self.lookups.get(name)
-        if lookup is None:
-            raise RuntimeError(f'Lookup list "{name}" was not found')
-        count = len(lookup["rows"])
-        if count == 0:
-            indices = np.zeros(0, dtype=np.int64) if n == 0 else np.full(n, -1, dtype=np.int64)
-            self.lookup_row_indices[key] = indices
-            return indices
-        _values, weights = self.lookup_column(name, lookup["columns"][0]) if lookup["columns"] else ([], [])
-        total = sum(weights)
-        p = [w / total for w in weights] if total > 0 else None
-        # A stream of its own per table and list: which column happens to ask
-        # for the row first then makes no difference to what is drawn.
-        indices = self.stream(STREAM_LOOKUP, table["label"], name).choice(count, size=n, p=p)
+        indices = drawn()
         self.lookup_row_indices[key] = indices
         return indices
 
@@ -993,7 +1106,9 @@ class Runner:
                         f'Column {table["label"]}.{column["name"]}: "{{{ref}}}" references '
                         f'"{ref}", which is not a column of this table (or is not generated yet)'
                     )
-                pieces.append(pd.Series(data[ref]).astype(str).reset_index(drop=True))
+                values = pd.Series(data[ref]).reset_index(drop=True)
+                # A missing value contributes nothing — not the text "nan".
+                pieces.append(values.astype(str).where(values.notna().to_numpy(), ""))
             else:
                 pieces.append(pd.Series([part] * n, dtype=object))
         if not pieces:
@@ -1090,7 +1205,20 @@ class Runner:
                     f'Column {table["label"]}.{column["name"]}: referenced values '
                     f'{ref_table}.{ref_column} are not available'
                 )
-            return pd.Series(self.rng.choice(ref_values.to_numpy(), size=n))
+            # Only records that have a key can be pointed at.
+            parents = pd.Series(ref_values).dropna().reset_index(drop=True)
+            if len(parents) == 0:
+                # Nothing to point at — the parent has no records (or none with
+                # a key), so every reference stays empty.
+                return pd.Series([None] * n, dtype=object)
+            # Picked by position, which keeps the parent's type (a nullable
+            # integer key stays one instead of turning into floats).
+            picked = parents.iloc[self.rng.integers(0, len(parents), size=n)].reset_index(drop=True)
+            # A foreign key is left empty right here rather than at the end of
+            # the table (see run_table): a record without a parent must not get
+            # that parent's values through ctx.related or an inherited list row.
+            self.nulled.add(column["name"])
+            return null_out(picked, self.null_mask(table["label"], column["name"], n, self.null_share(table, column)))
 
         if gen_id == "random-int":
             low = int(params.get("min", "0"))
@@ -1203,10 +1331,39 @@ class Runner:
         # string / text / anything unknown
         return pd.Series([f"{name}_{i}" for i in range(1, n + 1)], dtype=object)
 
+    def null_share(self, table, column):
+        """
+        Share (0..100) of a column's values that are left empty. Never for a
+        primary key, and never for the foreign key that decides the table's
+        rows: every row exists BECAUSE of the parent it names there.
+        """
+        if column.get("pk") or column.get("name") == table.get("driving_fk_column"):
+            return 0.0
+        try:
+            share = float(column.get("null_percent") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return min(100.0, max(0.0, share))
+
+    def null_mask(self, label, name, n, share):
+        """
+        Which of a column's `n` records are left empty: exactly the configured
+        share of them (rounded), at positions drawn from a stream of the
+        column's own. An exact number rather than a coin toss per record, so
+        that "10 %" also shows as two records of a twenty-record preview.
+        """
+        mask = np.zeros(n, dtype=bool)
+        count = min(n, int(n * share / 100.0 + 0.5))
+        if count > 0:
+            mask[self.stream(STREAM_NULL, label, name).choice(n, size=count, replace=False)] = True
+        return mask
+
     def run_table(self, table):
         """Generates all rows of one table and returns their count."""
         label = table["label"]
         self.data[label] = {}
+        # Columns whose empty values were already set while generating them.
+        self.nulled = set()
         # The table's own stream decides how many rows each parent gets.
         self.rng = self.stream(STREAM_TABLE, label)
 
@@ -1232,15 +1389,17 @@ class Runner:
                 raise RuntimeError(
                     f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
                 )
+            # Only records that have a key get children.
+            parent_values = pd.Series(parent_values).dropna().reset_index(drop=True)
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
             counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
             n = int(counts.sum())
             # The driving FK column is produced right during row construction:
             # every record of the referenced table gets `counts` related
-            # records.
-            self.data[label][table["driving_fk_column"]] = pd.Series(
-                np.repeat(parent_values.to_numpy(), counts)
-            )
+            # records. Repeated by position, which keeps the parent's type.
+            self.data[label][table["driving_fk_column"]] = parent_values.iloc[
+                np.repeat(np.arange(len(parent_values)), counts)
+            ].reset_index(drop=True)
         else:
             n = int(table["records"])
 
@@ -1251,6 +1410,16 @@ class Runner:
             self.data[label][column["name"]] = self.generate_column(table, column, n).reset_index(drop=True)
             # Column-by-column progress for the run log (output channel).
             emit("column_done", table=label, column=column["name"], records=n)
+
+        # Leaving values empty comes last: until here every column was complete,
+        # so a column derived from another one (a combine template, a `{column}`
+        # parameter, custom code reading ctx.column) never had to cope with a
+        # gap in what it reads.
+        for column in table["columns"]:
+            name = column["name"]
+            share = self.null_share(table, column)
+            if share > 0 and name not in self.nulled and name in self.data[label]:
+                self.data[label][name] = null_out(self.data[label][name], self.null_mask(label, name, n, share))
 
         return n
 
@@ -1304,7 +1473,8 @@ class Runner:
             if token.startswith("column:"):
                 cname = token[len("column:"):].strip()
                 if cname in df.columns and len(df) > 0:
-                    return str(df[cname].iloc[0])
+                    value = df[cname].iloc[0]
+                    return "" if is_missing(value) else str(value)
                 return ""
             return ""
 
@@ -1384,11 +1554,61 @@ class Runner:
             return self.write_xml(table, df, n)
         if fmt == "fixed":
             return self.write_fixed(table, df, n)
-        return self.write_csv(table, df, n)
+        if fmt == "csv":
+            return self.write_csv(table, df, n)
+        # Not silently as CSV: a file of another type than the one asked for is
+        # worse than no file.
+        raise RuntimeError(f'Table {table["label"]}: unknown file type "{fmt}"')
 
     def output_path(self, table, n, out, extension):
         """Full path of the file to write, from the resolved file name template."""
         return os.path.join(self.out_dir, self.resolve_filename(table, n, out) + "." + extension)
+
+    def render_csv(self, out, cfg, handle, line_ending):
+        """
+        Writes the (already formatted, visible) records as CSV text into
+        `handle` — the one place that knows the CSV settings, shared by the
+        file, the preview and ctx.as_csv.
+
+        `line_ending` is what ends a line when the settings name none.
+        """
+        configured = str(cfg.get("line_ending") or "").strip().lower()
+        newline = {"lf": "\n", "crlf": "\r\n"}.get(configured, line_ending)
+        token = str(cfg.get("null_token") or "")
+        quote_all = cfg.get("quote_all", True)
+
+        true_text = str(cfg.get("bool_true") or "True")
+        false_text = str(cfg.get("bool_false") or "False")
+        if (true_text, false_text) != ("True", "False"):
+            # Reassigning whole columns leaves the caller's frame untouched.
+            out = out.copy(deep=False)
+            for name in out.columns:
+                if pd.api.types.is_bool_dtype(out[name].dtype):
+                    out[name] = out[name].map({True: true_text, False: false_text})
+
+        target, na_rep = handle, token
+        # Where every value is quoted, a missing one must stand out by NOT being
+        # quoted — see NULL_SENTINEL. Except in a file of one column with an
+        # empty NULL text: the record would be an empty line there, which CSV
+        # readers skip, so it keeps the quotes ("") that say "a record".
+        if quote_all and not (token == "" and len(out.columns) == 1):
+            target, na_rep = NullTokenWriter(handle, token), NULL_SENTINEL
+        out.to_csv(
+            target,
+            index=False,
+            sep=cfg.get("delimiter") or ";",
+            decimal=cfg.get("decimal") or ".",
+            header=cfg.get("include_header", True),
+            quoting=csv_module.QUOTE_ALL if quote_all else csv_module.QUOTE_MINIMAL,
+            lineterminator=newline,
+            na_rep=na_rep,
+        )
+
+    def csv_text(self, out, cfg):
+        """The records as CSV text with "\\n" line ends, unless the settings name another one."""
+        buffer = io.StringIO()
+        self.render_csv(out, cfg, buffer, "\n")
+        return buffer.getvalue()
 
     def write_csv(self, table, df, n):
         """Writes one table as CSV and returns the path of the file created."""
@@ -1396,15 +1616,10 @@ class Runner:
         out = self.format_dataframe(table, df, csv_cfg)
         path = self.output_path(table, n, out, "csv")
         out = self.visible_frame(table, out)
-        out.to_csv(
-            path,
-            index=False,
-            sep=csv_cfg.get("delimiter") or ";",
-            decimal=csv_cfg.get("decimal") or ".",
-            header=csv_cfg.get("include_header", True),
-            quoting=csv_module.QUOTE_ALL if csv_cfg.get("quote_all", True) else csv_module.QUOTE_MINIMAL,
-            encoding=csv_cfg.get("encoding") or "utf-8",
-        )
+        # newline="" writes the line ends exactly as rendered; without a
+        # configured one that is the platform's own, as it always was.
+        with open(path, "w", encoding=csv_cfg.get("encoding") or "utf-8", newline="") as handle:
+            self.render_csv(out, csv_cfg, handle, os.linesep)
         return path
 
     def write_xlsx(self, table, df, n):
@@ -1569,7 +1784,7 @@ class Runner:
             # The header carries the column names through exactly the same
             # padding, so it lines up with the data below it.
             lines.append("".join(pad_fixed(str(f.get("column") or ""), f, truncate) for f in fields))
-        for row in out.to_dict("records"):
+        for row in records_of(out):
             lines.append(
                 "".join(pad_fixed(fixed_text(row.get(str(f.get("column") or "")), decimal), f, truncate) for f in fields)
             )
@@ -1599,7 +1814,9 @@ class Runner:
         # JSON and XML are record-shaped formats: unlike CSV they cannot be
         # written straight from the vectorized frame, so the values are taken
         # row by row here.
-        records = [json_node_value({"kind": "object", "children": nodes}, row) for row in out.to_dict("records")]
+        omit_nulls = bool(cfg.get("omit_nulls"))
+        root_node = {"kind": "object", "children": nodes}
+        records = [json_node_value(root_node, row, omit_nulls) for row in records_of(out)]
 
         indent = max(0, int(cfg.get("indent") or 0))
         ensure_ascii = bool(cfg.get("ascii_only"))
@@ -1624,9 +1841,12 @@ class Runner:
         parts = []
         if cfg.get("declaration", True):
             parts.append(f'<?xml version="1.0" encoding="{cfg.get("encoding") or "utf-8"}"?>' + (newline or "\n"))
-        parts.append(f"<{root}>{newline}")
-        for row in out.to_dict("records"):
-            parts.extend(xml_element(record, nodes, row, 1, step, newline))
+        nulls = str(cfg.get("null_handling") or "empty").strip().lower()
+        # xsi:nil only means something where its namespace is declared.
+        namespace = ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' if nulls == "nil" else ""
+        parts.append(f"<{root}{namespace}>{newline}")
+        for row in records_of(out):
+            parts.extend(xml_element(record, nodes, row, 1, step, newline, nulls))
         parts.append(f"</{root}>\n")
         return "".join(parts)
 
@@ -1650,14 +1870,7 @@ class Runner:
         if fmt == "csv":
             csv_cfg = table["output"].get("csv", {})
             out = self.visible_frame(table, self.format_dataframe(table, df, csv_cfg))
-            return out.to_csv(
-                index=False,
-                sep=csv_cfg.get("delimiter") or ";",
-                decimal=csv_cfg.get("decimal") or ".",
-                header=csv_cfg.get("include_header", True),
-                quoting=csv_module.QUOTE_ALL if csv_cfg.get("quote_all", True) else csv_module.QUOTE_MINIMAL,
-                lineterminator="\n",
-            )
+            return self.csv_text(out, csv_cfg)
         if fmt.startswith("custom:"):
             # Run the custom writer over the preview records so its output can be
             # checked without writing anything.
@@ -1672,6 +1885,32 @@ class Runner:
                 return f"<{len(result)} bytes>"
             return "" if result is None else str(result)
         return None
+
+    def store_frame(self, table, df):
+        """
+        A finished table as it goes into the store.
+
+        Whatever store a run uses, a later table has to read the same values
+        back. DuckDB turns a column of Python date objects (as Faker and custom
+        code return them) into timestamps and one of Decimal objects into
+        floats on the way through, while the memory store would hand both back
+        untouched — so they are converted here, for both stores alike.
+        """
+        out = df.copy(deep=False)
+        for name in out.columns:
+            series = out[name]
+            if series.dtype != object:
+                continue
+            first = next((value for value in series if not is_missing(value)), None)
+            try:
+                if isinstance(first, date):
+                    out[name] = pd.to_datetime(series)
+                elif isinstance(first, Decimal):
+                    out[name] = series.astype(float)
+            except (ValueError, TypeError):
+                # Mixed content that is not all dates or numbers stays as it is.
+                pass
+        return out
 
     def run(self):
         """Runs the whole plan: every table in dependency order, then the output."""
@@ -1704,7 +1943,9 @@ class Runner:
                         "preview",
                         table=table["label"],
                         columns=[c["name"] for c in table["columns"]],
-                        rows=[["" if v is None else str(v) for v in row] for row in out.itertuples(index=False)],
+                        # A missing value is reported as null, not as text: the
+                        # grid shows it as what it is instead of "nan" or "".
+                        rows=[[None if is_missing(v) else str(v) for v in row] for row in out.itertuples(index=False)],
                         # For JSON/XML the mapping tab shows the rendered
                         # document itself instead of a value grid.
                         text=self.render_preview_text(table, limited),
@@ -1713,7 +1954,7 @@ class Runner:
             path = self.write_output(table, df, n)
             # The table is finished: hand it to the store and drop the working
             # copy, so only the table being generated is ever held in memory.
-            self.store.put(table["label"], df)
+            self.store.put(table["label"], self.store_frame(table, df))
             del df
             self.data.pop(table["label"], None)
             self.release_unneeded(ordered, index)

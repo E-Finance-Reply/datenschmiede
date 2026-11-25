@@ -71,9 +71,9 @@
 	 * merely not written to the output file. Stored as `hidden` in the .td file
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
-	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,description:string,hidden:boolean,generator?:GeneratorConfig}} Column
+	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,description:string,hidden:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
-	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string}} CsvOptions */
+	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
 	/** @typedef {{sheetName:string,startCell:string,includeHeader:boolean,freezeHeader:boolean,autoFilter:boolean,autoFitColumns:boolean,dateFormat:string,datetimeFormat:string}} XlsxOptions */
 	/**
 	 * One node of the JSON/XML target structure — the counterpart to
@@ -82,8 +82,8 @@
 	 * tab; both live on the same node.
 	 * @typedef {{name:string,kind:'object'|'array'|'value'|'attribute',valueType:string,sourceKind:'column'|'constant',source:string,children:StructureNode[]}} StructureNode
 	 */
-	/** @typedef {{rootName:string,indent:number,jsonLines:boolean,asciiOnly:boolean,dateFormat:string,datetimeFormat:string,encoding:string,nodes:StructureNode[]}} JsonOptions */
-	/** @typedef {{rootElement:string,recordElement:string,indent:number,declaration:boolean,dateFormat:string,datetimeFormat:string,encoding:string,nodes:StructureNode[]}} XmlOptions */
+	/** @typedef {{rootName:string,indent:number,jsonLines:boolean,asciiOnly:boolean,dateFormat:string,datetimeFormat:string,encoding:string,omitNulls:boolean,nodes:StructureNode[]}} JsonOptions */
+	/** @typedef {{rootElement:string,recordElement:string,indent:number,declaration:boolean,dateFormat:string,datetimeFormat:string,encoding:string,nullHandling:string,nodes:StructureNode[]}} XmlOptions */
 	/**
 	 * One field of a fixed-length record — the counterpart to FixedField in
 	 * src/table/model.ts. The fields sit next to each other without a
@@ -175,6 +175,10 @@
 				datetimeFormat: '%Y-%m-%d %H:%M:%S',
 				includeHeader: true,
 				encoding: 'utf-8',
+				lineEnding: '',
+				nullToken: '',
+				boolTrue: 'True',
+				boolFalse: 'False',
 			},
 			xlsx: {
 				sheetName: '{table}',
@@ -194,6 +198,7 @@
 				dateFormat: '%Y-%m-%d',
 				datetimeFormat: '%Y-%m-%dT%H:%M:%S',
 				encoding: 'utf-8',
+				omitNulls: false,
 				nodes: [],
 			},
 			xml: {
@@ -204,6 +209,7 @@
 				dateFormat: '%Y-%m-%d',
 				datetimeFormat: '%Y-%m-%dT%H:%M:%S',
 				encoding: 'utf-8',
+				nullHandling: 'empty',
 				nodes: [],
 			},
 			fixed: {
@@ -768,12 +774,89 @@
 				csv.quoteAll = v;
 			}),
 		);
+		grid.appendChild(
+			renderCsvSelect(strings.csvLineEndingLabel, csv.lineEnding || '', [
+				// Empty: whatever ends a line on the system the run happens on.
+				{ value: '', label: strings.csvLineEndingSystem },
+				{ value: 'lf', label: strings.fixedLineEndingLf },
+				{ value: 'crlf', label: strings.fixedLineEndingCrlf },
+			], (v) => {
+				csv.lineEnding = v;
+			}),
+		);
+		grid.appendChild(
+			renderCsvTextInput(
+				strings.csvNullTokenLabel,
+				csv.nullToken || '',
+				strings.csvNullTokenPlaceholder,
+				(v) => {
+					csv.nullToken = v;
+				},
+				strings.csvNullTokenHint,
+			),
+		);
+		renderCsvBooleanFields(csv, grid);
+
 		section.appendChild(
 			renderCsvCheckbox(strings.csvIncludeHeaderLabel, csv.includeHeader, (v) => {
 				csv.includeHeader = v;
 			}),
 		);
 		return section;
+	}
+
+	/** Common pairs of words for true and false; anything else is typed in (see renderCsvBooleanFields). */
+	const BOOLEAN_PRESETS = [
+		['True', 'False'],
+		['true', 'false'],
+		['TRUE', 'FALSE'],
+		['1', '0'],
+		['Y', 'N'],
+		['J', 'N'],
+	];
+
+	/**
+	 * How a boolean value is written: a select over the common pairs, and for
+	 * any other pair two text fields that appear with "Other…".
+	 * @param {CsvOptions} csv
+	 * @param {HTMLElement} grid
+	 */
+	function renderCsvBooleanFields(csv, grid) {
+		const pairKey = (/** @type {string} */ t, /** @type {string} */ f) => `${t}/${f}`;
+		const current = pairKey(csv.boolTrue || 'True', csv.boolFalse || 'False');
+		const isPreset = BOOLEAN_PRESETS.some(([t, f]) => pairKey(t, f) === current);
+		// No pair can be mistaken for it: a pair always holds the slash.
+		const CUSTOM = 'custom';
+
+		const options = BOOLEAN_PRESETS.map(([t, f]) => ({ value: pairKey(t, f), label: `${t} / ${f}` }));
+		options.push({ value: CUSTOM, label: strings.csvBooleanCustom });
+		grid.appendChild(
+			renderCsvSelect(strings.csvBooleanLabel, isPreset ? current : CUSTOM, options, (value) => {
+				const preset = BOOLEAN_PRESETS.find(([t, f]) => pairKey(t, f) === value);
+				if (preset) {
+					[csv.boolTrue, csv.boolFalse] = preset;
+				} else if (isPreset) {
+					// "Other…" starts from a pair that is none of the presets, so that
+					// the two text fields have something to show for it.
+					csv.boolTrue = 'yes';
+					csv.boolFalse = 'no';
+				}
+				// The two text fields come and go with the choice.
+				render();
+			}),
+		);
+		if (!isPreset) {
+			grid.appendChild(
+				renderCsvTextInput(strings.csvBoolTrueLabel, csv.boolTrue, 'True', (v) => {
+					csv.boolTrue = v;
+				}),
+			);
+			grid.appendChild(
+				renderCsvTextInput(strings.csvBoolFalseLabel, csv.boolFalse, 'False', (v) => {
+					csv.boolFalse = v;
+				}),
+			);
+		}
 	}
 
 	function renderXlsxSettings() {
@@ -880,6 +963,11 @@
 				json.asciiOnly = v;
 			}),
 		);
+		section.appendChild(
+			renderCsvCheckbox(strings.jsonOmitNullsLabel, !!json.omitNulls, (v) => {
+				json.omitNulls = v;
+			}),
+		);
 		return section;
 	}
 
@@ -915,6 +1003,15 @@
 		grid.appendChild(renderEncodingSelect(xml.encoding, (v) => {
 			xml.encoding = v;
 		}));
+		grid.appendChild(
+			renderCsvSelect(strings.xmlNullHandlingLabel, xml.nullHandling || 'empty', [
+				{ value: 'empty', label: strings.xmlNullHandlingEmpty },
+				{ value: 'omit', label: strings.xmlNullHandlingOmit },
+				{ value: 'nil', label: strings.xmlNullHandlingNil },
+			], (v) => {
+				xml.nullHandling = v;
+			}),
+		);
 
 		section.appendChild(
 			renderCsvCheckbox(strings.xmlDeclarationLabel, xml.declaration, (v) => {
@@ -2007,7 +2104,7 @@
 	}
 
 	/** Fixed column order of the grid, for buildColGroup (see common.js). */
-	const COLUMN_ORDER = ['num', 'name', 'type', 'desc', 'pk', 'fk', 'gen', 'actions'];
+	const COLUMN_ORDER = ['num', 'name', 'type', 'desc', 'pk', 'fk', 'null', 'gen', 'actions'];
 
 	function renderColumnsTab() {
 		const section = el('section', { className: 'tab-panel columns-section' });
@@ -2063,6 +2160,9 @@
 
 		headRow.appendChild(el('th', { className: 'col-flag', text: strings.colHeaderPk }));
 		headRow.appendChild(el('th', { className: 'col-flag', text: strings.colHeaderFk }));
+		const thNull = el('th', { className: 'col-null', text: strings.colHeaderNull });
+		thNull.title = strings.nullPercentLabel;
+		headRow.appendChild(thNull);
 
 		const thGen = el('th', { className: 'col-generator', text: strings.generatorColumnHeader });
 		headRow.appendChild(thGen);
@@ -2085,9 +2185,13 @@
 		}
 
 		const tbody = el('tbody');
+		nullMarkRefreshers = [];
 		state.columns.forEach((column, index) => {
 			tbody.appendChild(renderColumnRow(column, index));
 		});
+		// Once all rows exist: a row built earlier could not yet see the keys of
+		// the ones after it.
+		refreshNullMarks();
 		table.appendChild(tbody);
 
 		wrap.appendChild(table);
@@ -2104,6 +2208,97 @@
 		pendingColumnSizing = () => fixColumnWidths(table, RESIZABLE_COLUMNS, resizableHeaders, cols, columnWidths);
 
 		return section;
+	}
+
+	/**
+	 * Re-checks the "empty %" field of every row (see renderNullPercentCell).
+	 * Whether a column may have empty values does not depend on that column
+	 * alone: ticking a key or picking a foreign key target on one row can make
+	 * another row's foreign key the one that decides the records, or stop it
+	 * from being that.
+	 * @type {(() => void)[]}
+	 */
+	let nullMarkRefreshers = [];
+
+	function refreshNullMarks() {
+		for (const refresh of nullMarkRefreshers) {
+			refresh();
+		}
+	}
+
+	/**
+	 * The foreign key whose parent decides this table's records: the first one
+	 * pointing at another table, unless a lookup list leads the table — the
+	 * counterpart to outgoingFkColumn in src/table/model.ts.
+	 * @returns {Column | undefined}
+	 */
+	function drivingFkColumn() {
+		if ((state.drivingLookup || '').trim()) {
+			return undefined;
+		}
+		const name = state.name.trim();
+		const schema = state.schema.trim();
+		const ownLabel = name ? (schema ? `${schema}.${name}` : name) : '';
+		return state.columns.find((c) => c.fk && c.fkTable.trim() !== '' && c.fkTable.trim() !== ownLabel);
+	}
+
+	/**
+	 * Why a column's share of empty values cannot be used, or '' if it can — the
+	 * counterpart to validateNullShare in src/table/validation.ts.
+	 * @param {Column} column
+	 */
+	function nullPercentError(column) {
+		const raw = (column.nullPercent || '').trim();
+		if (raw === '') {
+			return '';
+		}
+		const text = raw.replace(',', '.');
+		const percent = /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+		if (!(percent >= 0 && percent <= 100)) {
+			return strings.nullPercentInvalidError;
+		}
+		if (percent === 0) {
+			return '';
+		}
+		if (column.pk) {
+			return strings.nullOnPkError;
+		}
+		return column === drivingFkColumn() ? strings.nullOnDrivingFkError : '';
+	}
+
+	/**
+	 * The grid cell for a column's share of empty values (NULL), in percent.
+	 * @param {Column} column
+	 */
+	function renderNullPercentCell(column) {
+		const cell = el('td', { className: 'col-null' });
+		const input = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input cell-input' }));
+		input.type = 'text';
+		input.inputMode = 'decimal';
+		input.placeholder = '0';
+		input.value = column.nullPercent || '';
+		input.setAttribute('aria-label', strings.nullPercentLabel);
+		const refresh = () => {
+			const error = nullPercentError(column);
+			updateFieldError(input, error, error !== '');
+			if (!error) {
+				// Without a problem to show, the tooltip says what the field is.
+				input.title = strings.nullPercentLabel;
+			}
+		};
+		nullMarkRefreshers.push(refresh);
+		refresh();
+		bindText(
+			input,
+			(v) => {
+				column.nullPercent = v.trim();
+				refresh();
+			},
+			postEditDebounced,
+			postEdit,
+		);
+		cell.appendChild(input);
+		return cell;
 	}
 
 	/**
@@ -2171,8 +2366,12 @@
 		);
 		row.appendChild(descTd);
 
+		// Built before the two key checkboxes: whether a column may have empty
+		// values depends on both, so both refresh its mark.
+		const nullCell = renderNullPercentCell(column);
+
 		const pkTd = el('td', { className: 'col-flag' });
-		pkTd.appendChild(renderFlagCheckbox(column, 'pk', strings.primaryKeyLabel));
+		pkTd.appendChild(renderFlagCheckbox(column, 'pk', strings.primaryKeyLabel, refreshNullMarks));
 		row.appendChild(pkTd);
 
 		// Build the generator cell first: the FK picker and the FK checkbox both
@@ -2193,7 +2392,10 @@
 					// a target unticks again, so the click simply had no effect.
 					openFkPicker(
 						column,
-						() => genCell.rebuild(),
+						() => {
+							genCell.rebuild();
+							refreshNullMarks();
+						},
 						() => {
 							if (!column.fkTable.trim()) {
 								column.fk = false;
@@ -2213,9 +2415,11 @@
 				column.fkColumn = '';
 				postEdit();
 				genCell.rebuild();
+				refreshNullMarks();
 			}),
 		);
 		row.appendChild(fkTd);
+		row.appendChild(nullCell);
 		row.appendChild(genCell.element);
 
 		const actionsTd = el('td', { className: 'col-actions col-actions-wide col-actions-columns' });
@@ -3146,7 +3350,7 @@
 	 * Shows the preview result as a table in a dialog (the same modal pattern as
 	 * the parameter dialog).
 	 * @param {string[]} columns
-	 * @param {string[][]} rows
+	 * @param {(string | null)[][]} rows `null` is a missing value (NULL)
 	 */
 	function showPreviewDialog(columns, rows) {
 		const body = openPreviewShell('table', strings.previewDialogTitle.replace('{0}', String(rows.length)));
@@ -3166,7 +3370,13 @@
 			const tr = el('tr');
 			tr.appendChild(el('td', { className: 'col-num', text: String(index + 1) }));
 			for (const value of row) {
-				tr.appendChild(el('td', { className: 'preview-cell', text: value }));
+				// A missing value is shown as such, set apart from a text that
+				// happens to say "NULL" or is empty.
+				tr.appendChild(
+					value === null || value === undefined
+						? el('td', { className: 'preview-cell preview-null', text: strings.previewNullText })
+						: el('td', { className: 'preview-cell', text: value }),
+				);
 			}
 			tbody.appendChild(tr);
 		});
@@ -3252,6 +3462,7 @@
 			fkColumn: '',
 			description: '',
 			hidden: false,
+			nullPercent: '',
 		});
 		postEdit();
 		render();

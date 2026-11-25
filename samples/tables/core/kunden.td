@@ -31,6 +31,10 @@ daran.
   `land` zieht. Jeder Kunde bekommt dadurch einen Namen in der Sprache
   seines Landes; `{spalte}` funktioniert in jedem freien Textparameter
   jedes Generators
+- `telefon` und `notiz` bleiben bei einem Teil der Kunden **leer**: Die
+  Spalte **Leer %** legt fest, wie viel Prozent der Werte fehlen (15 bzw.
+  60) — und zwar genau so viele, nicht nur im Mittel. In der Datei steht
+  dort nichts, ohne Anführungszeichen; ein leerer Text wäre `""`
 - die CSV-Einstellungen zeigen die deutsche Schreibweise: Semikolon,
   Dezimalkomma, `TT.MM.JJJJ`
 """
@@ -106,6 +110,7 @@ name = "telefon"
 type = "string"
 pk = false
 fk = false
+null_percent = 15
 description = "Telefonnummer — Faker-Provider `phone_number`"
 generator = "faker"
 [columns.generator_params]
@@ -267,6 +272,7 @@ name = "notiz"
 type = "text"
 pk = false
 fk = false
+null_percent = 60
 description = "Freitext — Faker-Provider `sentence`"
 generator = "faker"
 [columns.generator_params]

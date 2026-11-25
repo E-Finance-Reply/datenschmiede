@@ -1,4 +1,13 @@
-import { StructureNode, Table, logicalTableName, walkStructure } from './model';
+import {
+	Column,
+	OUTPUT_FORMATS,
+	StructureNode,
+	Table,
+	logicalTableName,
+	outgoingFkColumn,
+	parseNullPercent,
+	walkStructure,
+} from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { GeneratorContext, GeneratorIssueKind, KnownLookupRef, KnownTableRef, referenceContext } from '../generator/types';
@@ -27,6 +36,9 @@ export type IssueKind =
 	| 'gen-not-found'
 	| 'gen-fk-only'
 	| 'gen-fk-mismatch'
+	| 'null-invalid'
+	| 'null-on-pk'
+	| 'null-on-driving-fk'
 	| OutputIssueKind
 	| GeneratorIssueKind;
 
@@ -43,6 +55,7 @@ export type OutputIssueKind =
 	| 'output-field-column-missing'
 	| 'output-field-column-not-found'
 	| 'output-filegen-not-found'
+	| 'output-format-unknown'
 	| 'driving-lookup-not-found';
 
 /** `Issue.columnIndex` of a problem that concerns the output configuration, not a column. */
@@ -162,8 +175,13 @@ export function validateTable(
 	const ownLabel = logicalTableName(table);
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
 	const byId = generatorsById(generators);
+	// The foreign key whose parent decides this table's rows (none while a
+	// lookup list leads the table) — every record exists because of it.
+	const drivingFk = table.drivingLookup.trim() ? undefined : outgoingFkColumn(table, ownLabel);
 
 	table.columns.forEach((column, columnIndex) => {
+		issues.push(...validateNullShare(column, columnIndex, column === drivingFk));
+
 		if (column.fk) {
 			const fkTable = column.fkTable.trim();
 			const referencedTable = fkTable ? knownTables.find((t) => t.label === fkTable) : undefined;
@@ -259,6 +277,34 @@ export function validateTable(
 }
 
 /**
+ * Checks a column's share of empty values: it has to be a number from 0 to 100,
+ * and two kinds of column cannot have gaps at all — a primary key, and the
+ * foreign key that decides the table's rows. A run ignores the share there, so
+ * what is configured would silently not happen.
+ */
+function validateNullShare(column: Column, columnIndex: number, isDrivingFk: boolean): Issue[] {
+	const raw = (column.nullPercent ?? '').trim();
+	if (raw === '') {
+		return [];
+	}
+	const percent = parseNullPercent(raw);
+	const base = { columnIndex, columnName: column.name } as const;
+	if (percent === null) {
+		return [{ ...base, kind: 'null-invalid', detail: raw }];
+	}
+	if (percent === 0) {
+		return [];
+	}
+	if (column.pk) {
+		return [{ ...base, kind: 'null-on-pk' }];
+	}
+	if (isDrivingFk) {
+		return [{ ...base, kind: 'null-on-driving-fk' }];
+	}
+	return [];
+}
+
+/**
  * Checks the JSON/XML target structure of a table (schema + mapping tabs): every
  * node needs a name, and every leaf mapped to a column needs one that actually
  * exists — a column renamed or removed after the mapping was set up would
@@ -301,8 +347,12 @@ function validateOutputStructure(table: Table, knownFileGenerators: string[] = [
 		nodes = table.output.json.nodes;
 	} else if (format === 'xml') {
 		nodes = table.output.xml.nodes;
-	} else {
+	} else if ((OUTPUT_FORMATS as readonly string[]).includes(format)) {
 		return [];
+	} else {
+		// A file type nobody knows (a typo in a hand-edited file, or a file from
+		// a newer version): the run refuses it rather than writing something else.
+		return [{ columnIndex: OUTPUT_ISSUE_INDEX, columnName: '', kind: 'output-format-unknown', detail: rawFormat }];
 	}
 
 	const issues: Issue[] = [];

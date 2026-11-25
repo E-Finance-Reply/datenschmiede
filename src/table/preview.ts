@@ -17,7 +17,8 @@ const PREVIEW_LIMIT = 20;
 /** Column names and generated rows of a preview run. */
 export interface PreviewResult {
 	columns: string[];
-	rows: string[][];
+	/** The values as text; `null` where a record has no value (see Column.nullPercent). */
+	rows: (string | null)[][];
 	/**
 	 * The records rendered in the table's configured output format — only
 	 * present for JSON/XML, where the mapping tab shows the document itself
@@ -146,7 +147,7 @@ export async function runTablePreview(
 					if (event.event === 'preview') {
 						result = {
 							columns: Array.isArray(event.columns) ? (event.columns as string[]) : [],
-							rows: Array.isArray(event.rows) ? (event.rows as string[][]) : [],
+							rows: Array.isArray(event.rows) ? (event.rows as (string | null)[][]) : [],
 							text: typeof event.text === 'string' ? event.text : undefined,
 						};
 					}

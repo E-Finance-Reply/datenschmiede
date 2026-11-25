@@ -43,11 +43,17 @@ export interface WebviewStrings {
 	colHeaderDescription: string;
 	colHeaderPk: string;
 	colHeaderFk: string;
+	/** Header of the grid column holding the share of empty values. */
+	colHeaderNull: string;
 
 	columnNamePlaceholder: string;
 	columnDescriptionPlaceholder: string;
 	primaryKeyLabel: string;
 	foreignKeyLabel: string;
+	nullPercentLabel: string;
+	nullPercentInvalidError: string;
+	nullOnPkError: string;
+	nullOnDrivingFkError: string;
 	removeColumnLabel: string;
 	moveColumnUpLabel: string;
 	moveColumnDownLabel: string;
@@ -103,6 +109,8 @@ export interface WebviewStrings {
 	/** Title of the preview dialog; `{0}` = number of records. */
 	previewDialogTitle: string;
 	previewCloseLabel: string;
+	/** Shown in a preview cell whose value is missing. */
+	previewNullText: string;
 
 	outputSectionTitle: string;
 	/** Title of the second output card: file type and its settings. */
@@ -133,6 +141,15 @@ export interface WebviewStrings {
 	csvDateFormatLabel: string;
 	csvDatetimeFormatLabel: string;
 	csvIncludeHeaderLabel: string;
+	csvLineEndingLabel: string;
+	csvLineEndingSystem: string;
+	csvNullTokenLabel: string;
+	csvNullTokenPlaceholder: string;
+	csvNullTokenHint: string;
+	csvBooleanLabel: string;
+	csvBooleanCustom: string;
+	csvBoolTrueLabel: string;
+	csvBoolFalseLabel: string;
 
 	/** Excel (.xlsx) settings. */
 	outputXlsxSectionLabel: string;
@@ -155,6 +172,7 @@ export interface WebviewStrings {
 	jsonIndentCompact: string;
 	jsonLinesLabel: string;
 	jsonAsciiOnlyLabel: string;
+	jsonOmitNullsLabel: string;
 
 	/** XML settings. */
 	outputXmlSectionLabel: string;
@@ -162,6 +180,10 @@ export interface WebviewStrings {
 	xmlRecordElementLabel: string;
 	xmlIndentLabel: string;
 	xmlDeclarationLabel: string;
+	xmlNullHandlingLabel: string;
+	xmlNullHandlingEmpty: string;
+	xmlNullHandlingOmit: string;
+	xmlNullHandlingNil: string;
 
 	/** Shared date/timestamp/encoding labels of the non-CSV file types. */
 	formatDateFormatLabel: string;
@@ -281,11 +303,16 @@ const en: WebviewStrings = {
 	colHeaderDescription: 'Description',
 	colHeaderPk: 'PK',
 	colHeaderFk: 'FK',
+	colHeaderNull: 'Empty %',
 
 	columnNamePlaceholder: 'Column name',
 	columnDescriptionPlaceholder: 'Description (optional). Supports Markdown.',
 	primaryKeyLabel: 'Primary key',
 	foreignKeyLabel: 'Foreign key',
+	nullPercentLabel: 'Share of empty values (NULL) in percent',
+	nullPercentInvalidError: 'Use a number from 0 to 100.',
+	nullOnPkError: 'A primary key cannot have empty values.',
+	nullOnDrivingFkError: 'This foreign key decides the number of records and cannot have empty values.',
 	removeColumnLabel: 'Remove column',
 	moveColumnUpLabel: 'Move column up',
 	moveColumnDownLabel: 'Move column down',
@@ -336,6 +363,7 @@ const en: WebviewStrings = {
 	previewButton: 'Preview',
 	previewDialogTitle: 'Preview — {0} records',
 	previewCloseLabel: 'Close',
+	previewNullText: 'NULL',
 
 	outputSectionTitle: 'File name',
 	outputFormatSectionTitle: 'File type',
@@ -364,6 +392,15 @@ const en: WebviewStrings = {
 	csvDateFormatLabel: 'Date format',
 	csvDatetimeFormatLabel: 'Timestamp format',
 	csvIncludeHeaderLabel: 'Write header row',
+	csvLineEndingLabel: 'Line ending',
+	csvLineEndingSystem: 'As the system has it',
+	csvNullTokenLabel: 'Text for empty values (NULL)',
+	csvNullTokenPlaceholder: 'nothing',
+	csvNullTokenHint: 'Written without quotes, also where every value is quoted — that tells an empty value from an empty text.',
+	csvBooleanLabel: 'Boolean values',
+	csvBooleanCustom: 'Other…',
+	csvBoolTrueLabel: 'Text for true',
+	csvBoolFalseLabel: 'Text for false',
 
 	outputXlsxSectionLabel: 'Excel settings',
 	xlsxSheetNameLabel: 'Sheet name',
@@ -384,12 +421,17 @@ const en: WebviewStrings = {
 	jsonIndentCompact: 'None (one line)',
 	jsonLinesLabel: 'JSON Lines: one record per line, without the surrounding array',
 	jsonAsciiOnlyLabel: 'Escape non-ASCII characters as \\uXXXX',
+	jsonOmitNullsLabel: 'Leave out properties without a value instead of writing null',
 
 	outputXmlSectionLabel: 'XML settings',
 	xmlRootElementLabel: 'Root element',
 	xmlRecordElementLabel: 'Record element',
 	xmlIndentLabel: 'Indentation',
 	xmlDeclarationLabel: 'Write the <?xml …?> declaration',
+	xmlNullHandlingLabel: 'Empty values (NULL)',
+	xmlNullHandlingEmpty: 'Empty element',
+	xmlNullHandlingOmit: 'Leave the element out',
+	xmlNullHandlingNil: 'xsi:nil="true"',
 
 	formatDateFormatLabel: 'Date format',
 	formatDatetimeFormatLabel: 'Timestamp format',
@@ -505,11 +547,16 @@ const de: WebviewStrings = {
 	colHeaderDescription: 'Beschreibung',
 	colHeaderPk: 'PK',
 	colHeaderFk: 'FK',
+	colHeaderNull: 'Leer %',
 
 	columnNamePlaceholder: 'Spaltenname',
 	columnDescriptionPlaceholder: 'Beschreibung (optional). Markdown wird unterstützt.',
 	primaryKeyLabel: 'Primärschlüssel',
 	foreignKeyLabel: 'Fremdschlüssel',
+	nullPercentLabel: 'Anteil leerer Werte (NULL) in Prozent',
+	nullPercentInvalidError: 'Eine Zahl von 0 bis 100 angeben.',
+	nullOnPkError: 'Ein Primärschlüssel kann keine leeren Werte haben.',
+	nullOnDrivingFkError: 'Dieser Fremdschlüssel bestimmt die Datensatzanzahl und kann keine leeren Werte haben.',
 	removeColumnLabel: 'Spalte entfernen',
 	moveColumnUpLabel: 'Spalte nach oben verschieben',
 	moveColumnDownLabel: 'Spalte nach unten verschieben',
@@ -562,6 +609,7 @@ const de: WebviewStrings = {
 	previewButton: 'Vorschau',
 	previewDialogTitle: 'Vorschau — {0} Datensätze',
 	previewCloseLabel: 'Schließen',
+	previewNullText: 'NULL',
 
 	outputSectionTitle: 'Dateiname',
 	outputFormatSectionTitle: 'Dateityp',
@@ -590,6 +638,15 @@ const de: WebviewStrings = {
 	csvDateFormatLabel: 'Datumsformat',
 	csvDatetimeFormatLabel: 'Zeitstempelformat',
 	csvIncludeHeaderLabel: 'Kopfzeile schreiben',
+	csvLineEndingLabel: 'Zeilenende',
+	csvLineEndingSystem: 'Wie das System',
+	csvNullTokenLabel: 'Text für leere Werte (NULL)',
+	csvNullTokenPlaceholder: 'nichts',
+	csvNullTokenHint: 'Steht ohne Anführungszeichen, auch wenn jeder Wert welche bekommt — so unterscheidet sich ein leerer Wert von einem leeren Text.',
+	csvBooleanLabel: 'Wahrheitswerte',
+	csvBooleanCustom: 'Andere…',
+	csvBoolTrueLabel: 'Text für wahr',
+	csvBoolFalseLabel: 'Text für falsch',
 
 	outputXlsxSectionLabel: 'Excel-Einstellungen',
 	xlsxSheetNameLabel: 'Blattname',
@@ -610,12 +667,17 @@ const de: WebviewStrings = {
 	jsonIndentCompact: 'Keine (eine Zeile)',
 	jsonLinesLabel: 'JSON Lines: ein Datensatz je Zeile, ohne umschließendes Array',
 	jsonAsciiOnlyLabel: 'Nicht-ASCII-Zeichen als \\uXXXX maskieren',
+	jsonOmitNullsLabel: 'Eigenschaften ohne Wert weglassen, statt null zu schreiben',
 
 	outputXmlSectionLabel: 'XML-Einstellungen',
 	xmlRootElementLabel: 'Wurzelelement',
 	xmlRecordElementLabel: 'Datensatz-Element',
 	xmlIndentLabel: 'Einrückung',
 	xmlDeclarationLabel: 'Deklaration <?xml …?> schreiben',
+	xmlNullHandlingLabel: 'Leere Werte (NULL)',
+	xmlNullHandlingEmpty: 'Leeres Element',
+	xmlNullHandlingOmit: 'Element weglassen',
+	xmlNullHandlingNil: 'xsi:nil="true"',
 
 	formatDateFormatLabel: 'Datumsformat',
 	formatDatetimeFormatLabel: 'Zeitstempelformat',

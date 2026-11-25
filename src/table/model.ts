@@ -43,6 +43,14 @@ export interface Column {
 	 */
 	hidden: boolean;
 	/**
+	 * Share of this column's values that a run leaves empty (NULL), in percent
+	 * as typed ("10", "2.5") — empty for none. A run empties exactly that share
+	 * of the records (see Runner.null_mask in python/generate.py). Kept as a
+	 * string like `records` in a project, so an invalid value survives for
+	 * validation to report; see parseNullPercent.
+	 */
+	nullPercent: string;
+	/**
 	 * Generator of this column (see src/generator/) — `undefined` while none is
 	 * selected; a generator run then falls back to a per-data-type default (FK
 	 * columns automatically get the foreign key generator).
@@ -102,6 +110,40 @@ export interface CsvOptions {
 	includeHeader: boolean;
 	/** File encoding, e.g. "utf-8". */
 	encoding: string;
+	/**
+	 * Line ending: "lf", "crlf", or empty for the one of the system the run
+	 * happens on (what every file written before this setting existed got).
+	 */
+	lineEnding: string;
+	/**
+	 * Text written for a missing value (NULL), e.g. "NULL" or "\N" — empty
+	 * writes nothing. Always unquoted, also where every value is quoted: that
+	 * is what tells a missing value from an empty text.
+	 */
+	nullToken: string;
+	/** Text written for the boolean value true, e.g. "True", "1" or "J". */
+	boolTrue: string;
+	/** Text written for the boolean value false, e.g. "False", "0" or "N". */
+	boolFalse: string;
+}
+
+/** CSV line endings a table can ask for — besides the empty "as the system has it". */
+export const CSV_LINE_ENDINGS = ['lf', 'crlf'] as const;
+
+/** Ways a missing value is written in XML (see xml_value_element in python/generate.py). */
+export const XML_NULL_HANDLINGS = ['empty', 'omit', 'nil'] as const;
+
+/**
+ * Parses the share of empty values of a column: a number from 0 to 100,
+ * decimals with a point or a comma. `null` for anything else.
+ */
+export function parseNullPercent(raw: string): number | null {
+	const text = (raw ?? '').trim().replace(',', '.');
+	if (!/^\d+(\.\d+)?$/.test(text)) {
+		return null;
+	}
+	const percent = Number(text);
+	return percent >= 0 && percent <= 100 ? percent : null;
 }
 
 /** Excel output settings of a table (written via pandas/openpyxl, see python/generate.py). */
@@ -183,6 +225,8 @@ export interface JsonOptions {
 	datetimeFormat: string;
 	/** File encoding, e.g. "utf-8". */
 	encoding: string;
+	/** Leave out the properties that have no value instead of writing them as `null`. */
+	omitNulls: boolean;
 	/** Structure of ONE record — empty falls back to one property per visible column. */
 	nodes: StructureNode[];
 }
@@ -203,6 +247,11 @@ export interface XmlOptions {
 	datetimeFormat: string;
 	/** File encoding, e.g. "utf-8" (also written into the declaration). */
 	encoding: string;
+	/**
+	 * How a missing value is written, one of XML_NULL_HANDLINGS: as an empty
+	 * element ("empty"), not at all ("omit"), or as `xsi:nil="true"` ("nil").
+	 */
+	nullHandling: string;
 	/** Structure of ONE record element — empty falls back to one child element per visible column. */
 	nodes: StructureNode[];
 }
@@ -285,6 +334,10 @@ export function createDefaultOutput(): OutputConfig {
 			datetimeFormat: '%Y-%m-%d %H:%M:%S',
 			includeHeader: true,
 			encoding: 'utf-8',
+			lineEnding: '',
+			nullToken: '',
+			boolTrue: 'True',
+			boolFalse: 'False',
 		},
 		xlsx: createDefaultXlsxOptions(),
 		json: createDefaultJsonOptions(),
@@ -355,6 +408,7 @@ export function createDefaultJsonOptions(): JsonOptions {
 		dateFormat: '%Y-%m-%d',
 		datetimeFormat: '%Y-%m-%dT%H:%M:%S',
 		encoding: 'utf-8',
+		omitNulls: false,
 		nodes: [],
 	};
 }
@@ -369,6 +423,7 @@ export function createDefaultXmlOptions(): XmlOptions {
 		dateFormat: '%Y-%m-%d',
 		datetimeFormat: '%Y-%m-%dT%H:%M:%S',
 		encoding: 'utf-8',
+		nullHandling: 'empty',
 		nodes: [],
 	};
 }

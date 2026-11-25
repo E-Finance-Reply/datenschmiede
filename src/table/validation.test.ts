@@ -16,6 +16,7 @@ function column(overrides: Partial<Column>): Column {
 		fkColumn: '',
 		description: '',
 		hidden: false,
+		nullPercent: '',
 		generator: { id: 'default', params: {} },
 		...overrides,
 	};
@@ -82,6 +83,44 @@ for (const [name, id, params, expected] of GENERATOR_CASES) {
 		assert.deepEqual(kinds(table), expected);
 	});
 }
+
+const NULL_SHARE_CASES: [name: string, overrides: Partial<Column>, expected: string[]][] = [
+	['no share', { nullPercent: '' }, []],
+	['a share of ten percent', { nullPercent: '10' }, []],
+	['a share with a decimal comma', { nullPercent: '2,5' }, []],
+	['a share above one hundred', { nullPercent: '120' }, ['null-invalid']],
+	['a share that is no number', { nullPercent: 'some' }, ['null-invalid']],
+	['a share on a primary key', { pk: true, nullPercent: '10' }, ['null-on-pk']],
+	['a share of zero on a primary key', { pk: true, nullPercent: '0' }, []],
+];
+
+for (const [name, overrides, expected] of NULL_SHARE_CASES) {
+	test(`${name} reports ${JSON.stringify(expected)}`, () => {
+		assert.deepEqual(kinds(tableWith([column({ name: 'value', ...overrides })])), expected);
+	});
+}
+
+test('only the foreign key that decides the rows cannot have empty values', () => {
+	const fk = (name: string) =>
+		column({ name, fk: true, fkTable: 'shop.customers', fkColumn: 'id', nullPercent: '20', generator: { id: 'foreign-key', params: {} } });
+	const table = tableWith([fk('customer_id'), fk('referrer_id')]);
+	assert.deepEqual(
+		validateTable(table, KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS).map((issue) => [issue.columnName, issue.kind]),
+		[['customer_id', 'null-on-driving-fk']],
+	);
+
+	// Led by a lookup list, the list decides the rows — no foreign key does.
+	table.drivingLookup = 'countries';
+	assert.deepEqual(kinds(table), []);
+});
+
+test('an unknown file type is reported', () => {
+	const table = tableWith([column({ name: 'id' })]);
+	table.output.format = 'parquett';
+	assert.deepEqual(kinds(table), ['output-format-unknown']);
+	table.output.format = 'custom:anything';
+	assert.deepEqual(kinds(table), []);
+});
 
 test('a JSON structure leaf mapped to a missing column is reported', () => {
 	const table = tableWith([column({ name: 'id' })]);

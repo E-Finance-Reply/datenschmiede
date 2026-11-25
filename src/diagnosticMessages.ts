@@ -89,6 +89,19 @@ export function formatTableIssueMessage(issue: Issue): string {
 				issue.paramName ?? '',
 				issue.detail ?? '',
 			);
+		case 'null-invalid':
+			return vscode.l10n.t(
+				'Column "{0}": invalid share of empty values "{1}" — use a number from 0 to 100.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'null-on-pk':
+			return vscode.l10n.t('Column "{0}" is a primary key and cannot have empty values.', label);
+		case 'null-on-driving-fk':
+			return vscode.l10n.t(
+				'Column "{0}" is the foreign key that decides the number of records and cannot have empty values.',
+				label,
+			);
 		default:
 			return issue.kind;
 	}
@@ -122,6 +135,8 @@ function formatOutputIssueMessage(issue: Issue): string {
 				'This table is written by file generator "{0}", which was not found. Its .filegen file may have been deleted, or the generator was renamed.',
 				issue.detail ?? '',
 			);
+		case 'output-format-unknown':
+			return vscode.l10n.t('Unknown file type "{0}" — a run cannot write this table.', issue.detail ?? '');
 		case 'output-field-column-not-found':
 			return vscode.l10n.t(
 				'Fixed-length field "{0}" uses column "{1}", which does not exist in this table. It may have been renamed or removed.',

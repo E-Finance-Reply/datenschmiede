@@ -126,16 +126,25 @@ Workspace liegen. Dazu die Karte **„Ausgabe“**:
   mit eigenen Einstellungen (die Dateiendung neben dem Dateinamen folgt der
   Auswahl):
   - **CSV**: Spaltentrenner, „jeden Wert in doppelte Anführungszeichen“,
-    Dezimaltrenner, Datums-/Zeitstempelformat, Kopfzeile, Encoding
+    Dezimaltrenner, Datums-/Zeitstempelformat, Kopfzeile, Encoding,
+    **Zeilenende** (LF, CRLF oder „wie das System“ — das gilt, solange
+    nichts gewählt ist, und heißt: unter Windows CRLF, sonst LF), der
+    **Text für leere Werte** (etwa `NULL` oder `\N`; ohne Angabe steht
+    nichts) und die Schreibweise der **Wahrheitswerte** (`True`/`False`,
+    `1`/`0`, `J`/`N` oder eigene). Ein leerer Wert steht immer **ohne
+    Anführungszeichen** — auch wenn jeder Wert welche bekommt —, damit er
+    sich von einem leeren Text `""` unterscheidet
   - **Excel**: **Blattname** (mit denselben `{…}`-Variablen wie der
     Dateiname), **Startzelle** der Tabelle (z. B. `B3`), Kopfzeile,
     Kopfzeile fixieren, Autofilter, Spaltenbreiten an den Inhalt anpassen,
     Datums-/Zeitstempelformat
   - **JSON**: Wurzel-Eigenschaft (leer = reines Array), Einrückung,
     **JSON Lines**, Nicht-ASCII maskieren, Datums-/Zeitstempelformat,
-    Encoding
+    Encoding; leere Werte stehen als `null` oder werden auf Wunsch samt
+    ihrer Eigenschaft weggelassen
   - **XML**: Wurzel- und Datensatz-Element, Einrückung,
-    `<?xml …?>`-Deklaration, Datums-/Zeitstempelformat, Encoding
+    `<?xml …?>`-Deklaration, Datums-/Zeitstempelformat, Encoding; leere
+    Werte als leeres Element, gar nicht oder als `xsi:nil="true"`
   - **Feste Satzlänge**: Zeilenende (LF/CRLF), Dezimaltrenner, Kopfzeile,
     „zu lange Werte abschneiden“, Datums-/Zeitstempelformat, Encoding —
     der Satzaufbau selbst steht im eigenen Tab (siehe unten)
@@ -154,6 +163,25 @@ Spaltenbreiten passen sich dem Inhalt an und sind per Ziehgriff einstellbar
 der Ausgabedatei heraus: ihre Werte werden weiterhin generiert — als
 Fremdschlüssel-Ziel, für andere Generatoren oder für den Dateinamen —, aber
 nicht geschrieben (in der Datei `hidden = true`).
+
+Die Spalte **Leer %** legt fest, bei wie viel Prozent der Datensätze eine
+Spalte **keinen Wert** bekommt (NULL; in der Datei `null_percent = 10`). Der
+Lauf leert genau diesen Anteil, nicht nur im Mittel — 10 % sind also auch in
+der Vorschau mit 20 Datensätzen zwei leere Werte:
+
+- geleert wird **zuletzt**: Spalten, die aus einer anderen abgeleitet sind
+  (Kombinieren, `{spalte}`-Parameter, eigene Generatoren), sehen immer deren
+  vollständige Werte
+- ein **Fremdschlüssel** mit Leer-Anteil ist eine *optionale Beziehung*: der
+  Datensatz hat dann keinen Elternteil, und alles, was er vom Elternteil
+  übernähme (zeilentreue Werte über `ctx.related`, die gemeinsame Zeile einer
+  Nachschlageliste), bleibt leer bzw. wird eigenständig gezogen
+- **nicht möglich** ist ein Leer-Anteil für einen Primärschlüssel und für den
+  Fremdschlüssel, der die Datensatzanzahl der Tabelle bestimmt — beides
+  meldet die Problems-Ansicht
+- Ganzzahlen und Wahrheitswerte bleiben neben leeren Werten, was sie sind
+  (`1`, nicht `1.0`); wie ein leerer Wert in der Datei steht, bestimmt der
+  Dateityp (siehe Ausgabe-Karte)
 
 Ein Klick auf die **FK-Checkbox** öffnet den Dialog **„Referenzierte Tabelle
 und Spalte“**: eine **Live-Suche** über alle Tabellen und Spalten des
@@ -706,7 +734,10 @@ description = "Verweist auf den Kunden"
 ```
 
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
-referenziert die logische Identität `schema.name`. Generator und
+referenziert die logische Identität `schema.name`. Ebenso stehen
+`hidden = true` und `null_percent = …` nur dort, wo sie gesetzt sind, und im
+Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
+`bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und
 Parameter einer Spalte stehen als `generator = "…"` plus
 `[columns.generator_params]` am Ende ihres Blocks. `.tdproject`, `.tdgen`
 und `.filegen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von

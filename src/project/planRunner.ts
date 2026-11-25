@@ -32,6 +32,10 @@ export function toPlanOutput(table: Table): PlanOutput {
 			datetime_format: csv.datetimeFormat,
 			include_header: csv.includeHeader,
 			encoding: csv.encoding,
+			line_ending: csv.lineEnding || '',
+			null_token: csv.nullToken ?? '',
+			bool_true: csv.boolTrue || 'True',
+			bool_false: csv.boolFalse || 'False',
 		},
 		xlsx: {
 			sheet_name: xlsx.sheetName,
@@ -51,6 +55,7 @@ export function toPlanOutput(table: Table): PlanOutput {
 			date_format: json.dateFormat,
 			datetime_format: json.datetimeFormat,
 			encoding: json.encoding,
+			omit_nulls: !!json.omitNulls,
 			nodes: toPlanStructureNodes(json.nodes),
 		},
 		xml: {
@@ -61,6 +66,7 @@ export function toPlanOutput(table: Table): PlanOutput {
 			date_format: xml.dateFormat,
 			datetime_format: xml.datetimeFormat,
 			encoding: xml.encoding,
+			null_handling: xml.nullHandling || 'empty',
 			nodes: toPlanStructureNodes(xml.nodes),
 		},
 		fixed: {

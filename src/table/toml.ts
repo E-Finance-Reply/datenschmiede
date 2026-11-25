@@ -1,4 +1,5 @@
 import {
+	CSV_LINE_ENDINGS,
 	Column,
 	CsvOptions,
 	FIXED_ALIGNMENTS,
@@ -14,6 +15,7 @@ import {
 	StructureNodeKind,
 	StructureSourceKind,
 	Table,
+	XML_NULL_HANDLINGS,
 	XlsxOptions,
 	XmlOptions,
 	createEmptyTable,
@@ -22,6 +24,7 @@ import {
 	createDefaultOutput,
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
+	parseNullPercent,
 } from './model';
 import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 import { encodeGeneratorConfigLines, parseGeneratorConfig } from '../generator/configToml';
@@ -58,6 +61,7 @@ function toColumn(raw: unknown): Column {
 		fkColumn: toStr(c.fk_column),
 		description: toStr(c.description),
 		hidden: c.hidden === true,
+		nullPercent: toNumberText(c.null_percent),
 	};
 	// The generator part is parsed by the generator layer itself (see
 	// generator/configToml.ts).
@@ -92,7 +96,31 @@ function toCsv(raw: Record<string, unknown>, defaults: CsvOptions): CsvOptions {
 		datetimeFormat: toStr(raw.datetime_format) || defaults.datetimeFormat,
 		includeHeader: toBool(raw.include_header, defaults.includeHeader),
 		encoding: toStr(raw.encoding) || defaults.encoding,
+		lineEnding: toCsvLineEnding(raw.line_ending),
+		// An empty NULL text is meaningful (nothing is written), so it is taken
+		// over as written rather than falling back to the default.
+		nullToken: typeof raw.null_token === 'string' ? raw.null_token : defaults.nullToken,
+		boolTrue: toStr(raw.bool_true) || defaults.boolTrue,
+		boolFalse: toStr(raw.bool_false) || defaults.boolFalse,
 	};
+}
+
+/** A CSV line ending as the file names it; anything else means "as the system has it". */
+function toCsvLineEnding(value: unknown): string {
+	const lineEnding = toStr(value).trim().toLowerCase();
+	return (CSV_LINE_ENDINGS as readonly string[]).includes(lineEnding) ? lineEnding : '';
+}
+
+/**
+ * Reads a value that is a number in the file as the text the form shows. A
+ * value that is no number is kept as it stands, so that validation can report
+ * it.
+ */
+function toNumberText(value: unknown): string {
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return String(value);
+	}
+	return typeof value === 'string' ? value.trim() : '';
 }
 
 /** Reads the `[output.fixed]` block including its `[[output.fixed.fields]]` layout. */
@@ -150,6 +178,7 @@ function toJson(raw: Record<string, unknown>): JsonOptions {
 		dateFormat: toStr(raw.date_format) || defaults.dateFormat,
 		datetimeFormat: toStr(raw.datetime_format) || defaults.datetimeFormat,
 		encoding: toStr(raw.encoding) || defaults.encoding,
+		omitNulls: toBool(raw.omit_nulls, defaults.omitNulls),
 		nodes: toStructureNodes(raw.nodes),
 	};
 }
@@ -165,8 +194,15 @@ function toXml(raw: Record<string, unknown>): XmlOptions {
 		dateFormat: toStr(raw.date_format) || defaults.dateFormat,
 		datetimeFormat: toStr(raw.datetime_format) || defaults.datetimeFormat,
 		encoding: toStr(raw.encoding) || defaults.encoding,
+		nullHandling: toXmlNullHandling(raw.null_handling),
 		nodes: toStructureNodes(raw.nodes),
 	};
+}
+
+/** How XML writes a missing value, as the file names it; anything else is the default "empty". */
+function toXmlNullHandling(value: unknown): string {
+	const handling = toStr(value).trim().toLowerCase();
+	return (XML_NULL_HANDLINGS as readonly string[]).includes(handling) ? handling : 'empty';
 }
 
 /**
@@ -281,6 +317,13 @@ export function serializeTable(table: Table): string {
 			// into the output file (see Column.hidden in the model).
 			lines.push('hidden = true');
 		}
+		const nullPercent = (column.nullPercent ?? '').trim();
+		const percent = parseNullPercent(nullPercent);
+		if (nullPercent && percent !== 0) {
+			// Only written when set — a number where it is one, otherwise as text
+			// for validation to report.
+			lines.push(`null_percent = ${percent !== null ? String(percent) : tomlString(nullPercent)}`);
+		}
 		lines.push(`description = ${tomlString(column.description)}`);
 		// The generator part comes from the generator layer itself — and must
 		// come last, because [columns.generator_params] opens a sub-table (see
@@ -319,6 +362,22 @@ function serializeOutput(output: OutputConfig): string[] {
 	lines.push(`datetime_format = ${tomlString(csv.datetimeFormat)}`);
 	lines.push(`include_header = ${csv.includeHeader ? 'true' : 'false'}`);
 	lines.push(`encoding = ${tomlString(csv.encoding)}`);
+	// The settings below came later and are only written where they differ from
+	// the default — a file that never used them keeps its seven lines. (The
+	// form may also hand over a block that predates them, hence the fallbacks.)
+	const defaults = createDefaultOutput().csv;
+	if (csv.lineEnding) {
+		lines.push(`line_ending = ${tomlString(csv.lineEnding)}`);
+	}
+	if ((csv.nullToken ?? defaults.nullToken) !== defaults.nullToken) {
+		lines.push(`null_token = ${tomlString(csv.nullToken)}`);
+	}
+	const boolTrue = csv.boolTrue || defaults.boolTrue;
+	const boolFalse = csv.boolFalse || defaults.boolFalse;
+	if (boolTrue !== defaults.boolTrue || boolFalse !== defaults.boolFalse) {
+		lines.push(`bool_true = ${tomlString(boolTrue)}`);
+		lines.push(`bool_false = ${tomlString(boolFalse)}`);
+	}
 
 	if (format === 'xlsx' || !isDefaultOptions(output.xlsx, createDefaultXlsxOptions())) {
 		lines.push(...serializeXlsx(output.xlsx));
@@ -392,6 +451,8 @@ function serializeJson(json: JsonOptions): string[] {
 		`date_format = ${tomlString(json.dateFormat)}`,
 		`datetime_format = ${tomlString(json.datetimeFormat)}`,
 		`encoding = ${tomlString(json.encoding)}`,
+		// Only written when set, so that files from before this setting stay as they are.
+		...(json.omitNulls ? ['omit_nulls = true'] : []),
 		...serializeStructureNodes('output.json.nodes', json.nodes),
 	];
 }
@@ -408,6 +469,8 @@ function serializeXml(xml: XmlOptions): string[] {
 		`date_format = ${tomlString(xml.dateFormat)}`,
 		`datetime_format = ${tomlString(xml.datetimeFormat)}`,
 		`encoding = ${tomlString(xml.encoding)}`,
+		// Only written when it is not the default, for the same reason.
+		...(xml.nullHandling && xml.nullHandling !== 'empty' ? [`null_handling = ${tomlString(xml.nullHandling)}`] : []),
 		...serializeStructureNodes('output.xml.nodes', xml.nodes),
 	];
 }

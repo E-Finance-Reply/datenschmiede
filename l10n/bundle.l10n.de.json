@@ -132,5 +132,9 @@
 	"Cancel": "Abbrechen",
 	"Test data for this project is already being generated.": "Für dieses Projekt werden bereits Testdaten generiert.",
 	"Invalid seed \"{0}\" — use a whole number, e.g. \"42\".": "Ungültiger Seed „{0}“ — eine ganze Zahl angeben, z. B. „42“.",
-	"Invalid reference date \"{0}\" — use a date such as \"2026-01-31\", optionally with a time (\"2026-01-31 14:30\").": "Ungültiger Stichtag „{0}“ — ein Datum wie „2026-01-31“ angeben, auf Wunsch mit Uhrzeit („2026-01-31 14:30“)."
+	"Invalid reference date \"{0}\" — use a date such as \"2026-01-31\", optionally with a time (\"2026-01-31 14:30\").": "Ungültiger Stichtag „{0}“ — ein Datum wie „2026-01-31“ angeben, auf Wunsch mit Uhrzeit („2026-01-31 14:30“).",
+	"Column \"{0}\": invalid share of empty values \"{1}\" — use a number from 0 to 100.": "Spalte „{0}“: ungültiger Anteil leerer Werte „{1}“ — eine Zahl von 0 bis 100 angeben.",
+	"Column \"{0}\" is a primary key and cannot have empty values.": "Spalte „{0}“ ist ein Primärschlüssel und kann keine leeren Werte haben.",
+	"Column \"{0}\" is the foreign key that decides the number of records and cannot have empty values.": "Spalte „{0}“ ist der Fremdschlüssel, der die Datensatzanzahl bestimmt, und kann keine leeren Werte haben.",
+	"Unknown file type \"{0}\" — a run cannot write this table.": "Unbekannter Dateityp „{0}“ — ein Lauf kann diese Tabelle nicht schreiben."
 }

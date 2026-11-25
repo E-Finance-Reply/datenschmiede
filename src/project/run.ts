@@ -2,11 +2,11 @@ import * as vscode from 'vscode';
 import { Project, parseReferenceDate, parseSeed } from './model';
 import { parseProjectText, serializeProject } from './toml';
 import { validateProjectSettings } from './validation';
-import { formatProjectIssueMessage } from '../diagnosticMessages';
+import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
 import { parseCardinality, parseCount } from '../table/cardinality';
-import { Table } from '../table/model';
+import { Table, parseNullPercent } from '../table/model';
 import { TableEntry, listTables, readFileText, tableLabel } from '../table/repository';
 import { GeneratorConfig, referenceContext } from '../generator/types';
 import { GeneratorBase, generatorsById } from '../generator/base';
@@ -348,6 +348,8 @@ export interface PlanColumn {
 	fk_column: string;
 	/** Column is generated but not written to the output file (see Column.hidden). */
 	hidden: boolean;
+	/** Share of the values to leave empty, 0..100 (see Column.nullPercent). */
+	null_percent: number;
 	generator: (GeneratorConfig & { table_refs: string[]; own_column_refs: string[] }) | null;
 }
 
@@ -392,6 +394,10 @@ export interface PlanOutput {
 		datetime_format: string;
 		include_header: boolean;
 		encoding: string;
+		line_ending: string;
+		null_token: string;
+		bool_true: string;
+		bool_false: string;
 	};
 	xlsx: {
 		sheet_name: string;
@@ -411,6 +417,7 @@ export interface PlanOutput {
 		date_format: string;
 		datetime_format: string;
 		encoding: string;
+		omit_nulls: boolean;
 		nodes: PlanStructureNode[];
 	};
 	xml: {
@@ -421,6 +428,7 @@ export interface PlanOutput {
 		date_format: string;
 		datetime_format: string;
 		encoding: string;
+		null_handling: string;
 		nodes: PlanStructureNode[];
 	};
 	fixed: {
@@ -483,7 +491,7 @@ export function buildPlanColumns(
 ): PlanColumn[] {
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
 	const byId = generatorsById(generators);
-	return table.columns.map((column): PlanColumn => {
+	return table.columns.map((column, columnIndex): PlanColumn => {
 		let generator: PlanColumn['generator'] = null;
 		const config = column.generator;
 		if (config?.id.trim()) {
@@ -498,6 +506,15 @@ export function buildPlanColumns(
 				generator = { ...config, table_refs: refs.tables, own_column_refs: refs.ownColumns };
 			}
 		}
+		// A share that is no number stops the run with the message the Problems
+		// view shows for it — generating without gaps would hide the mistake.
+		const rawNullPercent = (column.nullPercent ?? '').trim();
+		const nullPercent = rawNullPercent === '' ? 0 : parseNullPercent(rawNullPercent);
+		if (nullPercent === null) {
+			errors.push(
+				formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'null-invalid', detail: rawNullPercent }),
+			);
+		}
 		return {
 			name: column.name,
 			type: column.type,
@@ -506,6 +523,7 @@ export function buildPlanColumns(
 			fk_table: column.fkTable.trim(),
 			fk_column: column.fkColumn.trim(),
 			hidden: column.hidden,
+			null_percent: nullPercent ?? 0,
 			generator,
 		};
 	});
