@@ -377,6 +377,19 @@ def test_a_parent_that_is_not_sql_is_named_instead_of_referenced(tmp_path, run_p
     assert "-- shop.orders.customer_id -> shop.customers.id: not added, the referenced table is not part of these scripts." in text
 
 
+def test_a_parent_whose_script_does_not_create_its_keys_is_named_instead_of_referenced(tmp_path, run_plan, memory_store):
+    customers, orders = shop_tables("postgres")
+    for sql in ({"create_table": "none"}, {"create_table": "create", "constraints": False}):
+        customers["output"] = {**customers["output"], "sql": {**customers["output"]["sql"], **sql}}
+        events = run_plan({**plan(tmp_path, [customers, orders]), "seed": 1})
+
+        with open(events_of(events, "done")[0]["extra_files"][0], encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        assert "-- shop.orders.customer_id -> shop.customers.id: not added, the script of the referenced table does not create it with its keys." in lines
+        # The key onto the table itself stays: its script creates it with its keys.
+        assert any('FOREIGN KEY ("parent_id")' in line for line in lines)
+
+
 def test_tables_that_are_only_filled_get_a_load_order_without_keys(tmp_path, run_plan, memory_store):
     customers, orders = shop_tables("postgres", create="none")
     events = run_plan({**plan(tmp_path, [customers, orders]), "seed": 1})

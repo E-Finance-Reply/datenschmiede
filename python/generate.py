@@ -2342,6 +2342,13 @@ class Runner:
                     if parent is None or parent["dialect"].name != dialect_name:
                         constraints.append(f"-- {reference}: not added, the referenced table is not part of these scripts.")
                         continue
+                    # A parent that is only filled (or created without its keys)
+                    # lives in the database already, and nothing says that its
+                    # column carries the key a foreign key needs: adding one
+                    # could make the whole script fail.
+                    if not parent["creates"]:
+                        constraints.append(f"-- {reference}: not added, the script of the referenced table does not create it with its keys.")
+                        continue
                     single, _key = self.unique_plan(parent["table"])
                     if column.get("fk_column") not in single:
                         constraints.append(f"-- {reference}: not added, the referenced column is neither the primary key nor unique.")

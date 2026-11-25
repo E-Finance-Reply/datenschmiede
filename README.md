@@ -1106,9 +1106,11 @@ Ablauf des Laufs:
    **Fremdschlüssel** hinzu. Die Tabellen-Skripte selbst enthalten keine:
    so lassen sie sich in beliebiger Reihenfolge laden, und eine Tabelle
    darf sogar auf sich selbst verweisen. Ein Fremdschlüssel entsteht nur
-   zwischen Tabellen, die beide per Skript angelegt werden, und nur auf
-   eine Spalte, die Primärschlüssel oder eindeutig ist; alles andere steht
-   als Kommentar im Skript, damit nichts stillschweigend fehlt
+   zwischen Tabellen, deren Skripte beide die Tabelle anlegen
+   („Anlegen, dann füllen“ oder „Löschen, anlegen, dann füllen“) und ihre
+   Schlüssel als Constraints schreiben, und nur auf eine Spalte, die
+   Primärschlüssel oder eindeutig ist; alles andere steht als Kommentar im
+   Skript, damit nichts stillschweigend fehlt
 
 Dasselbe Kürzel gilt in beiden Editoren — es ist VS Codes gewohntes „Starten
 ohne Debugging“ und startet hier immer das, worum es im gerade offenen Editor
