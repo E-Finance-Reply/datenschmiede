@@ -12,7 +12,7 @@
 
 import { Project, parseReferenceDate, parseSeed } from './model';
 import { parseCardinality, parseCount } from '../table/cardinality';
-import { Table, logicalTableName, outgoingFkColumn } from '../table/model';
+import { Table, logicalTableName, outgoingFkColumn, uniqueColumns } from '../table/model';
 
 export type ProjectIssueKind =
 	| 'missing-records'
@@ -20,6 +20,8 @@ export type ProjectIssueKind =
 	/** Range written with the wrong separator (e.g. "1-3" or "1.3" instead of "1..3") — gets its own, targeted message. */
 	| 'invalid-records-range-separator'
 	| 'table-missing'
+	/** More than one record per parent, although the foreign key that decides the records must be unique. */
+	| 'unique-fk-cardinality'
 	| ProjectSettingIssueKind;
 
 /** Problems of the project's own settings rather than of one of its tables. */
@@ -69,6 +71,12 @@ export interface ProjectRecordsRow {
 	 * the list (one per row) and is neither entered nor checked here.
 	 */
 	lookupDriven?: boolean;
+	/**
+	 * `true` when the foreign key that decides the table's records has to be
+	 * unique (marked so, or the only primary key column): every record of the
+	 * referenced table can then have one record here at most.
+	 */
+	drivingUnique?: boolean;
 	records?: string;
 }
 
@@ -92,15 +100,20 @@ export function validateProjectRecords(rows: ProjectRecordsRow[]): ProjectIssue[
 			continue;
 		}
 		const raw = row.records?.trim() ?? '';
+		const cardinality = row.secondary ? parseCardinality(raw) : null;
 		if (raw === '') {
 			issues.push({ path: row.path, label: row.label, kind: 'missing-records' });
-		} else if (row.secondary && !parseCardinality(raw)) {
+		} else if (row.secondary && !cardinality) {
 			issues.push({
 				path: row.path,
 				label: row.label,
 				kind: WRONG_RANGE_SEPARATOR_PATTERN.test(raw) ? 'invalid-records-range-separator' : 'invalid-records',
 				detail: raw,
 			});
+		} else if (row.drivingUnique && cardinality && cardinality.max > 1) {
+			// Two records of one parent would carry the same key value — the run
+			// refuses that, so it is said here first.
+			issues.push({ path: row.path, label: row.label, kind: 'unique-fk-cardinality', detail: raw });
 		} else if (!row.secondary && parseCount(raw) === null) {
 			issues.push({ path: row.path, label: row.label, kind: 'invalid-records', detail: raw });
 		}
@@ -143,12 +156,14 @@ export function buildTableRows(project: Project, entries: ProjectTableSource[]):
 		const lookupDriven = entry.table.drivingLookup.trim() !== '';
 		// A table led by a lookup list has neither a fixed count nor a
 		// cardinality — the list length decides (see Table.drivingLookup).
+		const secondary = !lookupDriven && !!outgoing;
 		return {
 			path: table.path,
 			label,
 			found: true,
-			secondary: !lookupDriven && !!outgoing,
+			secondary,
 			lookupDriven,
+			drivingUnique: secondary && !!outgoing && uniqueColumns(entry.table).single.includes(outgoing),
 			records: table.records,
 		};
 	});

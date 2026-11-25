@@ -71,7 +71,7 @@
 	 * merely not written to the output file. Stored as `hidden` in the .td file
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
-	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,description:string,hidden:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
+	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
 	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
 	/** @typedef {{sheetName:string,startCell:string,includeHeader:boolean,freezeHeader:boolean,autoFilter:boolean,autoFitColumns:boolean,dateFormat:string,datetimeFormat:string}} XlsxOptions */
@@ -2104,7 +2104,7 @@
 	}
 
 	/** Fixed column order of the grid, for buildColGroup (see common.js). */
-	const COLUMN_ORDER = ['num', 'name', 'type', 'desc', 'pk', 'fk', 'null', 'gen', 'actions'];
+	const COLUMN_ORDER = ['num', 'name', 'type', 'desc', 'pk', 'fk', 'uq', 'null', 'gen', 'actions'];
 
 	function renderColumnsTab() {
 		const section = el('section', { className: 'tab-panel columns-section' });
@@ -2141,6 +2141,9 @@
 			return section;
 		}
 
+		keyMarkRefreshers = [];
+		section.appendChild(renderCompositeKeyHint());
+
 		const wrap = el('div', { className: 'columns-table-wrap' });
 		const table = el('table', { className: 'columns-table' });
 
@@ -2160,6 +2163,9 @@
 
 		headRow.appendChild(el('th', { className: 'col-flag', text: strings.colHeaderPk }));
 		headRow.appendChild(el('th', { className: 'col-flag', text: strings.colHeaderFk }));
+		const thUnique = el('th', { className: 'col-flag', text: strings.colHeaderUnique });
+		thUnique.title = strings.uniqueLabel;
+		headRow.appendChild(thUnique);
 		const thNull = el('th', { className: 'col-null', text: strings.colHeaderNull });
 		thNull.title = strings.nullPercentLabel;
 		headRow.appendChild(thNull);
@@ -2185,13 +2191,12 @@
 		}
 
 		const tbody = el('tbody');
-		nullMarkRefreshers = [];
 		state.columns.forEach((column, index) => {
 			tbody.appendChild(renderColumnRow(column, index));
 		});
 		// Once all rows exist: a row built earlier could not yet see the keys of
 		// the ones after it.
-		refreshNullMarks();
+		refreshKeyMarks();
 		table.appendChild(tbody);
 
 		wrap.appendChild(table);
@@ -2211,17 +2216,19 @@
 	}
 
 	/**
-	 * Re-checks the "empty %" field of every row (see renderNullPercentCell).
-	 * Whether a column may have empty values does not depend on that column
-	 * alone: ticking a key or picking a foreign key target on one row can make
-	 * another row's foreign key the one that decides the records, or stop it
-	 * from being that.
+	 * Re-checks what depends on the keys of the whole table, in every row: the
+	 * "unique" checkbox (see renderUniqueCell), the "empty %" field (see
+	 * renderNullPercentCell) and the line about a composite key. None of them
+	 * depends on its own column alone: ticking a key or picking a foreign key
+	 * target on one row can make another row's column the only primary key, or
+	 * its foreign key the one that decides the records — or stop it from
+	 * being that.
 	 * @type {(() => void)[]}
 	 */
-	let nullMarkRefreshers = [];
+	let keyMarkRefreshers = [];
 
-	function refreshNullMarks() {
-		for (const refresh of nullMarkRefreshers) {
+	function refreshKeyMarks() {
+		for (const refresh of keyMarkRefreshers) {
 			refresh();
 		}
 	}
@@ -2266,6 +2273,51 @@
 		return column === drivingFkColumn() ? strings.nullOnDrivingFkError : '';
 	}
 
+	/** The columns of the primary key, in grid order. */
+	function primaryKeyColumns() {
+		return state.columns.filter((c) => c.pk);
+	}
+
+	/**
+	 * The grid cell saying that a column's values must be distinct. The table's
+	 * only primary key column is unique whether marked or not, which the
+	 * checkbox shows by being ticked and locked — the counterpart to
+	 * uniqueColumns in src/table/model.ts.
+	 * @param {Column} column
+	 */
+	function renderUniqueCell(column) {
+		const cell = el('td', { className: 'col-flag' });
+		const checkbox = renderFlagCheckbox(column, 'unique', strings.uniqueLabel);
+		const refresh = () => {
+			const keys = primaryKeyColumns();
+			const implied = keys.length === 1 && keys[0] === column;
+			checkbox.disabled = implied;
+			checkbox.checked = implied || !!column.unique;
+			checkbox.title = implied ? strings.uniqueImpliedLabel : strings.uniqueLabel;
+		};
+		keyMarkRefreshers.push(refresh);
+		refresh();
+		cell.appendChild(checkbox);
+		return cell;
+	}
+
+	/**
+	 * The line above the grid that says what a composite primary key means:
+	 * its columns repeat on their own, only their combination is unique. Empty
+	 * (and without height) while the key has fewer than two columns.
+	 */
+	function renderCompositeKeyHint() {
+		const hint = el('p', { className: 'hint composite-key-hint' });
+		const refresh = () => {
+			const names = primaryKeyColumns().map((c) => (c.name || '').trim() || '?');
+			hint.textContent = names.length > 1 ? strings.compositeKeyHint.replace('{0}', names.join(', ')) : '';
+			hint.hidden = names.length < 2;
+		};
+		keyMarkRefreshers.push(refresh);
+		refresh();
+		return hint;
+	}
+
 	/**
 	 * The grid cell for a column's share of empty values (NULL), in percent.
 	 * @param {Column} column
@@ -2286,7 +2338,7 @@
 				input.title = strings.nullPercentLabel;
 			}
 		};
-		nullMarkRefreshers.push(refresh);
+		keyMarkRefreshers.push(refresh);
 		refresh();
 		bindText(
 			input,
@@ -2320,6 +2372,8 @@
 			nameInput,
 			(v) => {
 				column.name = v;
+				// The line about a composite key names its columns.
+				refreshKeyMarks();
 			},
 			postEditDebounced,
 			postEdit,
@@ -2371,7 +2425,7 @@
 		const nullCell = renderNullPercentCell(column);
 
 		const pkTd = el('td', { className: 'col-flag' });
-		pkTd.appendChild(renderFlagCheckbox(column, 'pk', strings.primaryKeyLabel, refreshNullMarks));
+		pkTd.appendChild(renderFlagCheckbox(column, 'pk', strings.primaryKeyLabel, refreshKeyMarks));
 		row.appendChild(pkTd);
 
 		// Build the generator cell first: the FK picker and the FK checkbox both
@@ -2394,7 +2448,7 @@
 						column,
 						() => {
 							genCell.rebuild();
-							refreshNullMarks();
+							refreshKeyMarks();
 						},
 						() => {
 							if (!column.fkTable.trim()) {
@@ -2415,10 +2469,11 @@
 				column.fkColumn = '';
 				postEdit();
 				genCell.rebuild();
-				refreshNullMarks();
+				refreshKeyMarks();
 			}),
 		);
 		row.appendChild(fkTd);
+		row.appendChild(renderUniqueCell(column));
 		row.appendChild(nullCell);
 		row.appendChild(genCell.element);
 
@@ -3462,6 +3517,7 @@
 			fkColumn: '',
 			description: '',
 			hidden: false,
+			unique: false,
 			nullPercent: '',
 		});
 		postEdit();

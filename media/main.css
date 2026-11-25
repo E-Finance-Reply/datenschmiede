@@ -582,6 +582,11 @@ body.col-resizing .col-resize-handle {
 	white-space: nowrap;
 }
 
+/* Hinweis über dem Grid, sobald der Primärschlüssel mehrere Spalten hat. */
+.composite-key-hint {
+	margin: 0 0 8px;
+}
+
 /* Anteil leerer Werte in Prozent: ein schmales Zahlenfeld. */
 .col-null {
 	width: 72px;

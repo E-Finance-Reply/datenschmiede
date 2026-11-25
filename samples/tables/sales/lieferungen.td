@@ -23,6 +23,10 @@ ganzen Datenbestand.
   erzeugt wird
 - `versandzeit` ist der Datentyp `time` — die einzige Spalte des Beispiels
   mit reiner Uhrzeit
+- `bestell_nr` trägt das Häkchen **UQ** (eindeutig): jede Bestellung kommt
+  höchstens einmal vor, die Beziehung ist also 1:1. Der Lauf beachtet das,
+  und wer im Projekt statt `1` etwa `1..3` einträgt, bekommt es in der
+  Problems-Ansicht gemeldet, statt doppelte Lieferungen zu erzeugen
 
 **Warum die Aggregation hier steht und nicht in `bestellungen`**: Die
 Positionen referenzieren die Bestellungen. Eine Summe über die Positionen
@@ -64,7 +68,8 @@ pk = false
 fk = true
 fk_table = "shop.sales.bestellungen"
 fk_column = "bestell_nr"
-description = "Zugehörige Bestellung — Kardinalität `1`, also genau eine Lieferung je Bestellung"
+unique = true
+description = "Zugehörige Bestellung — Kardinalität `1`, also genau eine Lieferung je Bestellung; als **eindeutig** markiert, sodass eine größere Kardinalität im Projekt als Problem gemeldet würde"
 
 [[columns]]
 name = "empfaenger"

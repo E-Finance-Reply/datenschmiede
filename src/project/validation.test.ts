@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProjectRecordsRow, validateProjectRecords, validateProjectSettings } from './validation';
+import { ProjectRecordsRow, buildTableRows, validateProjectRecords, validateProjectSettings } from './validation';
 import { createEmptyProject, parseReferenceDate, parseSeed } from './model';
+import { Column, Table, createEmptyTable } from '../table/model';
 
 const SEEDS: [input: string, expected: number | null][] = [
 	['42', 42],
@@ -74,6 +75,10 @@ const RECORD_CASES: [name: string, overrides: Partial<ProjectRecordsRow>, expect
 	['a referenced table with text', { secondary: true, records: 'few' }, ['invalid-records']],
 	['a table whose file is gone', { found: false, records: undefined }, ['table-missing']],
 	['a table led by a lookup list', { lookupDriven: true, records: undefined }, []],
+	['a unique deciding key with one record per parent', { secondary: true, drivingUnique: true, records: '1' }, []],
+	['a unique deciding key with an optional record', { secondary: true, drivingUnique: true, records: '0..1' }, []],
+	['a unique deciding key with several records', { secondary: true, drivingUnique: true, records: '1..3' }, ['unique-fk-cardinality']],
+	['a unique deciding key with a fixed count above one', { secondary: true, drivingUnique: true, records: '2' }, ['unique-fk-cardinality']],
 ];
 
 for (const [name, overrides, expected] of RECORD_CASES) {
@@ -84,3 +89,31 @@ for (const [name, overrides, expected] of RECORD_CASES) {
 		);
 	});
 }
+
+test('a table knows whether the key that decides its records has to be unique', () => {
+	const column = (name: string, overrides: Partial<Column>): Column => ({
+		name,
+		type: 'integer',
+		pk: false,
+		fk: false,
+		fkTable: '',
+		fkColumn: '',
+		description: '',
+		hidden: false,
+		unique: false,
+		nullPercent: '',
+		...overrides,
+	});
+	const table = (columns: Column[]): Table => ({ ...createEmptyTable('details'), schema: 'shop', columns });
+	const project = { ...createEmptyProject('p'), tables: [{ path: 'details.td', records: '1' }] };
+	const drivingUnique = (columns: Column[]) =>
+		buildTableRows(project, [{ relativePath: 'details.td', table: table(columns) }])[0].drivingUnique;
+	const fk = { fk: true, fkTable: 'shop.people', fkColumn: 'id' };
+
+	assert.equal(drivingUnique([column('person_id', fk)]), false);
+	assert.equal(drivingUnique([column('person_id', { ...fk, unique: true })]), true);
+	// The only primary key column is unique without a mark …
+	assert.equal(drivingUnique([column('person_id', { ...fk, pk: true })]), true);
+	// … but one half of a composite key is not.
+	assert.equal(drivingUnique([column('person_id', { ...fk, pk: true }), column('no', { pk: true })]), false);
+});

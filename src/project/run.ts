@@ -348,6 +348,8 @@ export interface PlanColumn {
 	fk_column: string;
 	/** Column is generated but not written to the output file (see Column.hidden). */
 	hidden: boolean;
+	/** The values must be distinct (see Column.unique); a primary key is read from `pk`. */
+	unique: boolean;
 	/** Share of the values to leave empty, 0..100 (see Column.nullPercent). */
 	null_percent: number;
 	generator: (GeneratorConfig & { table_refs: string[]; own_column_refs: string[] }) | null;
@@ -523,6 +525,7 @@ export function buildPlanColumns(
 			fk_table: column.fkTable.trim(),
 			fk_column: column.fkColumn.trim(),
 			hidden: column.hidden,
+			unique: !!column.unique,
 			null_percent: nullPercent ?? 0,
 			generator,
 		};

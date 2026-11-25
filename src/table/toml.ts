@@ -61,6 +61,7 @@ function toColumn(raw: unknown): Column {
 		fkColumn: toStr(c.fk_column),
 		description: toStr(c.description),
 		hidden: c.hidden === true,
+		unique: c.unique === true,
 		nullPercent: toNumberText(c.null_percent),
 	};
 	// The generator part is parsed by the generator layer itself (see
@@ -316,6 +317,10 @@ export function serializeTable(table: Table): string {
 			// Only written when set — the column is generated but not carried
 			// into the output file (see Column.hidden in the model).
 			lines.push('hidden = true');
+		}
+		if (column.unique) {
+			// Only written when set — the column's values must be distinct.
+			lines.push('unique = true');
 		}
 		const nullPercent = (column.nullPercent ?? '').trim();
 		const percent = parseNullPercent(nullPercent);

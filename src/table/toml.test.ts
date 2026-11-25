@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTableText, serializeTable } from './toml';
-import { Column, Table, createEmptyTable, parseNullPercent } from './model';
+import { Column, Table, createEmptyTable, parseNullPercent, uniqueColumns } from './model';
 
 function column(overrides: Partial<Column>): Column {
 	return {
@@ -13,6 +13,7 @@ function column(overrides: Partial<Column>): Column {
 		fkColumn: '',
 		description: '',
 		hidden: false,
+		unique: false,
 		nullPercent: '',
 		...overrides,
 	};
@@ -21,6 +22,30 @@ function column(overrides: Partial<Column>): Column {
 function tableWith(columns: Column[]): Table {
 	return { ...createEmptyTable('orders'), schema: 'shop', columns };
 }
+
+test('the marks of a column are written only when set, in a fixed order', () => {
+	const text = serializeTable(tableWith([column({ name: 'id', hidden: true, unique: true, nullPercent: '5' })]));
+	assert.match(text, /\nfk = false\nhidden = true\nunique = true\nnull_percent = 5\ndescription = ""\n/);
+	const read = parseTableText(text).columns[0];
+	assert.deepEqual([read.hidden, read.unique, read.nullPercent], [true, true, '5']);
+});
+
+test('what has to be unique follows from the marks and the primary key', () => {
+	const names = (columns: Column[]) => {
+		const { single, compositeKey } = uniqueColumns(tableWith(columns));
+		return [single.map((c) => c.name), compositeKey.map((c) => c.name)];
+	};
+	// The only key column is unique without a mark.
+	assert.deepEqual(names([column({ name: 'id', pk: true }), column({ name: 'mail', unique: true }), column({ name: 'x' })]), [
+		['id', 'mail'],
+		[],
+	]);
+	// Of a composite key only the combination is unique.
+	assert.deepEqual(names([column({ name: 'a', pk: true }), column({ name: 'b', pk: true }), column({ name: 'c', unique: true })]), [
+		['c'],
+		['a', 'b'],
+	]);
+});
 
 /** The text of a table with one column of defaults: what a file looks like that uses nothing optional. */
 const PLAIN = serializeTable(tableWith([column({ name: 'id' })]));

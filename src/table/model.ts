@@ -43,6 +43,14 @@ export interface Column {
 	 */
 	hidden: boolean;
 	/**
+	 * The column's values must be distinct: a run draws duplicates again, or
+	 * stops when its generator cannot yield enough different values (see
+	 * Runner.make_unique in python/generate.py). The table's only primary key
+	 * column is unique without this mark; of a composite primary key only the
+	 * combination is (see uniqueColumns).
+	 */
+	unique: boolean;
+	/**
 	 * Share of this column's values that a run leaves empty (NULL), in percent
 	 * as typed ("10", "2.5") — empty for none. A run empties exactly that share
 	 * of the records (see Runner.null_mask in python/generate.py). Kept as a
@@ -505,6 +513,18 @@ export function logicalTableName(table: Table): string {
 	}
 	const schema = table.schema.trim();
 	return schema ? `${schema}.${name}` : name;
+}
+
+/**
+ * What has to be unique in a table — the counterpart to Runner.unique_plan in
+ * python/generate.py: the columns that must hold distinct values on their own
+ * (marked unique, or the table's only primary key column), and the columns of
+ * a composite primary key, of which only the combination is unique.
+ */
+export function uniqueColumns(table: Table): { single: Column[]; compositeKey: Column[] } {
+	const keys = table.columns.filter((column) => column.pk);
+	const single = table.columns.filter((column) => column.unique || (keys.length === 1 && column === keys[0]));
+	return { single, compositeKey: keys.length > 1 ? keys : [] };
 }
 
 /**

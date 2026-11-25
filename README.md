@@ -164,6 +164,27 @@ der Ausgabedatei heraus: ihre Werte werden weiterhin generiert — als
 Fremdschlüssel-Ziel, für andere Generatoren oder für den Dateinamen —, aber
 nicht geschrieben (in der Datei `hidden = true`).
 
+Das Häkchen **UQ** macht eine Spalte **eindeutig** (in der Datei
+`unique = true`): jeder Wert kommt höchstens einmal vor. Der Lauf zieht
+doppelte Werte gezielt neu — die übrigen bleiben, wie sie ohne das Häkchen
+wären — und bricht mit einer klaren Meldung ab, wenn ein Generator nicht
+genug verschiedene Werte hergibt (etwa `1 … 9` für zehn Datensätze):
+
+- die **einzige Primärschlüssel-Spalte** einer Tabelle ist immer eindeutig,
+  auch ohne Häkchen (es ist dort gesetzt und gesperrt); bisher hatte das
+  PK-Häkchen auf die erzeugten Werte keinen Einfluss
+- hat der Primärschlüssel **mehrere Spalten**, ist nur ihre **Kombination**
+  eindeutig — der Fall einer Verknüpfungstabelle: dasselbe Paar kommt nicht
+  zweimal vor, jede Spalte für sich wiederholt sich. Ein Hinweis über dem
+  Grid sagt das
+- eine **Nachschlageliste** gibt für eine eindeutige Spalte jede ihrer
+  Zeilen höchstens einmal aus, ein eindeutiger **Fremdschlüssel** jeden
+  Elternteil höchstens einmal (eine 1:1-Beziehung). Bestimmt dieser
+  Fremdschlüssel die Datensatzanzahl, muss im Projekt `1` oder `0..1`
+  stehen — alles darüber meldet die Problems-Ansicht
+- nicht neu ziehen lässt sich, was aus anderen Spalten zusammengesetzt ist
+  (Kombinieren): dort müssen die Quellen eindeutig sein
+
 Die Spalte **Leer %** legt fest, bei wie viel Prozent der Datensätze eine
 Spalte **keinen Wert** bekommt (NULL; in der Datei `null_percent = 10`). Der
 Lauf leert genau diesen Anteil, nicht nur im Mittel — 10 % sind also auch in
@@ -735,7 +756,7 @@ description = "Verweist auf den Kunden"
 
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
 referenziert die logische Identität `schema.name`. Ebenso stehen
-`hidden = true` und `null_percent = …` nur dort, wo sie gesetzt sind, und im
+`hidden = true`, `unique = true` und `null_percent = …` nur dort, wo sie gesetzt sind, und im
 Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
 `bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und
 Parameter einer Spalte stehen als `generator = "…"` plus

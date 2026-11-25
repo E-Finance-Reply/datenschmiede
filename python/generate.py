@@ -95,6 +95,14 @@ STREAM_TABLE = 1
 STREAM_COLUMN = 2
 STREAM_LOOKUP = 3
 STREAM_NULL = 4
+STREAM_UNIQUE = 5
+
+# How often the duplicates of a column that has to be unique are drawn again
+# before the run gives up, and after how many attempts in a row that removed
+# none of them it stops early (a generator that always answers the same would
+# otherwise be asked every time).
+UNIQUE_ATTEMPTS = 50
+UNIQUE_STALLED = 5
 
 # Stands in for a missing value while pandas writes a CSV in which every value
 # is quoted: pandas would quote the configured NULL text like any other value,
@@ -863,6 +871,11 @@ class Runner:
         # record: this way every column drawing from the same list reads the
         # same row — across FK-related tables as well (see lookup_indices).
         self.lookup_row_indices = {}
+        # (table_label, list_name) of the lists whose rows the table being
+        # generated may use only once each (see run_table).
+        self.unique_lookups = set()
+        # Columns of the table being generated whose empty values are already set.
+        self.nulled = set()
         # list_name -> {"values": {column: [...]}, "weights": [...]} — the
         # column values/parsed weights extracted once per list, instead of
         # rebuilding them for every column that draws from the list.
@@ -1057,7 +1070,18 @@ class Runner:
             p = [w / total for w in weights] if total > 0 else None
             # A stream of its own per table and list: which column happens to
             # ask for the row first then makes no difference to what is drawn.
-            return self.stream(STREAM_LOOKUP, table["label"], name).choice(count, size=n, p=p)
+            stream = self.stream(STREAM_LOOKUP, table["label"], name)
+            if key in self.unique_lookups:
+                # A column that has to be unique reads this list: every row is
+                # handed out at most once (rows of weight 0 not at all).
+                available = sum(1 for w in weights if w > 0) if total > 0 else count
+                if n > available:
+                    raise RuntimeError(
+                        f'Table {table["label"]}: {n} records need distinct rows of lookup list "{name}", '
+                        f"which has only {available} to draw from"
+                    )
+                return stream.choice(count, size=n, replace=False, p=p)
+            return stream.choice(count, size=n, p=p)
 
         for column in table["columns"]:
             if not column.get("fk") or not column.get("fk_table"):
@@ -1358,12 +1382,193 @@ class Runner:
             mask[self.stream(STREAM_NULL, label, name).choice(n, size=count, replace=False)] = True
         return mask
 
+    def unique_plan(self, table):
+        """
+        What has to be unique in a table: the names of the columns that must
+        hold distinct values on their own, and the columns of a composite
+        primary key — there only the combination is unique, not each column.
+        """
+        keys = [c["name"] for c in table["columns"] if c.get("pk")]
+        single = {c["name"] for c in table["columns"] if c.get("unique")}
+        if len(keys) == 1:
+            single.add(keys[0])
+        return single, (keys if len(keys) > 1 else [])
+
+    def draws_again(self, column):
+        """
+        `True` if drawing a column's values again can give other ones. A value
+        built from other columns of the record (a combine template) and a value
+        read from the record's lookup row cannot: they follow from what the
+        record already is.
+        """
+        return (column.get("generator") or {}).get("id", "") not in ("combine", "lookup")
+
+    def drawn_again(self, table, column, positions, n, attempt):
+        """
+        Other values for the records at `positions` of a column, from a stream
+        of this attempt's own — so that asking for uniqueness changes nothing
+        about the values that were unique to begin with.
+        """
+        generator = column.get("generator") or {}
+        params = generator.get("params", {})
+        self.rng = self.stream(STREAM_UNIQUE, table["label"], column["name"], attempt)
+        templated = any(isinstance(value, str) and PARAM_TEMPLATE_RE.search(value) for value in params.values())
+        if templated or generator.get("id", "").startswith("custom:"):
+            # Such a value depends on its record (a `{column}` parameter, custom
+            # code reading ctx.column): the whole column is generated once more
+            # and only the wanted records are taken from it.
+            return self.generate_column(table, column, n).reset_index(drop=True).iloc[positions].reset_index(drop=True)
+        return pd.Series(self.generate_column_values(table, column, len(positions), params)).reset_index(drop=True)
+
+    def redraw_until_unique(self, table, column, n, duplicates_of, describe):
+        """
+        Draws the duplicates of a column again until `duplicates_of()` — a
+        boolean mask over the table's records — finds none, and returns nothing.
+        Stops with a message built by `describe(remaining, attempts)` when the
+        generator does not yield enough distinct values.
+        """
+        label, name = table["label"], column["name"]
+        duplicate = duplicates_of()
+        remaining, stalled = int(duplicate.sum()), 0
+        for attempt in range(1, UNIQUE_ATTEMPTS + 1):
+            if remaining == 0:
+                return
+            positions = np.flatnonzero(duplicate)
+            fresh = self.drawn_again(table, column, positions, n, attempt)
+            values = pd.Series(self.data[label][name]).reset_index(drop=True).copy()
+            if values.dtype != fresh.dtype:
+                # Mixed types (a nullable key next to a plain one) meet as objects.
+                values = values.astype(object)
+            values.iloc[positions] = fresh.to_numpy()
+            self.data[label][name] = values
+            duplicate = duplicates_of()
+            left = int(duplicate.sum())
+            stalled = stalled + 1 if left >= remaining else 0
+            remaining = left
+            if stalled >= UNIQUE_STALLED:
+                break
+        if remaining > 0:
+            raise RuntimeError(describe(remaining, attempt))
+
+    def make_unique(self, table, column, n):
+        """
+        Makes the values of one column distinct (a column marked unique, or the
+        table's only primary key column). Missing values are not compared: two
+        records without a value are not duplicates of each other.
+        """
+        label, name = table["label"], column["name"]
+        values = pd.Series(self.data[label][name]).reset_index(drop=True)
+
+        def duplicates():
+            current = pd.Series(self.data[label][name])
+            return (current.duplicated(keep="first") & current.notna()).to_numpy()
+
+        if not duplicates().any():
+            return
+        generator = column.get("generator") or {}
+        gen_id, params = generator.get("id", ""), generator.get("params", {})
+        stream = self.stream(STREAM_UNIQUE, label, name)
+
+        if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
+            # Every parent at most once: a one-to-one relation. Drawn without
+            # replacement from the parents that exist.
+            parents = pd.Series(self.values(column.get("fk_table"), column.get("fk_column"))).dropna()
+            parents = parents.drop_duplicates().reset_index(drop=True)
+            wanted = values.notna().to_numpy()
+            if int(wanted.sum()) > len(parents):
+                raise RuntimeError(
+                    f"Column {label}.{name} must be unique, but {int(wanted.sum())} records need a parent of their own "
+                    f'and {column.get("fk_table")}.{column.get("fk_column")} has only {len(parents)}'
+                )
+            positions = np.zeros(n, dtype=np.int64)
+            positions[wanted] = stream.permutation(len(parents))[: int(wanted.sum())]
+            self.data[label][name] = null_out(parents.iloc[positions].reset_index(drop=True), ~wanted)
+            return
+
+        if gen_id == "random-int" and not any(PARAM_TEMPLATE_RE.search(str(v)) for v in params.values()):
+            low, high = int(params.get("min", "0")), int(params.get("max", "100"))
+            size = high - low + 1
+            if n > size:
+                raise RuntimeError(
+                    f"Column {label}.{name} must be unique, but {low}..{high} holds only {size} values for {n} records"
+                )
+            if size <= 4 * n:
+                # A range not much larger than the table: drawing again would
+                # hit taken values most of the time, so every value is handed
+                # out once from a shuffled range.
+                self.data[label][name] = pd.Series(low + stream.permutation(size)[:n])
+                return
+
+        if not self.draws_again(column):
+            kind = "is built from other columns of the record" if gen_id == "combine" else "repeats values of its lookup list"
+            raise RuntimeError(
+                f"Column {label}.{name} must be unique, but {kind} and {int(duplicates().sum())} of {n} values occur "
+                "more than once"
+            )
+
+        self.redraw_until_unique(
+            table,
+            column,
+            n,
+            duplicates,
+            lambda remaining, attempts: (
+                f"Column {label}.{name} must be unique, but {remaining} of {n} values still occur more than once "
+                f"after {attempts} attempts — its generator does not yield enough distinct values"
+            ),
+        )
+
+    def make_key_unique(self, table, key, n):
+        """
+        Makes the combination of a composite primary key distinct — the case of
+        a link table, whose records are pairs: the same pair must not occur
+        twice, while each of its columns repeats freely.
+        """
+        label = table["label"]
+
+        def duplicates():
+            return pd.DataFrame({name: self.data[label][name] for name in key}).duplicated(keep="first").to_numpy()
+
+        if not duplicates().any():
+            return
+        # Drawn again is the last key column that can be: never the foreign key
+        # that decides the rows (its values ARE the rows), and no derived one.
+        by_name = {c["name"]: c for c in table["columns"]}
+        candidates = [
+            by_name[name]
+            for name in reversed(key)
+            if name != table.get("driving_fk_column") and self.draws_again(by_name[name])
+        ]
+        names = ", ".join(key)
+        if not candidates:
+            raise RuntimeError(
+                f"Table {label}: the primary key ({names}) is not unique for {int(duplicates().sum())} of {n} records, "
+                "and none of its columns can be drawn again"
+            )
+        self.redraw_until_unique(
+            table,
+            candidates[0],
+            n,
+            duplicates,
+            lambda remaining, attempts: (
+                f"Table {label}: the primary key ({names}) is still not unique for {remaining} of {n} records after "
+                f"{attempts} attempts — there are not enough distinct combinations"
+            ),
+        )
+
     def run_table(self, table):
         """Generates all rows of one table and returns their count."""
         label = table["label"]
         self.data[label] = {}
         # Columns whose empty values were already set while generating them.
         self.nulled = set()
+        unique, composite_key = self.unique_plan(table)
+        # A lookup list read by a column that has to be unique hands out each of
+        # its rows at most once (see lookup_indices).
+        self.unique_lookups = {
+            (label, (c.get("generator") or {}).get("params", {}).get("list", ""))
+            for c in table["columns"]
+            if c["name"] in unique and (c.get("generator") or {}).get("id") == "lookup"
+        }
         # The table's own stream decides how many rows each parent gets.
         self.rng = self.stream(STREAM_TABLE, label)
 
@@ -1397,9 +1602,18 @@ class Runner:
             # The driving FK column is produced right during row construction:
             # every record of the referenced table gets `counts` related
             # records. Repeated by position, which keeps the parent's type.
-            self.data[label][table["driving_fk_column"]] = parent_values.iloc[
+            driving_name = table["driving_fk_column"]
+            self.data[label][driving_name] = parent_values.iloc[
                 np.repeat(np.arange(len(parent_values)), counts)
             ].reset_index(drop=True)
+            if driving_name in unique and self.data[label][driving_name].duplicated().any():
+                # Its values are the rows themselves — there is nothing to draw
+                # again, the record count per parent is what has to change.
+                raise RuntimeError(
+                    f"Column {label}.{driving_name} must be unique, but the number of records per record of "
+                    f'{parent_label} is {lo}..{hi} — use "1" or "0..1" in the project, or a value of {parent_label}.'
+                    f"{parent_column} that occurs only once"
+                )
         else:
             n = int(table["records"])
 
@@ -1408,8 +1622,13 @@ class Runner:
         for column in self.sorted_columns(table):
             self.rng = self.stream(STREAM_COLUMN, label, column["name"])
             self.data[label][column["name"]] = self.generate_column(table, column, n).reset_index(drop=True)
+            if column["name"] in unique:
+                self.make_unique(table, column, n)
             # Column-by-column progress for the run log (output channel).
             emit("column_done", table=label, column=column["name"], records=n)
+
+        if composite_key:
+            self.make_key_unique(table, composite_key, n)
 
         # Leaving values empty comes last: until here every column was complete,
         # so a column derived from another one (a combine template, a `{column}`

@@ -43,6 +43,8 @@ export interface WebviewStrings {
 	colHeaderDescription: string;
 	colHeaderPk: string;
 	colHeaderFk: string;
+	/** Header of the grid column holding the "unique" checkbox. */
+	colHeaderUnique: string;
 	/** Header of the grid column holding the share of empty values. */
 	colHeaderNull: string;
 
@@ -50,6 +52,10 @@ export interface WebviewStrings {
 	columnDescriptionPlaceholder: string;
 	primaryKeyLabel: string;
 	foreignKeyLabel: string;
+	uniqueLabel: string;
+	uniqueImpliedLabel: string;
+	/** Shown above the grid while the primary key has several columns; `{0}` = their names. */
+	compositeKeyHint: string;
 	nullPercentLabel: string;
 	nullPercentInvalidError: string;
 	nullOnPkError: string;
@@ -303,12 +309,16 @@ const en: WebviewStrings = {
 	colHeaderDescription: 'Description',
 	colHeaderPk: 'PK',
 	colHeaderFk: 'FK',
+	colHeaderUnique: 'UQ',
 	colHeaderNull: 'Empty %',
 
 	columnNamePlaceholder: 'Column name',
 	columnDescriptionPlaceholder: 'Description (optional). Supports Markdown.',
 	primaryKeyLabel: 'Primary key',
 	foreignKeyLabel: 'Foreign key',
+	uniqueLabel: 'Unique: every value occurs only once',
+	uniqueImpliedLabel: 'Unique: the only primary key column always is',
+	compositeKeyHint: 'Primary key ({0}): its columns may repeat on their own — only the combination is unique.',
 	nullPercentLabel: 'Share of empty values (NULL) in percent',
 	nullPercentInvalidError: 'Use a number from 0 to 100.',
 	nullOnPkError: 'A primary key cannot have empty values.',
@@ -547,12 +557,16 @@ const de: WebviewStrings = {
 	colHeaderDescription: 'Beschreibung',
 	colHeaderPk: 'PK',
 	colHeaderFk: 'FK',
+	colHeaderUnique: 'UQ',
 	colHeaderNull: 'Leer %',
 
 	columnNamePlaceholder: 'Spaltenname',
 	columnDescriptionPlaceholder: 'Beschreibung (optional). Markdown wird unterstützt.',
 	primaryKeyLabel: 'Primärschlüssel',
 	foreignKeyLabel: 'Fremdschlüssel',
+	uniqueLabel: 'Eindeutig: jeder Wert kommt nur einmal vor',
+	uniqueImpliedLabel: 'Eindeutig: die einzige Primärschlüssel-Spalte ist es immer',
+	compositeKeyHint: 'Primärschlüssel ({0}): die Spalten dürfen sich einzeln wiederholen — eindeutig ist nur die Kombination.',
 	nullPercentLabel: 'Anteil leerer Werte (NULL) in Prozent',
 	nullPercentInvalidError: 'Eine Zahl von 0 bis 100 angeben.',
 	nullOnPkError: 'Ein Primärschlüssel kann keine leeren Werte haben.',

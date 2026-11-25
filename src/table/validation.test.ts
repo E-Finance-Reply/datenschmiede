@@ -16,6 +16,7 @@ function column(overrides: Partial<Column>): Column {
 		fkColumn: '',
 		description: '',
 		hidden: false,
+		unique: false,
 		nullPercent: '',
 		generator: { id: 'default', params: {} },
 		...overrides,

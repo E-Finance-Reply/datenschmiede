@@ -167,6 +167,12 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 			);
 		case 'table-missing':
 			return vscode.l10n.t('Table file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
+		case 'unique-fk-cardinality':
+			return vscode.l10n.t(
+				'Table "{0}": the foreign key that decides its records must be unique, so every referenced record can have one record here at most — use "1" or "0..1" instead of "{1}".',
+				issue.label,
+				issue.detail ?? '',
+			);
 		case 'invalid-seed':
 			return vscode.l10n.t('Invalid seed "{0}" — use a whole number, e.g. "42".', issue.detail ?? '');
 		case 'invalid-reference-date':
