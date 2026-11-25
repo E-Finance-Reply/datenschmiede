@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
 import { encodeUtf8 } from './encoding';
 
 /** Generates a random nonce for the webview's Content Security Policy. */
@@ -112,6 +113,11 @@ export async function fileExists(uri: vscode.Uri): Promise<boolean> {
  *
  * A missing target is reported instead of being swallowed: a typo in a
  * description would otherwise look like a link that simply does nothing.
+ *
+ * The description is text from a workspace file, so its links open files of
+ * the workspace and nothing else on the machine: a target that leaves every
+ * workspace folder (`../../../somewhere/else`) is refused. A document opened
+ * without a folder has no such boundary.
  */
 export async function openRelativeLink(documentUri: vscode.Uri, target: string): Promise<void> {
 	// Anchors and query strings belong to web links; for a file they are noise.
@@ -119,7 +125,20 @@ export async function openRelativeLink(documentUri: vscode.Uri, target: string):
 	if (!relative) {
 		return;
 	}
-	const uri = vscode.Uri.joinPath(documentUri, '..', relative);
+	const joined = vscode.Uri.joinPath(documentUri, '..', relative);
+	// Normalized the way the file system reads the path (on Windows a backslash
+	// separates folders too), so the check below and the file that opens are
+	// the same place.
+	const uri = joined.scheme === 'file' ? vscode.Uri.file(path.normalize(joined.fsPath)) : joined;
+	if (vscode.workspace.getWorkspaceFolder(documentUri) && !vscode.workspace.getWorkspaceFolder(uri)) {
+		void vscode.window.showWarningMessage(
+			vscode.l10n.t(
+				'"{0}" lies outside the workspace — a link in a description only opens files of the workspace.',
+				relative,
+			),
+		);
+		return;
+	}
 	if (!(await fileExists(uri))) {
 		void vscode.window.showWarningMessage(
 			vscode.l10n.t('"{0}" was not found — the link points at a file that does not exist.', relative),
