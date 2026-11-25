@@ -4,6 +4,7 @@ import { StructureNode, Table } from '../table/model';
 import type { Plan, PlanOutput, PlanStructureNode } from './run';
 import { getOutputChannel, log, showErrorWithDetails } from '../outputChannel';
 import { createStreamDecoder, encodeUtf8, pythonEnv } from '../encoding';
+import { installWithPip } from './requirements';
 
 /**
  * Shared building blocks for the two callers of the Python runner
@@ -191,19 +192,17 @@ export function runPlanProcess(options: PlanProcessOptions): Promise<PlanProcess
 						channel.appendLine(event.traceback);
 					}
 					if (event.code === 'missing-packages') {
-						const packages = Array.isArray(event.packages) ? event.packages.join(' ') : 'pandas numpy';
+						const packages: string[] = Array.isArray(event.packages) ? event.packages.map(String) : ['pandas', 'numpy'];
 						const installLabel = vscode.l10n.t('Install packages');
 						void showErrorWithDetails(
-							vscode.l10n.t('Python packages are missing for test data generation: {0}', packages),
+							vscode.l10n.t('Python packages are missing for test data generation: {0}', packages.join(' ')),
 							installLabel,
 						).then((choice) => {
 							if (choice === installLabel) {
 								// Installation deliberately visible in a terminal rather
 								// than hidden in the background — the interpreter in use
 								// is addressed directly.
-								const terminal = vscode.window.createTerminal(vscode.l10n.t('Datenschmiede: Install packages'));
-								terminal.show();
-								terminal.sendText(`& "${options.pythonPath}" -m pip install ${packages}`);
+								installWithPip(options.pythonPath, { packages });
 							}
 						});
 					} else {

@@ -125,9 +125,44 @@ export async function reportRequirements(
 	if (choice === installLabel) {
 		// Visible in a terminal rather than hidden in the background — the same
 		// treatment the runner gives its own missing packages.
-		const terminal = vscode.window.createTerminal(vscode.l10n.t('Datenschmiede: Install packages'));
-		terminal.show();
-		terminal.sendText(`& "${pythonPath}" -m pip install -r "${check.file}"`);
+		installWithPip(pythonPath, { requirementsFile: check.file });
 	}
 	return false;
+}
+
+/** Environment variables that carry the two paths into the install terminal (see installWithPip). */
+const PYTHON_VARIABLE = 'DATENSCHMIEDE_PYTHON';
+const REQUIREMENTS_VARIABLE = 'DATENSCHMIEDE_REQUIREMENTS';
+
+/** A distribution name as PyPI accepts it: letters, digits, `.`, `_` and `-` — nothing a shell reads as syntax. */
+const DISTRIBUTION_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+
+/**
+ * Starts `pip install` visibly in a terminal, with exactly the given
+ * interpreter — for a requirements file or for a list of packages.
+ *
+ * The command line sent to the shell is fixed text. The interpreter and the
+ * requirements file are paths that come from a project file, so they reach the
+ * shell as environment variables of the terminal and never as part of the
+ * command; a package name is only passed on when it is a plain distribution
+ * name. Nothing from a file or from a runner event can therefore end the
+ * command and start another one.
+ */
+export function installWithPip(pythonPath: string, target: { requirementsFile: string } | { packages: string[] }): void {
+	const env: Record<string, string> = { [PYTHON_VARIABLE]: pythonPath };
+	let what: string;
+	if ('requirementsFile' in target) {
+		env[REQUIREMENTS_VARIABLE] = target.requirementsFile;
+		what = `-r $env:${REQUIREMENTS_VARIABLE}`;
+	} else {
+		const packages = target.packages.filter((name) => DISTRIBUTION_NAME.test(name));
+		if (packages.length === 0) {
+			return;
+		}
+		what = packages.join(' ');
+	}
+	const terminal = vscode.window.createTerminal({ name: vscode.l10n.t('Datenschmiede: Install packages'), env });
+	terminal.show();
+	// PowerShell syntax: `&` runs the program a variable names.
+	terminal.sendText(`& $env:${PYTHON_VARIABLE} -m pip install ${what}`);
 }
