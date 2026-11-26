@@ -1,5 +1,7 @@
 # Datenschmiede
 
+[![Neueste Version](https://img.shields.io/github/v/release/m-lange/datenschmiede?label=Version)](https://github.com/m-lange/datenschmiede/releases/latest)
+
 Eine VS-Code-Extension für **synthetische Testdaten**: Tabellen visuell
 definieren, Spalten mit Generatoren belegen, Tabellen zu Projekten bündeln
 und die Daten vektorisiert über **pandas/numpy** erzeugen — als **CSV,
@@ -56,14 +58,15 @@ Anlegen der ersten Datei an.
 ## Installation
 
 Die Extension wird nicht über den Marketplace verteilt, sondern als
-`.vsix`-Paket. Fertige Pakete liegen unter
-[Releases](https://github.com/m-lange/datenschmiede/releases): dort die
-`.vsix` der gewünschten Version herunterladen und in VS Code über die
-Befehlspalette → **„Extensions: Install from VSIX…“** auswählen. Auf der
-Kommandozeile geht dasselbe mit:
+`.vsix`-Paket. Die neueste Version liegt immer unter
+**[datenschmiede-td.vsix](https://github.com/m-lange/datenschmiede/releases/latest/download/datenschmiede-td.vsix)**,
+ältere Versionen unter
+[Releases](https://github.com/m-lange/datenschmiede/releases). Die Datei in
+VS Code über die Befehlspalette → **„Extensions: Install from VSIX…“**
+auswählen. Auf der Kommandozeile geht dasselbe mit:
 
 ```bash
-code --install-extension datenschmiede-td-0.12.0.vsix
+code --install-extension datenschmiede-td.vsix
 ```
 
 Die Python-Extension (`ms-python.python`) ist als `extensionDependencies`
@@ -1378,7 +1381,10 @@ git push origin v0.12.0
 
 Der Workflow lässt zuerst Typprüfung, Build und alle Tests laufen, baut dann
 die `.vsix`, hängt sie an ein neues GitHub-Release und übernimmt den passenden
-CHANGELOG-Abschnitt als Beschreibung. Passt der Tag nicht zur Version in
+CHANGELOG-Abschnitt als Beschreibung. Angehängt wird die `.vsix` zweimal: mit
+Version im Namen und als `datenschmiede-td.vsix`, auf die der feste
+Download-Link unter [Installation](#installation) zeigt — das README muss
+deshalb bei einem neuen Release nicht angepasst werden. Passt der Tag nicht zur Version in
 `package.json`, bricht er ab.
 
 Alternativ über die Weboberfläche: **Releases → Draft a new release → Choose
@@ -1387,7 +1393,7 @@ das Release veröffentlichen. Der Tag entsteht dabei erst beim Publish und
 löst denselben Workflow aus; weil Release und Beschreibung dann schon
 existieren, hängt er nur noch die `.vsix` an. Ein bereits vorhandener Tag
 löst dagegen nichts aus — in dem Fall die `.vsix` manuell bauen und im
-Release hochladen.
+Release unter beiden Namen hochladen.
 
 Ein manueller Start (**Actions → VSIX → Run workflow**) baut die `.vsix`
 ebenfalls, legt sie aber nur als Workflow-Artefakt ab, ohne ein Release

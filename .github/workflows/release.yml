@@ -61,16 +61,21 @@ jobs:
           path: ${{ steps.meta.outputs.vsix }}
           if-no-files-found: error
 
-      # Two ways in: a pushed tag needs release and asset, whereas a release
+      # Two ways in: a pushed tag needs release and assets, whereas a release
       # published in the web UI has already created both the tag and the
-      # release (including its hand-written notes) and only misses the asset.
+      # release (including its hand-written notes) and only misses the assets.
+      # Every release carries the package twice: once with the version in its
+      # name and once as datenschmiede-td.vsix, so that the README can link
+      # .../releases/latest/download/datenschmiede-td.vsix and never goes stale.
       - name: Create release and attach VSIX
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp "${{ steps.meta.outputs.vsix }}" datenschmiede-td.vsix
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${{ steps.meta.outputs.vsix }}" --clobber
+            gh release upload "$GITHUB_REF_NAME" \
+              "${{ steps.meta.outputs.vsix }}" datenschmiede-td.vsix --clobber
             exit 0
           fi
           # Otherwise the matching CHANGELOG section becomes the description.
@@ -85,12 +90,17 @@ jobs:
           (Befehlspalette) auswählen. Alternativ auf der Kommandozeile:
 
           ```
-          code --install-extension datenschmiede-td-<version>.vsix
+          code --install-extension datenschmiede-td.vsix
           ```
+
+          Beide angehängten `.vsix` sind identisch; `datenschmiede-td.vsix` heißt in
+          jedem Release gleich, damit der Download-Link im README immer auf die neueste
+          Version zeigt.
 
           Die Extension setzt die Python-Extension (`ms-python.python`) voraus; VS Code
           installiert sie beim Einspielen automatisch mit.
           EOF
-          gh release create "$GITHUB_REF_NAME" "${{ steps.meta.outputs.vsix }}" \
+          gh release create "$GITHUB_REF_NAME" \
+            "${{ steps.meta.outputs.vsix }}" datenschmiede-td.vsix \
             --title "${{ steps.meta.outputs.version }}" \
             --notes-file notes.md
