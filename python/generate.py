@@ -203,16 +203,23 @@ def records_of(frame):
     return frame.astype(object).where(frame.notna(), None).to_dict("records")
 
 
-def key_mapping(values, keys):
+def parent_values(keys, values, parent_keys):
     """
-    A lookup from key to value for joining a child's foreign key against its
-    parent: the first row wins for a key that occurs twice, and rows without a
-    key are left out — a missing foreign key must not find a parent that
-    happens to have no key either.
+    Joins a child's foreign keys against its parent: for each of `keys`, the
+    entry of `values` (parallel to the parent's `parent_keys`) of the row with
+    that key. The first row wins for a key that occurs twice, and a key
+    without a parent row — left empty, unknown, or the parent has no records
+    at all — gets a missing value. Parent rows without a key are left out: a
+    missing foreign key must not find a parent that happens to have no key
+    either.
     """
-    mapping = pd.Series(pd.Series(values).values, index=pd.Series(keys).values)
-    mapping = mapping[mapping.index.notna()]
-    return mapping[~mapping.index.duplicated(keep="first")]
+    lookup = pd.Series(pd.Series(values).values, index=pd.Series(parent_keys).values)
+    lookup = lookup[lookup.index.notna()]
+    lookup = lookup[~lookup.index.duplicated(keep="first")]
+    keys = pd.Series(keys)
+    # reindex rather than keys.map(lookup): both look the keys up alike, but
+    # pandas 3 turns an empty lookup into float64 first, which fails for dates.
+    return pd.Series(lookup.reindex(keys.values).values, index=keys.index)
 
 
 # `today` or `now`, optionally moved by days (d), weeks (w), months (m), years
@@ -521,7 +528,7 @@ class Context:
             else:
                 # Further hop: translate the keys collected so far into the FK
                 # values of the table just reached.
-                keys = keys.map(key_mapping(hop_values, self._runner.values(table_def["label"], parent_key)))
+                keys = parent_values(keys, hop_values, self._runner.values(table_def["label"], parent_key))
             parent_label, parent_key = col_def["fk_table"], col_def["fk_column"]
             next_table = self._runner.tables.get(parent_label)
             if next_table is None:
@@ -536,7 +543,7 @@ class Context:
             )
         # A record without a parent (a foreign key left empty) has no parent
         # value either: it stays missing.
-        return self._slice(pd.Series(keys).map(key_mapping(final_column, final_keys)))
+        return self._slice(parent_values(keys, final_column, final_keys))
 
     def lookup(self, name, column):
         """All (raw) values of a column of a lookup list (.lkp) — no drawing, no weighting."""
@@ -1219,7 +1226,7 @@ class Runner:
             parent_keys = self.values(column["fk_table"], column["fk_column"])
             if parent_indices is None or own_fk is None or parent_keys is None:
                 continue
-            mapped = pd.Series(own_fk).reset_index(drop=True).map(key_mapping(parent_indices, parent_keys))
+            mapped = parent_values(pd.Series(own_fk).reset_index(drop=True), parent_indices, parent_keys)
             orphans = mapped.isna().to_numpy()
             if orphans.all() and n > 0:
                 # Not one record points at a parent — nothing to take over here.

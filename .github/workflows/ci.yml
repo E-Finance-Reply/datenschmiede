@@ -103,6 +103,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # vsce ls lists what is on disk without building first (unlike vsce
+      # package), and dist/ is not committed.
+      - name: Build
+        run: npm run package
+
       # Sources, samples, tests and build leftovers do not belong in the package.
       - name: Check what would be packaged
         run: |

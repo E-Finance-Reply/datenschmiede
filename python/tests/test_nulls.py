@@ -18,7 +18,8 @@ NULL_OUT_CASES = [
     ("booleans stay booleans", pd.Series([True, False, True]), "boolean", [True, None, True]),
     ("floats get NaN", pd.Series([1.5, 2.5, 3.5]), "float64", [1.5, None, 3.5]),
     ("text gets None", pd.Series(["a", "b", "c"], dtype=object), "object", ["a", None, "c"]),
-    ("dates get NaT", pd.Series(pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03"])), "datetime64[ns]", None),
+    # (The unit is given explicitly: pandas 2 parses dates to [ns], pandas 3 to [us].)
+    ("dates get NaT", pd.Series(["2026-01-01", "2026-01-02", "2026-01-03"], dtype="datetime64[ns]"), "datetime64[ns]", None),
 ]
 
 
