@@ -8,10 +8,10 @@
 	"private": true,
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/m-lange/datenschmiede.git"
+		"url": "https://github.com/E-Finance-Reply/datenschmiede.git"
 	},
 	"bugs": {
-		"url": "https://github.com/m-lange/datenschmiede/issues"
+		"url": "https://github.com/E-Finance-Reply/datenschmiede/issues"
 	},
 	"engines": {
 		"vscode": "^1.125.0"

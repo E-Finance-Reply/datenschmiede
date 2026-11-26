@@ -1,6 +1,6 @@
 # Datenschmiede
 
-[![Neueste Version](https://img.shields.io/github/v/release/m-lange/datenschmiede?label=Version)](https://github.com/m-lange/datenschmiede/releases/latest)
+[![Neueste Version](https://img.shields.io/github/v/release/E-Finance-Reply/datenschmiede?label=Version)](https://github.com/E-Finance-Reply/datenschmiede/releases/latest)
 
 Eine VS-Code-Extension für **synthetische Testdaten**: Tabellen visuell
 definieren, Spalten mit Generatoren belegen, Tabellen zu Projekten bündeln
@@ -59,9 +59,9 @@ Anlegen der ersten Datei an.
 
 Die Extension wird nicht über den Marketplace verteilt, sondern als
 `.vsix`-Paket. Die neueste Version liegt immer unter
-**[datenschmiede-td.vsix](https://github.com/m-lange/datenschmiede/releases/latest/download/datenschmiede-td.vsix)**,
+**[datenschmiede-td.vsix](https://github.com/E-Finance-Reply/datenschmiede/releases/latest/download/datenschmiede-td.vsix)**,
 ältere Versionen unter
-[Releases](https://github.com/m-lange/datenschmiede/releases). Die Datei in
+[Releases](https://github.com/E-Finance-Reply/datenschmiede/releases). Die Datei in
 VS Code über die Befehlspalette → **„Extensions: Install from VSIX…“**
 auswählen. Auf der Kommandozeile geht dasselbe mit:
 
@@ -1157,7 +1157,7 @@ bei **72 % mehr Laufzeit** (452 s → 777 s). Wer viel RAM und ein mäßig
 verflochtenes Modell hat, ist ohne das Paket schneller; bei wenig RAM oder
 sehr großen Einzeltabellen verhindert es, dass der Lauf am Speicher
 scheitert. Ausführliche Messwerte samt Hochrechnung für andere Datenmengen
-stehen im [Wiki unter „Performance“](https://github.com/m-lange/datenschmiede/wiki/Performance).
+stehen im [Wiki unter „Performance“](https://github.com/E-Finance-Reply/datenschmiede/wiki/Performance).
 
 Der Fortschritt erscheint als abbrechbare Benachrichtigung mit
 Fortschrittsbalken; das vollständige Protokoll (Tabellen, Spalten,
