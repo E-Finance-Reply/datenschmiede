@@ -11,3 +11,5 @@ media/codicon.ttf
 # Generierte Laufergebnisse der Beispiel-Projekte
 samples/output/
 .claude
+# Lokale Python-Umgebung für Läufer und Tests (pandas 3 wie die CI unter Python 3.x)
+.venv/
