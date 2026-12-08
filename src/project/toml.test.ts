@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findProjectKeyLine, findTableLineInfo, parseProjectText, serializeProject } from './toml';
+import { findChainLineInfo, findProjectKeyLine, findTableLineInfo, parseProjectText, serializeProject } from './toml';
 import { createEmptyProject } from './model';
 
 test('an empty file is an empty project', () => {
@@ -83,4 +83,73 @@ test('line info is keyed by path', () => {
 	const info = findTableLineInfo(text);
 	assert.deepEqual(info.get('a.td'), { tablesLine: 2, pathLine: 3 });
 	assert.deepEqual(info.get('b.td'), { tablesLine: 5, pathLine: 6 });
+});
+
+// Chains of linked records (see Chain in project/model.ts).
+
+const CHAIN_TEXT = [
+	'',
+	'[[chains]]',
+	'name = "Money loop"',
+	'records = 25',
+	'',
+	'[[chains.steps]]',
+	'table = "bank.accounts"',
+	'conditions = [',
+	'\t{ column = "kind", operator = "=", value = "private" },',
+	'\t{ column = "country", operator = "in", value = "DE, AT" },',
+	']',
+	'',
+	'[[chains.steps]]',
+	'table = "bank.transfers"',
+	'link = { table = "bank.transfers", column = "from_account" }',
+	'',
+	'[[chains]]',
+	'name = ""',
+	'records = "many"',
+	'',
+].join('\n');
+
+test('chains are written block by block after the tables, and read back as they were', () => {
+	const project = createEmptyProject('p');
+	project.tables = [{ path: 'a.td', records: '100' }];
+	project.chains = [
+		{
+			name: 'Money loop',
+			records: '25',
+			steps: [
+				{ table: 'bank.accounts', conditions: [{ column: 'kind', operator: '=', value: 'private' }, { column: 'country', operator: 'in', value: 'DE, AT' }] },
+				{ table: 'bank.transfers', link: { table: 'bank.transfers', column: 'from_account' }, conditions: [] },
+			],
+		},
+		// What is no number stays as typed, for validation to report; a chain without steps is kept.
+		{ name: '', records: 'many', steps: [] },
+	];
+	const text = serializeProject(project);
+	assert.ok(text.endsWith(`path = "a.td"\nrecords = 100\n${CHAIN_TEXT}`), text);
+	assert.deepEqual(parseProjectText(text), project);
+});
+
+test('a project without chains is written as before, and has none when read', () => {
+	const project = createEmptyProject('p');
+	project.tables = [{ path: 'a.td', records: '100' }];
+	const text = serializeProject({ ...project, chains: [] });
+	assert.equal(text, serializeProject(project));
+	assert.ok(!text.includes('chains'));
+	assert.equal(parseProjectText(text).chains, undefined);
+});
+
+test('the lines of chains and steps are found in text order', () => {
+	const text = `name = "p"\n${CHAIN_TEXT}`;
+	const lines = text.split('\n');
+	const info = findChainLineInfo(text);
+	assert.deepEqual(info.map((chain) => lines[chain.chainLine]), ['[[chains]]', '[[chains]]']);
+	assert.deepEqual(info.map((chain) => chain.stepLines.map((line) => lines[line + 1])), [['table = "bank.accounts"', 'table = "bank.transfers"'], []]);
+});
+
+test('a chain written by hand is read leniently', () => {
+	const project = parseProjectText('[[chains]]\nrecords = "3"\n\n[[chains.steps]]\ntable = " bank.accounts "\nlink = { table = "x" }\nconditions = [ { column = "n", value = 5 } ]\n');
+	assert.deepEqual(project.chains, [
+		{ name: '', records: '3', steps: [{ table: 'bank.accounts', link: { table: 'x', column: '' }, conditions: [{ column: 'n', operator: '=', value: '5' }] }] },
+	]);
 });

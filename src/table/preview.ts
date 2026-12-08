@@ -95,7 +95,8 @@ export async function runTablePreview(
 	const errors: string[] = [];
 	const usedCustomGenerators = new Map<string, CustomGenerator>();
 	const tables: PlanTable[] = [];
-	for (const path of [targetPath, ...closure]) {
+	// As a set: where two tables reference each other, the closure leads back to the table itself.
+	for (const path of new Set([targetPath, ...closure])) {
 		const entry = byPath.get(path);
 		if (!entry?.table) {
 			continue;

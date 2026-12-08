@@ -265,6 +265,12 @@ function placeText(usage: Usage): string {
 			return vscode.l10n.t('named in code, line {0}', usage.line + 1);
 		case 'project':
 			return vscode.l10n.t('table of the project');
+		case 'chain_table':
+			return vscode.l10n.t('chain {0}: table of the step', usage.detail);
+		case 'chain_link':
+			return vscode.l10n.t('chain {0}: foreign key that joins the step', usage.detail);
+		case 'chain_condition':
+			return vscode.l10n.t('chain {0}: condition of the step', usage.detail);
 	}
 }
 

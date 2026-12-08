@@ -8,6 +8,8 @@
 export interface ProjectWebviewStrings {
 	tabOverview: string;
 	tabTables: string;
+	/** Tab of the chains of linked records (see Chain in project/model.ts); its label carries their number. */
+	tabChains: string;
 	tabDiagram: string;
 
 	/** Empty diagram tab — no tables selected yet. */
@@ -71,6 +73,8 @@ export interface ProjectWebviewStrings {
 	diagramEdgeConditions: string;
 	/** Tooltip line below it: `{0}` records that meet the conditions are added to table `{1}`. */
 	diagramEdgeAdditional: string;
+	/** Tooltip line of a diagram edge whose foreign key is filled in afterwards. */
+	diagramEdgeDeferred: string;
 	/** Shown instead of a file name for the temporary file type, which writes no file. */
 	outputFilesTemporaryText: string;
 	outputFilesEmptyText: string;
@@ -157,6 +161,49 @@ export interface ProjectWebviewStrings {
 	tablesEmptyStateHint: string;
 	tablesNoMatchesText: string;
 
+	/** Heading and introduction of the chains tab. */
+	chainsTitle: string;
+	chainsIntro: string;
+	/** Shown instead of the cards while the project has no chain. */
+	chainsEmptyText: string;
+	/** Shown while the project lists no table a step could name. */
+	chainsNoTablesText: string;
+	chainAddButton: string;
+	chainRemoveLabel: string;
+	chainNameLabel: string;
+	chainNamePlaceholder: string;
+	/** How many such chains a run creates. */
+	chainCountLabel: string;
+	chainCountPlaceholder: string;
+	chainCountTitle: string;
+	/** Accessible name of one step; `{0}` = its number. */
+	chainStepLabel: string;
+	chainStepAddButton: string;
+	chainStepRemoveLabel: string;
+	/** Accessible name of a step's table select, and its empty option. */
+	chainTableLabel: string;
+	chainTableEmptyOption: string;
+	/** Appended to a table, column or foreign key that is stored but not on offer (any more). */
+	chainNotAvailableSuffix: string;
+	/** Appended to a table that gets one record per row of a lookup list — a chain cannot create a record in it. */
+	chainTableLookupLedSuffix: string;
+	/** Text before the select of the foreign key that joins a step to the one before, and that select's empty option. */
+	chainLinkLabel: string;
+	chainLinkEmptyOption: string;
+	/** Shown in place of the select's options when no foreign key joins the tables of the two steps. */
+	chainLinkNoneText: string;
+	chainConditionsLabel: string;
+	chainConditionAddButton: string;
+	chainConditionRemoveLabel: string;
+	chainConditionColumnLabel: string;
+	chainConditionColumnEmptyOption: string;
+	chainConditionOperatorLabel: string;
+	chainConditionValueLabel: string;
+	/** Placeholder of a value that may stay empty (`=`, `!=`): empty asks for records without a value. */
+	chainConditionEmptyPlaceholder: string;
+	/** Placeholder of the value of `in`: a comma-separated list. */
+	chainConditionListPlaceholder: string;
+
 	errorTitle: string;
 	errorBody: string;
 	errorHint: string;
@@ -165,6 +212,7 @@ export interface ProjectWebviewStrings {
 const en: ProjectWebviewStrings = {
 	tabOverview: 'Overview',
 	tabTables: 'Tables',
+	tabChains: 'Chains',
 	tabDiagram: 'ER Diagram',
 
 	diagramEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
@@ -212,6 +260,7 @@ const en: ProjectWebviewStrings = {
 	outputFilesPerRecordSuffix: 'per record of {0}',
 	diagramEdgeConditions: 'only where {0}',
 	diagramEdgeAdditional: '+{0} such records in {1}',
+	diagramEdgeDeferred: 'filled in afterwards, once the referenced table exists',
 	outputFilesTemporaryText: 'no file — temporary table',
 	outputFilesEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
 
@@ -280,6 +329,38 @@ const en: ProjectWebviewStrings = {
 	tablesEmptyStateHint: 'Use "Datenschmiede: New Table…" to create one.',
 	tablesNoMatchesText: 'No tables match your search.',
 
+	chainsTitle: 'Link chains',
+	chainsIntro:
+		'A run creates every chain as often as its count says, on top of the records the tables get anyway: one record per step, which meets the conditions of that step and is linked to exactly the records of the steps next to it.',
+	chainsEmptyText: 'This project has no chains yet.',
+	chainsNoTablesText: 'Select the tables of the project on the Tables tab first — a step names one of them.',
+	chainAddButton: 'Add chain',
+	chainRemoveLabel: 'Remove chain',
+	chainNameLabel: 'Name',
+	chainNamePlaceholder: 'e.g. Private customer with a shipped order',
+	chainCountLabel: 'Count',
+	chainCountPlaceholder: 'e.g. 25',
+	chainCountTitle: 'How many such chains a run creates',
+	chainStepLabel: 'Step {0}',
+	chainStepAddButton: 'Add step',
+	chainStepRemoveLabel: 'Remove step',
+	chainTableLabel: 'Table',
+	chainTableEmptyOption: '— select table —',
+	chainNotAvailableSuffix: ' (not available)',
+	chainTableLookupLedSuffix: ' (led by a lookup list)',
+	chainLinkLabel: 'linked via',
+	chainLinkEmptyOption: '— select foreign key —',
+	chainLinkNoneText: 'No foreign key joins these two tables.',
+	chainConditionsLabel: 'Conditions',
+	chainConditionAddButton: 'Add condition',
+	chainConditionRemoveLabel: 'Remove condition',
+	chainConditionColumnLabel: 'Column',
+	chainConditionColumnEmptyOption: '— select column —',
+	chainConditionOperatorLabel: 'Comparison',
+	chainConditionValueLabel: 'Value',
+	chainConditionEmptyPlaceholder: 'empty: without a value',
+	chainConditionListPlaceholder: 'a, b, c',
+
 	errorTitle: 'Unable to display file',
 	errorBody: 'This .tdproject file contains invalid TOML and cannot be shown in the visual editor.',
 	errorHint: 'Use "Reopen Editor With…" (right-click the tab) to open it as text and fix the error.',
@@ -288,6 +369,7 @@ const en: ProjectWebviewStrings = {
 const de: ProjectWebviewStrings = {
 	tabOverview: 'Übersicht',
 	tabTables: 'Tabellen',
+	tabChains: 'Ketten',
 	tabDiagram: 'ER-Diagramm',
 
 	diagramEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',
@@ -335,6 +417,7 @@ const de: ProjectWebviewStrings = {
 	outputFilesPerRecordSuffix: 'je Datensatz von {0}',
 	diagramEdgeConditions: 'nur wo {0}',
 	diagramEdgeAdditional: '+{0} solche Datensätze in {1}',
+	diagramEdgeDeferred: 'wird nachträglich gefüllt, sobald die referenzierte Tabelle existiert',
 	outputFilesTemporaryText: 'keine Datei — temporäre Tabelle',
 	outputFilesEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',
 
@@ -402,6 +485,38 @@ const de: ProjectWebviewStrings = {
 	tablesEmptyStateText: 'Keine .td-Tabellen in diesem Workspace gefunden.',
 	tablesEmptyStateHint: 'Über „Datenschmiede: Neue Tabelle erstellen…“ lässt sich eine anlegen.',
 	tablesNoMatchesText: 'Keine Tabellen gefunden.',
+
+	chainsTitle: 'Verknüpfungsketten',
+	chainsIntro:
+		'Ein Lauf erzeugt jede Kette so oft, wie ihre Anzahl angibt – zusätzlich zu den Datensätzen, die die Tabellen ohnehin erhalten: je Schritt einen Datensatz, der die Bedingungen dieses Schritts erfüllt und genau mit den Datensätzen der benachbarten Schritte verknüpft ist.',
+	chainsEmptyText: 'Dieses Projekt hat noch keine Ketten.',
+	chainsNoTablesText: 'Wähle zuerst im Tab „Tabellen“ die Tabellen des Projekts aus — ein Schritt nennt eine von ihnen.',
+	chainAddButton: 'Kette hinzufügen',
+	chainRemoveLabel: 'Kette entfernen',
+	chainNameLabel: 'Name',
+	chainNamePlaceholder: 'z. B. Privatkunde mit versandter Bestellung',
+	chainCountLabel: 'Anzahl',
+	chainCountPlaceholder: 'z. B. 25',
+	chainCountTitle: 'Wie viele solcher Ketten ein Lauf erzeugt',
+	chainStepLabel: 'Schritt {0}',
+	chainStepAddButton: 'Schritt hinzufügen',
+	chainStepRemoveLabel: 'Schritt entfernen',
+	chainTableLabel: 'Tabelle',
+	chainTableEmptyOption: '— Tabelle wählen —',
+	chainNotAvailableSuffix: ' (nicht verfügbar)',
+	chainTableLookupLedSuffix: ' (von einer Nachschlageliste geführt)',
+	chainLinkLabel: 'verknüpft über',
+	chainLinkEmptyOption: '— Fremdschlüssel wählen —',
+	chainLinkNoneText: 'Kein Fremdschlüssel verbindet diese beiden Tabellen.',
+	chainConditionsLabel: 'Bedingungen',
+	chainConditionAddButton: 'Bedingung hinzufügen',
+	chainConditionRemoveLabel: 'Bedingung entfernen',
+	chainConditionColumnLabel: 'Spalte',
+	chainConditionColumnEmptyOption: '— Spalte wählen —',
+	chainConditionOperatorLabel: 'Vergleich',
+	chainConditionValueLabel: 'Wert',
+	chainConditionEmptyPlaceholder: 'leer: ohne Wert',
+	chainConditionListPlaceholder: 'a, b, c',
 
 	errorTitle: 'Datei kann nicht angezeigt werden',
 	errorBody: 'Diese .tdproject-Datei enthält kein gültiges TOML und kann im visuellen Editor nicht dargestellt werden.',

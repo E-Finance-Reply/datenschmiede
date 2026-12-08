@@ -25,12 +25,15 @@
 		renderAutoSizeColumnsButton,
 		debounce,
 		renderTabButton: renderTabButtonCommon,
+		renderToolbarButton,
 		renderTextField: renderTextFieldCommon,
 		renderLabeledMarkdownField,
 		renderErrorState,
 		variableLabel: variableLabelCommon,
 		createDeferredRenderer,
 		updateFieldError,
+		wrapSelectWithChevron,
+		populateSelectOptions,
 		buildColGroup,
 		attachColumnResizeHandle,
 		fixColumnWidths,
@@ -40,7 +43,12 @@
 
 	/** @typedef {{path:string,records?:string}} ProjectTable */
 	/** @typedef {{path:string,id?:string}} PythonLink */
-	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,seed:string,referenceDate:string,tables:ProjectTable[]}} Project */
+	/** @typedef {{column:string,operator:string,value:string}} ChainCondition */
+	/** @typedef {{table:string,link?:{table:string,column:string},conditions:ChainCondition[]}} ChainStep */
+	/** @typedef {{name:string,records:string,steps:ChainStep[]}} Chain */
+	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,seed:string,referenceDate:string,tables:ProjectTable[],chains?:Chain[]}} Project */
+	/** @typedef {import('../src/project/chainsView').ChainTableOption} ChainTableOption */
+	/** @typedef {import('../src/project/chainsView').ChainProblem} ChainProblem */
 	/** @typedef {{kind:'group',segment:string,children:ProjectPickerNode[]}} ProjectPickerGroupNode */
 	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string}} ProjectPickerTableNode */
 	/** @typedef {ProjectPickerGroupNode | ProjectPickerTableNode} ProjectPickerNode */
@@ -55,7 +63,7 @@
 	let project = { name: '', description: '', python: null, outputPath: '', requirements: '', seed: '', referenceDate: '', tables: [] };
 	/** @type {string | null} */
 	let parseError = null;
-	/** @type {'overview' | 'tables' | 'diagram'} */
+	/** @type {'overview' | 'tables' | 'chains' | 'diagram'} */
 	let activeTab = 'overview';
 	/** @type {ProjectPickerNode[]} */
 	let pickerTree = [];
@@ -78,6 +86,21 @@
 	const diagramView = { scale: 1, tx: 0, ty: 0, fitted: true, allColumns: false };
 	/** @type {PythonStatus | null} */
 	let pythonStatus = null;
+	/**
+	 * The tables a step of a chain can name — the ones the project lists — with
+	 * their columns and foreign keys (see buildChainTableOptions in
+	 * src/project/chainsView.ts), supplied by the extension host.
+	 * @type {ChainTableOption[]}
+	 */
+	let chainTables = [];
+	/**
+	 * What is wrong with the chains as the extension host last read them, each
+	 * problem placed (chain, step, condition) and worded (see buildChainProblems
+	 * in src/project/chainsView.ts). The rules live there alone; the chains tab
+	 * only shows what arrives.
+	 * @type {ChainProblem[]}
+	 */
+	let chainProblems = [];
 	/** Current search text of the tables tab (purely client-side, no extension host round trip needed). */
 	let tablesFilterText = '';
 	/**
@@ -226,6 +249,11 @@
 		switch (activeTab) {
 			case 'tables':
 				return JSON.stringify(pickerTree);
+			case 'chains':
+				// The problems of the chains are not part of it: they are written
+				// into the form as it stands (see applyChainProblems), so that an
+				// answer to a keystroke does not rebuild the field being typed in.
+				return JSON.stringify(chainTables);
 			case 'diagram':
 				// Only here: the diagram carries every column of every table, and
 				// a column renamed in a `.td` is no reason to rebuild the overview.
@@ -302,7 +330,13 @@
 		}
 		app.appendChild(renderTabs());
 		content.appendChild(
-			activeTab === 'overview' ? renderOverviewTab() : activeTab === 'tables' ? renderTablesTab() : renderDiagramTab(),
+			activeTab === 'overview'
+				? renderOverviewTab()
+				: activeTab === 'tables'
+					? renderTablesTab()
+					: activeTab === 'chains'
+						? renderChainsTab()
+						: renderDiagramTab(),
 		);
 		app.appendChild(content);
 		restoreScroll(content);
@@ -319,11 +353,12 @@
 		bar.setAttribute('role', 'tablist');
 		bar.appendChild(renderTabButton('overview', strings.tabOverview));
 		bar.appendChild(renderTabButton('tables', `${strings.tabTables} (${countCheckedTables(pickerTree)})`));
+		bar.appendChild(renderTabButton('chains', `${strings.tabChains} (${chainsOf().length})`));
 		bar.appendChild(renderTabButton('diagram', strings.tabDiagram));
 		return bar;
 	}
 
-	/** @param {'overview'|'tables'|'diagram'} tab @param {string} label */
+	/** @param {'overview'|'tables'|'chains'|'diagram'} tab @param {string} label */
 	function renderTabButton(tab, label) {
 		return renderTabButtonCommon(
 			label,
@@ -1612,6 +1647,623 @@
 		return input;
 	}
 
+	// "Chains" tab: chains of linked records a run creates on top of everything
+	// else (see Chain in src/project/model.ts). The form edits `project.chains`
+	// and writes it like every other field (postEdit). What is wrong with a
+	// chain is decided by the extension host alone (validateChains in
+	// src/project/chains.ts) and arrives worded as `chainProblems` — this script
+	// holds no copy of those rules, it shows each message where it belongs.
+
+	/** The comparisons a condition can make — FK_CONDITION_OPERATORS in src/table/model.ts. */
+	const CHAIN_CONDITION_OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in'];
+
+	/** The chains of the project, an empty list where it has none. @returns {Chain[]} */
+	function chainsOf() {
+		return Array.isArray(project.chains) ? project.chains : [];
+	}
+
+	/** The steps of a chain — the list itself, so that it can be changed in place. @param {Chain} chain */
+	function chainStepsOf(chain) {
+		if (!Array.isArray(chain.steps)) {
+			chain.steps = [];
+		}
+		return chain.steps;
+	}
+
+	/** The conditions of a step — the list itself, so that it can be changed in place. @param {ChainStep} step */
+	function chainConditionsOf(step) {
+		if (!Array.isArray(step.conditions)) {
+			step.conditions = [];
+		}
+		return step.conditions;
+	}
+
+	/** A table of the project by its logical name. @param {string} label @returns {ChainTableOption | undefined} */
+	function chainTable(label) {
+		return chainTables.find((table) => table.label === label);
+	}
+
+	/**
+	 * Takes over what the extension host says about the chains (see
+	 * buildDerivedState in src/project/editorProvider.ts). A message that
+	 * carries none of it (the tree alone, after a refused deselection) leaves
+	 * both as they are.
+	 * @param {any} message
+	 */
+	function readChainState(message) {
+		if (Array.isArray(message.chainTables)) {
+			chainTables = message.chainTables;
+		}
+		if (Array.isArray(message.chainProblems)) {
+			chainProblems = message.chainProblems;
+		}
+	}
+
+	/**
+	 * The foreign keys that can join a step's table to the table of the step
+	 * before — the counterpart to chainLinkOptions in src/project/chains.ts:
+	 * every foreign key column of either table that points at the other one,
+	 * those of the step's own table first.
+	 * @param {string} tableLabel
+	 * @param {string} previousLabel
+	 * @returns {{table:string,column:string,target:string}[]}
+	 */
+	function chainLinkOptions(tableLabel, previousLabel) {
+		if (!tableLabel || !previousLabel || tableLabel === previousLabel) {
+			return [];
+		}
+		const between = (/** @type {string} */ from, /** @type {string} */ to) => {
+			const table = chainTable(from);
+			return (table ? table.foreignKeys : [])
+				.filter((foreignKey) => foreignKey.table === to)
+				.map((foreignKey) => ({ table: from, column: foreignKey.column, target: to }));
+		};
+		return [...between(tableLabel, previousLabel), ...between(previousLabel, tableLabel)];
+	}
+
+	/**
+	 * Makes the link of one step fit the tables it now stands between — after
+	 * the table of the step or of the step before changed, or a step was
+	 * removed. The first step has nothing before it and loses its link; a link
+	 * that no longer joins the two tables is cleared; and where exactly one
+	 * foreign key can join them, that one is taken.
+	 * @param {Chain} chain
+	 * @param {number} index
+	 */
+	function settleChainLink(chain, index) {
+		const steps = chainStepsOf(chain);
+		const step = steps[index];
+		if (!step) {
+			return;
+		}
+		if (index === 0) {
+			delete step.link;
+			return;
+		}
+		const options = chainLinkOptions((step.table || '').trim(), (steps[index - 1].table || '').trim());
+		const link = step.link;
+		if (link && !options.some((option) => option.table === link.table && option.column === link.column)) {
+			delete step.link;
+		}
+		if (!step.link && options.length === 1) {
+			step.link = { table: options[0].table, column: options[0].column };
+		}
+	}
+
+	/**
+	 * Which field a problem of a chain is about, going by its kind (see
+	 * ChainIssueKind in src/project/chains.ts) — '' for one of the chain or the
+	 * step as a whole.
+	 * @param {string} kind
+	 */
+	function chainProblemField(kind) {
+		if (kind.startsWith('chain-records-')) {
+			return 'count';
+		}
+		if (kind.startsWith('chain-table-')) {
+			return 'table';
+		}
+		if (kind.startsWith('chain-link-')) {
+			return 'link';
+		}
+		if (kind.startsWith('chain-condition-column-')) {
+			return 'column';
+		}
+		if (kind === 'chain-condition-operator-invalid') {
+			return 'operator';
+		}
+		return kind === 'chain-condition-value-missing' ? 'value' : '';
+	}
+
+	/**
+	 * The place of a problem as one text: of a chain, a step of it, a condition
+	 * of that — and, for a field, which one.
+	 * @param {number} chain
+	 * @param {number} [step]
+	 * @param {number} [condition]
+	 * @param {string} [field]
+	 */
+	function chainProblemKey(chain, step, condition, field) {
+		return [chain, step === undefined ? '' : step, condition === undefined ? '' : condition, field || ''].join('|');
+	}
+
+	/**
+	 * Writes the problems of the chains into the form as it stands: the field a
+	 * problem is about is marked (and carries the message as its tooltip, like
+	 * every other field of the editors), and the message itself is listed under
+	 * the chain or step it belongs to. Nothing is rebuilt for this, so it can
+	 * run on every answer of the extension host — also while a field of the
+	 * form has the focus.
+	 * @param {Element | null} [root] The chains tab, while it is not in the document yet.
+	 */
+	function applyChainProblems(root) {
+		const section = root || app.querySelector('.chains-section');
+		if (!(section instanceof HTMLElement)) {
+			return;
+		}
+		// The same problems are not written twice: the list arrives after every keystroke.
+		const signature = JSON.stringify(chainProblems);
+		if (section.dataset.problems === signature) {
+			return;
+		}
+		section.dataset.problems = signature;
+		section.querySelectorAll('[data-problem-field]').forEach((control) => {
+			updateFieldError(/** @type {HTMLElement} */ (control), '', false);
+		});
+		section.querySelectorAll('[data-problem-box]').forEach((box) => {
+			box.textContent = '';
+			/** @type {HTMLElement} */ (box).hidden = true;
+		});
+		for (const problem of chainProblems) {
+			const field = chainProblemField(String(problem.kind || ''));
+			if (field) {
+				const control = section.querySelector(
+					`[data-problem-field="${chainProblemKey(problem.chain, problem.step, problem.condition, field)}"]`,
+				);
+				if (control instanceof HTMLElement) {
+					updateFieldError(control, problem.message, true);
+				}
+			}
+			const box = section.querySelector(`[data-problem-box="${chainProblemKey(problem.chain, problem.step)}"]`);
+			if (box instanceof HTMLElement) {
+				const line = el('div', { className: 'chain-problem' });
+				line.appendChild(el('i', { className: 'codicon codicon-error' }));
+				line.appendChild(el('span', { text: problem.message }));
+				box.appendChild(line);
+				box.hidden = false;
+			}
+		}
+	}
+
+	/**
+	 * Forgets the problems of a chain, step or condition that was just removed
+	 * and renumbers the ones behind it, so that no message shows at the wrong
+	 * place until the extension host has answered the edit.
+	 * @param {{chain:number,step?:number,condition?:number}} removed
+	 */
+	function dropChainProblems(removed) {
+		chainProblems = chainProblems.flatMap((problem) => {
+			if (removed.step === undefined) {
+				if (problem.chain === removed.chain) {
+					return [];
+				}
+				return [problem.chain > removed.chain ? { ...problem, chain: problem.chain - 1 } : problem];
+			}
+			if (problem.chain !== removed.chain || problem.step === undefined) {
+				return [problem];
+			}
+			if (removed.condition === undefined) {
+				if (problem.step === removed.step) {
+					return [];
+				}
+				return [problem.step > removed.step ? { ...problem, step: problem.step - 1 } : problem];
+			}
+			if (problem.step !== removed.step || problem.condition === undefined) {
+				return [problem];
+			}
+			if (problem.condition === removed.condition) {
+				return [];
+			}
+			return [problem.condition > removed.condition ? { ...problem, condition: problem.condition - 1 } : problem];
+		});
+	}
+
+	/**
+	 * Rebuilds the form after the chains changed in structure (a chain, step or
+	 * condition added or removed, another table chosen) and puts the focus where
+	 * the user goes on — the rebuild would otherwise leave it nowhere.
+	 * @param {string} [focusKey] `data-focus-key` of the control to focus.
+	 */
+	function renderChains(focusKey) {
+		render();
+		const target = focusKey ? app.querySelector(`[data-focus-key="${focusKey}"]`) : null;
+		if (target instanceof HTMLElement) {
+			target.focus();
+		}
+	}
+
+	/** A remove button of the chains tab. @param {string} label @param {() => void} onClick */
+	function renderChainRemoveButton(label, onClick) {
+		const button = /** @type {HTMLButtonElement} */ (el('button', { className: 'icon-button icon-button-danger' }));
+		button.type = 'button';
+		button.title = label;
+		button.setAttribute('aria-label', label);
+		button.appendChild(el('i', { className: 'codicon codicon-trash' }));
+		button.addEventListener('click', onClick);
+		return button;
+	}
+
+	/** Where the messages of a chain (or of one of its steps) are listed, see applyChainProblems. @param {number} chain @param {number} [step] */
+	function renderChainProblemBox(chain, step) {
+		const box = el('div', { className: 'chain-problems' });
+		box.dataset.problemBox = chainProblemKey(chain, step);
+		box.hidden = true;
+		return box;
+	}
+
+	function renderChainsTab() {
+		const section = el('section', { className: 'tab-panel chains-section' });
+
+		const intro = el('div', { className: 'chains-intro' });
+		intro.appendChild(el('h2', { className: 'chains-title', text: strings.chainsTitle }));
+		intro.appendChild(el('p', { className: 'hint', text: strings.chainsIntro }));
+		section.appendChild(intro);
+
+		const chains = chainsOf();
+		if (chainTables.length === 0) {
+			// Nothing a step could name yet — said before a chain is started.
+			section.appendChild(el('p', { className: 'hint chains-note', text: strings.chainsNoTablesText }));
+		}
+		if (chains.length === 0) {
+			const empty = el('div', { className: 'empty-state' });
+			empty.appendChild(el('i', { className: 'codicon codicon-link' }));
+			empty.appendChild(el('p', { text: strings.chainsEmptyText }));
+			section.appendChild(empty);
+		}
+		chains.forEach((chain, index) => section.appendChild(renderChainCard(chain, index)));
+
+		const addChain = renderToolbarButton('add', strings.chainAddButton, () => {
+			// A chain starts with its first step: there is none without one.
+			project.chains = [...chainsOf(), { name: '', records: '1', steps: [{ table: '', conditions: [] }] }];
+			postEdit();
+			renderChains(`c${project.chains.length - 1}-name`);
+		});
+		addChain.dataset.focusKey = 'add-chain';
+		const actions = el('div', { className: 'chains-actions' });
+		actions.appendChild(addChain);
+		section.appendChild(actions);
+
+		applyChainProblems(section);
+		return section;
+	}
+
+	/**
+	 * One chain as a card: name and count, then its steps.
+	 * @param {Chain} chain
+	 * @param {number} ci Index of the chain in the project.
+	 */
+	function renderChainCard(chain, ci) {
+		const card = el('section', { className: 'field-group card chain-card' });
+		const steps = chainStepsOf(chain);
+
+		const head = el('div', { className: 'chain-head' });
+		const nameField = renderTextField(`chain-${ci}-name`, strings.chainNameLabel, chain.name || '', strings.chainNamePlaceholder, (v) => {
+			chain.name = v;
+		});
+		nameField.classList.add('chain-name');
+		const nameInput = nameField.querySelector('input');
+		if (nameInput) {
+			nameInput.dataset.focusKey = `c${ci}-name`;
+		}
+		head.appendChild(nameField);
+
+		// How many such chains a run creates — kept as typed, like the record
+		// counts of the tables tab: whether it is a number the extension host says.
+		const countField = el('div', { className: 'field chain-count' });
+		countField.title = strings.chainCountTitle;
+		const countLabel = /** @type {HTMLLabelElement} */ (el('label', { text: strings.chainCountLabel }));
+		const countInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input records-input' }));
+		countInput.type = 'text';
+		countInput.inputMode = 'numeric';
+		countInput.id = `chain-${ci}-count`;
+		countInput.placeholder = strings.chainCountPlaceholder;
+		countInput.value = chain.records || '';
+		countInput.dataset.focusKey = `c${ci}-count`;
+		countInput.dataset.problemField = chainProblemKey(ci, undefined, undefined, 'count');
+		countLabel.htmlFor = countInput.id;
+		countInput.addEventListener('input', () => {
+			// A plain count loses its leading zeros ("05" -> "5"), as in the file.
+			chain.records = stripLeadingZeros(countInput.value.trim());
+			postEditDebounced();
+		});
+		countInput.addEventListener('blur', () => {
+			postEdit();
+			countInput.value = chain.records || '';
+		});
+		countField.appendChild(countLabel);
+		countField.appendChild(countInput);
+		head.appendChild(countField);
+
+		head.appendChild(
+			renderChainRemoveButton(strings.chainRemoveLabel, () => {
+				const remaining = chainsOf().filter((entry) => entry !== chain);
+				project.chains = remaining;
+				dropChainProblems({ chain: ci });
+				postEdit();
+				renderChains(remaining.length === 0 ? 'add-chain' : `c${Math.min(ci, remaining.length - 1)}-name`);
+			}),
+		);
+		card.appendChild(head);
+		card.appendChild(renderChainProblemBox(ci));
+
+		const list = el('ol', { className: 'chain-steps' });
+		steps.forEach((step, si) => list.appendChild(renderChainStep(chain, ci, step, si)));
+		card.appendChild(list);
+
+		const addStep = renderToolbarButton('add', strings.chainStepAddButton, () => {
+			steps.push({ table: '', conditions: [] });
+			postEdit();
+			renderChains(`c${ci}-s${steps.length - 1}-table`);
+		});
+		addStep.dataset.focusKey = `c${ci}-add-step`;
+		const actions = el('div', { className: 'chains-actions' });
+		actions.appendChild(addStep);
+		card.appendChild(actions);
+		return card;
+	}
+
+	/**
+	 * One step of a chain: what joins it to the step before (from the second
+	 * step on), its table, and the conditions its record has to meet.
+	 * @param {Chain} chain
+	 * @param {number} ci
+	 * @param {ChainStep} step
+	 * @param {number} si Index of the step in the chain.
+	 */
+	function renderChainStep(chain, ci, step, si) {
+		const steps = chainStepsOf(chain);
+		const stepName = strings.chainStepLabel.replace('{0}', String(si + 1));
+		const item = el('li', { className: 'chain-step' });
+		if (si > 0) {
+			item.appendChild(renderChainLink(chain, ci, step, si, stepName));
+		}
+
+		const body = el('div', { className: 'chain-step-body' });
+		body.setAttribute('role', 'group');
+		body.setAttribute('aria-label', stepName);
+
+		const head = el('div', { className: 'chain-step-head' });
+		const number = el('span', { className: 'chain-step-number', text: String(si + 1) });
+		number.title = stepName;
+		head.appendChild(number);
+
+		const current = (step.table || '').trim();
+		const tableSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+		tableSelect.setAttribute('aria-label', `${stepName}: ${strings.chainTableLabel}`);
+		tableSelect.dataset.focusKey = `c${ci}-s${si}-table`;
+		tableSelect.dataset.problemField = chainProblemKey(ci, si, undefined, 'table');
+		const addOption = (/** @type {string} */ value, /** @type {string} */ text, /** @type {boolean} */ disabled) => {
+			const option = /** @type {HTMLOptionElement} */ (el('option', { text }));
+			option.value = value;
+			option.disabled = disabled;
+			tableSelect.appendChild(option);
+		};
+		addOption('', strings.chainTableEmptyOption, false);
+		if (current && !chainTable(current)) {
+			// A table that is set but not on offer (any more) stays on display —
+			// what is wrong with it the message under the step says.
+			addOption(current, `${current}${strings.chainNotAvailableSuffix}`, false);
+		}
+		for (const table of chainTables) {
+			// One record per row of its lookup list: a chain cannot create one in
+			// such a table. It is shown, and only stays selectable where it is set.
+			addOption(
+				table.label,
+				table.drivingLookup ? `${table.label}${strings.chainTableLookupLedSuffix}` : table.label,
+				!!table.drivingLookup && table.label !== current,
+			);
+		}
+		tableSelect.value = current;
+		tableSelect.addEventListener('change', () => {
+			step.table = tableSelect.value;
+			// Both links this step is part of stand between other tables now.
+			settleChainLink(chain, si);
+			settleChainLink(chain, si + 1);
+			postEdit();
+			renderChains(`c${ci}-s${si}-table`);
+		});
+		head.appendChild(wrapSelectWithChevron(tableSelect));
+
+		head.appendChild(
+			renderChainRemoveButton(strings.chainStepRemoveLabel, () => {
+				steps.splice(si, 1);
+				// The step that moved up stands behind another one now — or is the first.
+				settleChainLink(chain, si);
+				dropChainProblems({ chain: ci, step: si });
+				postEdit();
+				renderChains(steps.length === 0 ? `c${ci}-add-step` : `c${ci}-s${Math.min(si, steps.length - 1)}-table`);
+			}),
+		);
+		body.appendChild(head);
+		body.appendChild(renderChainProblemBox(ci, si));
+		body.appendChild(renderChainConditions(ci, step, si));
+		item.appendChild(body);
+		return item;
+	}
+
+	/**
+	 * The foreign key that joins a step to the one before, as a select between
+	 * the two: every foreign key of either table that points at the other one,
+	 * each named with its direction (`orders.customer → customers`).
+	 * @param {Chain} chain
+	 * @param {number} ci
+	 * @param {ChainStep} step
+	 * @param {number} si
+	 * @param {string} stepName
+	 */
+	function renderChainLink(chain, ci, step, si, stepName) {
+		const tableLabel = (step.table || '').trim();
+		const previousLabel = (chainStepsOf(chain)[si - 1].table || '').trim();
+		const options = chainLinkOptions(tableLabel, previousLabel);
+		const stored = step.link && (step.link.table || step.link.column) ? step.link : null;
+		const valueOf = (/** @type {{table:string,column:string}} */ link) => JSON.stringify([link.table, link.column]);
+
+		const row = el('div', { className: 'chain-link' });
+		row.appendChild(el('i', { className: 'codicon codicon-arrow-down' }));
+		row.appendChild(el('span', { className: 'chain-link-label', text: strings.chainLinkLabel }));
+
+		const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+		select.setAttribute('aria-label', `${stepName}: ${strings.chainLinkLabel}`);
+		select.dataset.focusKey = `c${ci}-s${si}-link`;
+		select.dataset.problemField = chainProblemKey(ci, si, undefined, 'link');
+		const addOption = (/** @type {string} */ value, /** @type {string} */ text) => {
+			const option = /** @type {HTMLOptionElement} */ (el('option', { text }));
+			option.value = value;
+			select.appendChild(option);
+		};
+		addOption('', strings.chainLinkEmptyOption);
+		if (stored && !options.some((option) => option.table === stored.table && option.column === stored.column)) {
+			// A link that is stored but joins nothing (any more) stays on display.
+			addOption(valueOf(stored), `${stored.table}.${stored.column}${strings.chainNotAvailableSuffix}`);
+		}
+		for (const option of options) {
+			addOption(valueOf(option), `${option.table}.${option.column} → ${option.target}`);
+		}
+		select.value = stored ? valueOf(stored) : '';
+		// Nothing to choose from until both steps name a table.
+		select.disabled = options.length === 0 && !stored;
+		select.addEventListener('change', () => {
+			if (select.value === '') {
+				delete step.link;
+			} else {
+				const [table, column] = JSON.parse(select.value);
+				step.link = { table, column };
+			}
+			postEdit();
+		});
+		row.appendChild(wrapSelectWithChevron(select));
+
+		if (options.length === 0 && tableLabel !== previousLabel && chainTable(tableLabel) && chainTable(previousLabel)) {
+			// Both tables are there, and nothing joins them — which the empty select alone would not say.
+			row.appendChild(el('span', { className: 'hint chain-link-none', text: strings.chainLinkNoneText }));
+		}
+		return row;
+	}
+
+	/**
+	 * The conditions of a step — column, comparison, value, like those of a
+	 * foreign key in the table editor (see renderFkConditions in table.js).
+	 * @param {number} ci
+	 * @param {ChainStep} step
+	 * @param {number} si
+	 */
+	function renderChainConditions(ci, step, si) {
+		const conditions = chainConditionsOf(step);
+		const table = chainTable((step.table || '').trim());
+		const columns = table ? table.columns : [];
+
+		const section = el('div', { className: 'fk-conditions chain-conditions' });
+		section.setAttribute('role', 'group');
+		section.setAttribute('aria-label', strings.chainConditionsLabel);
+		if (conditions.length > 0) {
+			section.appendChild(el('span', { className: 'fk-conditions-title', text: strings.chainConditionsLabel }));
+		}
+		const list = el('div', { className: 'fk-conditions-list' });
+		conditions.forEach((condition, ki) => {
+			const row = el('div', { className: 'fk-condition' });
+
+			const columnSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+			populateSelectOptions(
+				columnSelect,
+				columns,
+				(condition.column || '').trim(),
+				strings.chainConditionColumnEmptyOption,
+				strings.chainNotAvailableSuffix,
+			);
+			columnSelect.setAttribute('aria-label', strings.chainConditionColumnLabel);
+			columnSelect.dataset.focusKey = `c${ci}-s${si}-k${ki}-column`;
+			columnSelect.dataset.problemField = chainProblemKey(ci, si, ki, 'column');
+
+			const operatorSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+			// A comparison nobody knows (a hand-edited file) stays on display.
+			const current = (condition.operator || '').trim() || '=';
+			for (const operator of CHAIN_CONDITION_OPERATORS.includes(current) ? CHAIN_CONDITION_OPERATORS : [current, ...CHAIN_CONDITION_OPERATORS]) {
+				const option = /** @type {HTMLOptionElement} */ (el('option', { text: operator }));
+				option.value = operator;
+				operatorSelect.appendChild(option);
+			}
+			operatorSelect.value = current;
+			operatorSelect.setAttribute('aria-label', strings.chainConditionOperatorLabel);
+			operatorSelect.dataset.problemField = chainProblemKey(ci, si, ki, 'operator');
+
+			const valueInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+			valueInput.type = 'text';
+			valueInput.value = condition.value || '';
+			valueInput.setAttribute('aria-label', strings.chainConditionValueLabel);
+			valueInput.dataset.problemField = chainProblemKey(ci, si, ki, 'value');
+
+			/** Says what the value field takes for the comparison chosen. */
+			const refreshPlaceholder = () => {
+				const operator = (condition.operator || '').trim() || '=';
+				valueInput.placeholder =
+					operator === 'in'
+						? strings.chainConditionListPlaceholder
+						: operator === '=' || operator === '!='
+							? strings.chainConditionEmptyPlaceholder
+							: strings.chainConditionValueLabel;
+			};
+			refreshPlaceholder();
+
+			columnSelect.addEventListener('change', () => {
+				condition.column = columnSelect.value;
+				postEdit();
+			});
+			operatorSelect.addEventListener('change', () => {
+				condition.operator = operatorSelect.value;
+				refreshPlaceholder();
+				postEdit();
+			});
+			bindText(
+				valueInput,
+				(v) => {
+					condition.value = v;
+				},
+				postEditDebounced,
+				postEdit,
+			);
+
+			row.appendChild(wrapSelectWithChevron(columnSelect));
+			row.appendChild(wrapSelectWithChevron(operatorSelect));
+			row.appendChild(valueInput);
+			row.appendChild(
+				renderChainRemoveButton(strings.chainConditionRemoveLabel, () => {
+					conditions.splice(ki, 1);
+					dropChainProblems({ chain: ci, step: si, condition: ki });
+					postEdit();
+					renderChains(
+						conditions.length === 0 ? `c${ci}-s${si}-add-condition` : `c${ci}-s${si}-k${Math.min(ki, conditions.length - 1)}-column`,
+					);
+				}),
+			);
+			list.appendChild(row);
+		});
+		list.hidden = conditions.length === 0;
+		section.appendChild(list);
+
+		const addButton = /** @type {HTMLButtonElement} */ (el('button', { className: 'link-button fk-condition-add' }));
+		addButton.type = 'button';
+		addButton.dataset.focusKey = `c${ci}-s${si}-add-condition`;
+		addButton.appendChild(el('i', { className: 'codicon codicon-add' }));
+		addButton.appendChild(document.createTextNode(strings.chainConditionAddButton));
+		addButton.addEventListener('click', () => {
+			conditions.push({ column: '', operator: '=', value: '' });
+			postEdit();
+			renderChains(`c${ci}-s${si}-k${conditions.length - 1}-column`);
+		});
+		section.appendChild(addButton);
+		return section;
+	}
+
 	// "ER Diagram" tab: read-only ER diagram of the selected tables (automatic
 	// layout and SVG rendering live in media/diagram.js)
 
@@ -1649,6 +2301,7 @@
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				readLastRun(message);
+				readChainState(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
 				treeIcons = message.icons || null;
@@ -1665,6 +2318,7 @@
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				readLastRun(message);
+				readChainState(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
 				render();
@@ -1687,6 +2341,7 @@
 				if (message.diagram) {
 					diagram = message.diagram;
 				}
+				readChainState(message);
 				// Drawn only if the visible tab would look different (see
 				// hostViewKey) — the other tabs pick the new state up when they
 				// are switched to — and then deferred while an input has focus
@@ -1697,6 +2352,9 @@
 				if (!parseError && hostViewKey() !== renderedHostView) {
 					deferredRender.renderSoon();
 				}
+				// The problems of the chains go into the form as it stands: no
+				// field is rebuilt for them, so typing goes on undisturbed.
+				applyChainProblems();
 				break;
 			}
 		}

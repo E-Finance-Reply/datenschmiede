@@ -147,7 +147,11 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 				out(text(strings.planPerParent, table.label, recordRangeText(table.records), table.driving_fk?.table ?? '?'));
 			}
 			for (const group of table.additional_records) {
-				out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));
+				if (group.chain !== undefined) {
+					out(text(group.claim ? strings.planChainTaken : strings.planChain, group.count, group.chain, group.step ?? 0));
+				} else {
+					out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));
+				}
 			}
 		}
 	}
@@ -169,6 +173,8 @@ async function generate(plan: Plan, pythonPath: string, projectDir: string, json
 	/** Set by the `done` event: without it the run has no result, however it ended. */
 	let finished = false;
 	let failure: 'packages' | 'error' | undefined;
+	/** The table the lines of the run currently stand under (the last one that was started). */
+	let started = '';
 	/** The end of stderr that has no line break yet. */
 	let stderrRest = '';
 	try {
@@ -206,18 +212,22 @@ async function generate(plan: Plan, pythonPath: string, projectDir: string, json
 					}
 					case 'table_start': {
 						const total = Number(event.total) || plan.tables.length;
-						out(text(strings.tableStart, Number(event.index) + 1, total, String(event.table ?? '')));
+						started = String(event.table ?? '');
+						out(text(strings.tableStart, Number(event.index) + 1, total, started));
 						break;
 					}
 					case 'table_done': {
 						const records = Number(event.records);
-						if (event.deferred) {
-							out(text(strings.tableDeferred, records));
-						} else if (event.file) {
-							out(text(strings.tableDone, records, String(event.file)));
-						} else {
-							out(text(strings.tableNotWritten, records));
-						}
+						const line = event.deferred
+							? text(strings.tableDeferred, records)
+							: event.file
+								? text(strings.tableDone, records, String(event.file))
+								: text(strings.tableNotWritten, records);
+						// A table with foreign keys that are filled in afterwards is done
+						// only after the tables it waits for — below another heading, so
+						// the line names it.
+						const table = String(event.table ?? '');
+						out(table && table !== started ? line.replace(/^\s*/, (indent) => `${indent}${table}: `) : line);
 						break;
 					}
 					case 'table_written': {

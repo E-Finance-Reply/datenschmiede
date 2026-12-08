@@ -19,6 +19,7 @@
 import { GeneratorBase } from '../generator/base';
 import { CUSTOM_GENERATOR_PREFIX, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { customFormatName, isCustomFormat } from '../filegen/model';
+import { Project, chainsOf } from '../project/model';
 import { StructureNode, Table, fkConditionsOf } from '../table/model';
 
 /** Something that has a name others refer to. */
@@ -315,6 +316,54 @@ export function referenceSites(table: Table, ownLabel: string, generators: Map<s
 				},
 			});
 		}
+	});
+	return sites;
+}
+
+/** A place in a chain of a project (see Chain in project/model.ts) that names a table or a column. */
+export interface ChainSite {
+	symbol: RefSymbol;
+	/** Positions of the chain in the project and of the step in the chain. */
+	chain: number;
+	step: number;
+	/** The table of a step, the foreign key that joins it to the step before, or a column one of its conditions looks at. */
+	field: 'chain_table' | 'chain_link' | 'chain_condition';
+	/** Makes the place name `value` instead; changes the project the site was found in. */
+	rename(value: string): void;
+}
+
+/**
+ * Where the chains of a project name something: the table of every step, the
+ * foreign key that joins it to the step before (its table and its column), and
+ * the columns its conditions look at. A project names its tables by PATH
+ * everywhere else — the chains are the one place where it uses their logical
+ * names, so a rename has to follow them here as well.
+ */
+export function chainSites(project: Project): ChainSite[] {
+	const sites: ChainSite[] = [];
+	chainsOf(project).forEach((chain, chainIndex) => {
+		(chain.steps ?? []).forEach((step, stepIndex) => {
+			const at = { chain: chainIndex, step: stepIndex };
+			const label = (step.table ?? '').trim();
+			if (label) {
+				sites.push({ ...at, symbol: { kind: 'table', label }, field: 'chain_table', rename: (value) => { step.table = value; } });
+			}
+			const link = step.link;
+			const linkTable = (link?.table ?? '').trim();
+			if (link && linkTable) {
+				sites.push({ ...at, symbol: { kind: 'table', label: linkTable }, field: 'chain_link', rename: (value) => { link.table = value; } });
+				const linkColumn = (link.column ?? '').trim();
+				if (linkColumn) {
+					sites.push({ ...at, symbol: { kind: 'column', table: linkTable, column: linkColumn }, field: 'chain_link', rename: (value) => { link.column = value; } });
+				}
+			}
+			for (const condition of step.conditions ?? []) {
+				const column = (condition.column ?? '').trim();
+				if (label && column) {
+					sites.push({ ...at, symbol: { kind: 'column', table: label, column }, field: 'chain_condition', rename: (value) => { condition.column = value; } });
+				}
+			}
+		});
 	});
 	return sites;
 }

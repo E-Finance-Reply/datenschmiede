@@ -15,7 +15,7 @@
 
 	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,key:boolean,hidden:boolean}} DiagramColumn */
 	/** @typedef {{path:string,label:string,schema:string,name:string,columns:DiagramColumn[],records?:string,estimatedMin?:number,estimatedMax?:number,secondary:boolean,referencedTable?:string,lastRunRecords?:number}} DiagramTable */
-	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string,conditions?:string[],additional?:number}} DiagramEdge */
+	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string,conditions?:string[],additional?:number,deferred?:boolean}} DiagramEdge */
 	/** @typedef {{tables:DiagramTable[],edges:DiagramEdge[],lastRunAt?:number}} ProjectDiagram */
 	/**
 	 * @typedef {Object} DiagramOptions
@@ -587,7 +587,10 @@
 
 		// --- Layout: edges used for layering point parent -> child ---
 		const labels = diagram.tables.map((table) => table.label);
-		const layoutEdges = diagram.edges.map((edge) => ({ src: edge.toTable, tgt: edge.fromTable }));
+		// A foreign key that is filled in afterwards points back at a table that
+		// is generated later; it takes no part in the layering, so two tables
+		// that reference each other still stand side by side in generation order.
+		const layoutEdges = diagram.edges.filter((edge) => !edge.deferred).map((edge) => ({ src: edge.toTable, tgt: edge.fromTable }));
 		/** @type {Map<string, number>} */
 		const heights = new Map();
 		for (const table of diagram.tables) {
@@ -663,11 +666,14 @@
 			// An invisible wide twin serves as the hover target — the visible
 			// edge itself would be nearly impossible to hit at 1.6px.
 			group.appendChild(svgEl('path', { class: 'er-edge-hit', d }));
-			const path = svgEl('path', { class: 'er-edge', d, 'marker-end': 'url(#er-arrow)' });
+			const path = svgEl('path', { class: 'er-edge' + (edge.deferred ? ' er-edge-deferred' : ''), d, 'marker-end': 'url(#er-arrow)' });
 			group.appendChild(path);
 
 			const target = edge.toColumn ? `${edge.toTable}.${edge.toColumn}` : edge.toTable;
-			let tooltip = `${edge.fromTable}.${edge.fromColumn} → ${target}`;
+			let tooltip = `${edge.fromTable}.${edge.fromColumn} ${edge.deferred ? '⇢' : '→'} ${target}`;
+			if (edge.deferred) {
+				tooltip += `\n${strings.diagramEdgeDeferred}`;
+			}
 			if (edge.cardinality) {
 				tooltip += `\n${edge.cardinality} ${strings.outputFilesPerRecordSuffix.replace('{0}', edge.toTable)}`;
 				const mid = edgeMidpoint(x1, y1, dir1, x2, y2, dir2);
@@ -811,7 +817,7 @@
 					const outgoing = diagram.edges.find((edge) => edge.fromTable === table.label && edge.fromColumn === column.name);
 					lines.push(
 						outgoing
-							? `${strings.diagramLegendFk} → ${outgoing.toColumn ? `${outgoing.toTable}.${outgoing.toColumn}` : outgoing.toTable}`
+							? `${strings.diagramLegendFk} ${outgoing.deferred ? '⇢' : '→'} ${outgoing.toColumn ? `${outgoing.toTable}.${outgoing.toColumn}` : outgoing.toTable}`
 							: strings.diagramLegendFk,
 					);
 				}
@@ -1003,6 +1009,10 @@
 				}
 				if (style.strokeLinejoin && style.strokeLinejoin !== 'miter') {
 					copy.setAttribute('stroke-linejoin', style.strokeLinejoin);
+				}
+				// The dashes of a foreign key that is filled in afterwards.
+				if (style.strokeDasharray && style.strokeDasharray !== 'none') {
+					copy.setAttribute('stroke-dasharray', style.strokeDasharray.replace(/px/g, ''));
 				}
 				if (isText && style.paintOrder && style.paintOrder !== 'normal') {
 					copy.setAttribute('paint-order', style.paintOrder);

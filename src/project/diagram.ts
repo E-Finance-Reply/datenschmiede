@@ -12,7 +12,7 @@
  */
 
 import { Project } from './model';
-import { Table, fkAdditionalRecordsOf, fkConditionText, fkConditionsOf, logicalTableName, parseAdditionalRecords } from '../table/model';
+import { Table, fkAdditionalRecordsOf, fkConditionText, fkConditionsOf, fkDeferredOf, logicalTableName, parseAdditionalRecords } from '../table/model';
 
 /**
  * A column inside a diagram box — only the fields needed for drawing. Every
@@ -79,6 +79,13 @@ export interface DiagramEdge {
 	conditions?: string[];
 	/** How many records that meet the conditions the foreign key adds to the referenced table — absent for none. */
 	additional?: number;
+	/**
+	 * `true` for a foreign key that is filled in afterwards (see fkDeferredOf in
+	 * table/model.ts) — the one that lets two tables reference each other. The
+	 * diagram draws it dashed and leaves it out of the layering, so the table
+	 * that is generated first stays on the left.
+	 */
+	deferred?: boolean;
 }
 
 /** The complete diagram model handed to the webview. */
@@ -166,8 +173,10 @@ export function buildProjectDiagram(
 			// A reference to the table itself (a hierarchy) is drawn, as a loop —
 			// but it never decides how many records the table gets.
 			const toItself = target === item.label;
-			const isDriving = driving && !toItself;
-			if (!toItself) {
+			// …and neither does one that is filled in afterwards (see outgoingFkColumn in table/model.ts).
+			const deferred = !toItself && fkDeferredOf(column);
+			const isDriving = driving && !toItself && !deferred;
+			if (!toItself && !deferred) {
 				driving = false;
 			}
 			if (!labels.has(target) || column.name.trim().length === 0) {
@@ -189,6 +198,9 @@ export function buildProjectDiagram(
 			const additional = toItself ? null : parseAdditionalRecords(fkAdditionalRecordsOf(column));
 			if (additional !== null) {
 				edge.additional = additional;
+			}
+			if (deferred) {
+				edge.deferred = true;
 			}
 			const key = `${edge.fromTable}|${edge.fromColumn}|${edge.toTable}|${edge.toColumn}`;
 			if (!seen.has(key)) {

@@ -285,3 +285,25 @@ test('a hierarchy cannot ask for additional records: its records are the ones th
 	});
 	assert.deepEqual(kinds(tableWith([key, kind, parent])), ['fk-additional-self']);
 });
+
+// Foreign keys that are filled in afterwards (see Column.fkDeferred).
+
+test('a foreign key that is filled in afterwards is fine for another table, and has no use for the table itself', () => {
+	const key = column({ name: 'id', type: 'integer', pk: true });
+	const toAnother = column({ name: 'customer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', fkDeferred: true, generator: { id: 'foreign-key', params: {} } });
+	assert.deepEqual(kinds(tableWith([key, toAnother])), []);
+
+	const toItself = column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', fkDeferred: true, generator: { id: 'foreign-key', params: {} } });
+	const issues = validateTable(tableWith([key, toItself]), KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS);
+	assert.deepEqual(issues.map((issue) => [issue.kind, issue.warning]), [['fk-deferred-self', true]]);
+});
+
+test('a foreign key that is filled in afterwards may have empty values: it does not decide the records', () => {
+	const key = column({ name: 'id', type: 'integer', pk: true });
+	const deciding = column({ name: 'customer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', nullPercent: '10', generator: { id: 'foreign-key', params: {} } });
+	assert.deepEqual(kinds(tableWith([key, deciding])), ['null-on-driving-fk']);
+	assert.deepEqual(kinds(tableWith([key, { ...deciding, fkDeferred: true }])), []);
+	// The next foreign key to another table decides them then.
+	const second = column({ name: 'payer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', nullPercent: '10', generator: { id: 'foreign-key', params: {} } });
+	assert.deepEqual(kinds(tableWith([key, { ...deciding, fkDeferred: true }, second])), ['null-on-driving-fk']);
+});

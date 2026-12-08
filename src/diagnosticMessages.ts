@@ -1,6 +1,7 @@
 import { l10n } from './l10n';
 import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { ProjectIssue } from './project/validation';
+import { ChainIssue } from './project/chains';
 import { FileGeneratorIssue } from './filegen/validation';
 
 /**
@@ -68,6 +69,11 @@ export function formatTableIssueMessage(issue: Issue): string {
 				'Foreign key column "{0}": the referenced table gets exactly one record per row of lookup list "{1}", so no additional records can be created in it — remove their number.',
 				label,
 				issue.detail ?? '',
+			);
+		case 'fk-deferred-self':
+			return l10n.t(
+				'Foreign key column "{0}": a reference to the table itself is never filled in afterwards — the mark has no effect and can be removed.',
+				label,
 			);
 		case 'gen-missing':
 			return l10n.t('Column "{0}" has no generator selected — select and configure one.', label);
@@ -260,6 +266,80 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 				'Invalid reference date "{0}" — use a date such as "2026-01-31", optionally with a time ("2026-01-31 14:30").',
 				issue.detail ?? '',
 			);
+		default:
+			return issue.kind;
+	}
+}
+
+/**
+ * Turns a {@link ChainIssue} into the localized message shown in the Problems
+ * view and under the chain in the project editor.
+ *
+ * @param title What the chain is called (see chainTitle in project/chains.ts).
+ */
+export function formatChainIssueMessage(issue: ChainIssue, title: string): string {
+	const step = (issue.step ?? 0) + 1;
+	const detail = issue.detail ?? '';
+	switch (issue.kind) {
+		case 'chain-records-missing':
+			return l10n.t('Chain "{0}" has no number of chains to create.', title);
+		case 'chain-records-invalid':
+			return l10n.t('Chain "{0}": "{1}" is not a number of chains — use a whole number from 1 on.', title, detail);
+		case 'chain-no-steps':
+			return l10n.t('Chain "{0}" has no steps yet.', title);
+		case 'chain-table-missing':
+			return l10n.t('Chain "{0}", step {1}: no table is selected.', title, step);
+		case 'chain-table-not-found':
+			return l10n.t('Chain "{0}", step {1}: table "{2}" was not found. It may have been deleted, renamed, or moved.', title, step, detail);
+		case 'chain-table-not-in-project':
+			return l10n.t(
+				'Chain "{0}", step {1}: table "{2}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
+				title,
+				step,
+				detail,
+			);
+		case 'chain-table-lookup-led':
+			return l10n.t(
+				'Chain "{0}", step {1}: table "{2}" gets exactly one record per row of lookup list "{3}", so no record can be created in it for a chain.',
+				title,
+				step,
+				detail,
+				issue.detail2 ?? '',
+			);
+		case 'chain-link-missing':
+			return l10n.t('Chain "{0}", step {1}: choose the foreign key that joins this step to the one before.', title, step);
+		case 'chain-link-not-found':
+			return l10n.t('Chain "{0}", step {1}: "{2}" is not a foreign key column. It may have been renamed or removed.', title, step, detail);
+		case 'chain-link-unrelated':
+			return l10n.t('Chain "{0}", step {1}: foreign key "{2}" does not join the table of this step to the one of the step before.', title, step, detail);
+		case 'chain-link-self':
+			return l10n.t(
+				'Chain "{0}", step {1}: this step and the one before both use table "{2}" — a reference of a table to itself cannot be part of a chain.',
+				title,
+				step,
+				detail,
+			);
+		case 'chain-link-twice':
+			return l10n.t(
+				'Chain "{0}", step {1}: foreign key "{2}" already joins the step before to the one before that — one column cannot point at two records.',
+				title,
+				step,
+				detail,
+			);
+		case 'chain-condition-column-missing':
+			return l10n.t('Chain "{0}", step {1}: a condition has no column selected.', title, step);
+		case 'chain-condition-column-not-found':
+			return l10n.t(
+				'Chain "{0}", step {1}: a condition looks at column "{2}", which table "{3}" does not have. It may have been renamed or removed.',
+				title,
+				step,
+				detail,
+				issue.detail2 ?? '',
+			);
+		case 'chain-condition-operator-invalid':
+			return l10n.t('Chain "{0}", step {1}: a condition uses the unknown comparison "{2}" — use =, !=, <, <=, >, >= or in.', title, step, detail);
+		case 'chain-condition-value-missing':
+			return l10n.t('Chain "{0}", step {1}: the condition on column "{2}" has no value to compare with.', title, step, detail);
 		default:
 			return issue.kind;
 	}

@@ -72,7 +72,7 @@
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
 	 * @typedef {{column:string,operator:string,value:string}} FkCondition One condition of a foreign key (counterpart to FkCondition in src/table/model.ts).
-	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkConditions?:FkCondition[],fkAdditionalRecords?:string,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
+	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkConditions?:FkCondition[],fkAdditionalRecords?:string,fkDeferred?:boolean,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
 	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
 	/** @typedef {{sheetName:string,startCell:string,includeHeader:boolean,freezeHeader:boolean,autoFilter:boolean,autoFitColumns:boolean,dateFormat:string,datetimeFormat:string}} XlsxOptions */
@@ -404,6 +404,16 @@
 	 */
 	function fkAdditionalRecordsOf(column) {
 		return fkConditionsOf(column).length > 0 ? (column.fkAdditionalRecords || '').trim() : '';
+	}
+
+	/**
+	 * `true` for a foreign key that is filled in afterwards: it gets its values
+	 * only once the referenced table exists, which is what lets two tables
+	 * reference each other (counterpart to fkDeferredOf in src/table/model.ts).
+	 * @param {Column} column
+	 */
+	function fkDeferredOf(column) {
+		return column.fk && column.fkDeferred === true;
 	}
 
 	/**
@@ -2308,7 +2318,10 @@
 			if (!table || !target) {
 				return strings.fkGeneratorUnset;
 			}
-			const text = strings.fkGeneratorDisplay.replace('{0}', table).replace('{1}', target);
+			// A dashed arrow for a foreign key that is filled in afterwards.
+			const text = (fkDeferredOf(column) ? strings.fkGeneratorDisplayDeferred : strings.fkGeneratorDisplay)
+				.replace('{0}', table)
+				.replace('{1}', target);
 			// ...and which of its records: the conditions, if there are any.
 			const conditions = fkConditionsOf(column).map(fkConditionText);
 			// "+25": the records that meet them and are created on top.
@@ -2552,6 +2565,11 @@
 			const additionalProblem = fkAdditionalProblem(column);
 			if (additionalProblem) {
 				return additionalProblem;
+			}
+			if (toItself && fkDeferredOf(column)) {
+				// Not reachable through the dialog, which does not offer the box
+				// for a hierarchy — a file edited by hand, or a table renamed.
+				return strings.fkDeferredSelfError;
 			}
 		}
 		const config = column.generator;
@@ -2800,7 +2818,9 @@
 	/**
 	 * The foreign key whose parent decides this table's records: the first one
 	 * pointing at another table, unless a lookup list leads the table — the
-	 * counterpart to outgoingFkColumn in src/table/model.ts.
+	 * counterpart to outgoingFkColumn in src/table/model.ts. A foreign key that
+	 * is filled in afterwards is passed over: the table it points at does not
+	 * exist yet when the records are counted.
 	 * @returns {Column | undefined}
 	 */
 	function drivingFkColumn() {
@@ -2810,7 +2830,7 @@
 		const name = state.name.trim();
 		const schema = state.schema.trim();
 		const ownLabel = name ? (schema ? `${schema}.${name}` : name) : '';
-		return state.columns.find((c) => c.fk && c.fkTable.trim() !== '' && c.fkTable.trim() !== ownLabel);
+		return state.columns.find((c) => c.fk && !fkDeferredOf(c) && c.fkTable.trim() !== '' && c.fkTable.trim() !== ownLabel);
 	}
 
 	/**
@@ -3033,6 +3053,7 @@
 				column.fkColumn = '';
 				delete column.fkConditions;
 				delete column.fkAdditionalRecords;
+				delete column.fkDeferred;
 				postEdit();
 				genCell.rebuild();
 				refreshKeyMarks();
@@ -3707,6 +3728,7 @@
 				// The conditions named columns of the table that is no longer referenced.
 				delete column.fkConditions;
 				delete column.fkAdditionalRecords;
+				delete column.fkDeferred;
 				postEdit();
 				if (closeFkPicker) {
 					closeFkPicker(true);
@@ -3748,6 +3770,13 @@
 				dialog.appendChild(depthField);
 			}
 
+			// Filled in afterwards: for two tables that reference each other.
+			// A hierarchy has no use for it — there the box only shows while
+			// the flag is set (a file edited by hand), so that it can be removed.
+			if (current !== ownTableLabel() || fkDeferredOf(column)) {
+				dialog.appendChild(renderFkDeferred(column, onChanged));
+			}
+
 			// Which records of the referenced table can be pointed at.
 			dialog.appendChild(renderFkConditions(column, onChanged));
 		}
@@ -3779,6 +3808,10 @@
 				// The conditions name columns of the table referenced so far.
 				delete column.fkConditions;
 				delete column.fkAdditionalRecords;
+			}
+			if (label === ownTableLabel()) {
+				// A hierarchy is generated within its own table: nothing to wait for.
+				delete column.fkDeferred;
 			}
 			column.fkTable = label;
 			column.fkColumn = columnName;
@@ -3991,6 +4024,54 @@
 		};
 
 		search.input.focus();
+	}
+
+	/**
+	 * The "fill in afterwards" box of a foreign key inside its picker (see
+	 * Column.fkDeferred in src/table/model.ts): ticked, the foreign key gets its
+	 * values only once the referenced table exists and no longer decides the
+	 * number of records — so the rows that depend on which foreign key does
+	 * (the "empty %" fields) are refreshed along with the row itself.
+	 * @param {Column} column
+	 * @param {() => void} onChanged Refreshes the row of the grid (display text + warning).
+	 */
+	function renderFkDeferred(column, onChanged) {
+		const field = el('div', { className: 'field fk-deferred' });
+		const wrap = el('label', { className: 'checkbox-field' });
+		// Only as wide as its text, so that a click next to it does not tick the box.
+		wrap.style.alignSelf = 'flex-start';
+		const checkbox = /** @type {HTMLInputElement} */ (el('input'));
+		checkbox.type = 'checkbox';
+		checkbox.id = 'fk-deferred';
+		checkbox.checked = fkDeferredOf(column);
+		wrap.appendChild(checkbox);
+		wrap.appendChild(el('span', { text: strings.fkDeferredLabel }));
+		field.appendChild(wrap);
+		const hint = el('p', { className: 'hint' });
+		// Directly below the box it explains, as the hints of the conditions are.
+		hint.style.margin = '0';
+		hint.id = 'fk-deferred-hint';
+		checkbox.setAttribute('aria-describedby', hint.id);
+		field.appendChild(hint);
+		const showProblem = () => {
+			// On a hierarchy the box is only there to be unticked — said in place of the hint.
+			const misplaced = isSelfReference(column) && fkDeferredOf(column);
+			hint.textContent = misplaced ? strings.fkDeferredSelfError : strings.fkDeferredHint;
+			updateFieldError(checkbox, strings.fkDeferredSelfError, misplaced);
+		};
+		checkbox.addEventListener('change', () => {
+			if (checkbox.checked) {
+				column.fkDeferred = true;
+			} else {
+				delete column.fkDeferred;
+			}
+			postEdit();
+			showProblem();
+			onChanged();
+			refreshKeyMarks();
+		});
+		showProblem();
+		return field;
 	}
 
 	/**

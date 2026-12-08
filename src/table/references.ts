@@ -5,7 +5,7 @@
  * in a project and of the preview's table set. Deliberately vscode-free.
  */
 
-import { Table, embeddedTables, logicalTableName } from './model';
+import { Column, Table, embeddedTables, fkConditionsOf, fkDeferredOf, logicalTableName } from './model';
 import { isCustomFormat } from '../filegen/model';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { ownForeignKeysOf, referenceContext } from '../generator/types';
@@ -19,14 +19,68 @@ interface TableSource {
 }
 
 /**
+ * Names of the columns of a table that a run generates only once the tables
+ * they read exist — AFTER the table itself: the foreign keys marked as filled
+ * in afterwards (see Column.fkDeferred) and every column that reads one of
+ * them. What these columns reference does not have to be generated first, so
+ * it is no part of the generation order and closes no circle. The counterpart
+ * of Runner.late_columns in python/generate.py.
+ */
+export function lateColumnNames(table: Table, ownLabel: string, byId: Map<string, GeneratorBase>): Set<string> {
+	const late = new Set<string>();
+	for (const column of table.columns) {
+		const fkTable = column.fkTable.trim();
+		if (fkDeferredOf(column) && fkTable !== '' && fkTable !== ownLabel) {
+			late.add(column.name.trim());
+		}
+	}
+	if (late.size === 0) {
+		return late;
+	}
+	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
+	const ownForeignKeys = ownForeignKeysOf(table.columns);
+	/** The columns of its own table a column reads (see Runner.own_dependencies). */
+	const reads = (column: Column): string[] => {
+		const names: string[] = [];
+		if (column.generator?.id.trim()) {
+			const generator = byId.get(column.generator.id);
+			if (generator) {
+				names.push(...generator.requiredRefs(column.generator, referenceContext(column, ownColumns, ownForeignKeys)).ownColumns);
+			}
+		}
+		if (column.fk && column.fkTable.trim() === ownLabel) {
+			// A reference to the table itself reads its key and the columns of its conditions.
+			names.push(column.fkColumn.trim(), ...fkConditionsOf(column).map((condition) => condition.column.trim()));
+		}
+		return names;
+	};
+	for (let grown = true; grown; ) {
+		grown = false;
+		for (const column of table.columns) {
+			const name = column.name.trim();
+			if (name && !late.has(name) && reads(column).some((read) => late.has(read.trim()))) {
+				late.add(name);
+				grown = true;
+			}
+		}
+	}
+	return late;
+}
+
+/**
  * The table labels referenced by a table (self-references excluded): taken from
  * FK columns and from the `table` references of the configured generators.
  * Shared building block of buildTableRefEdges and buildRequiredEdges.
+ *
+ * @param skip Names of columns whose references do not count (see lateColumnNames).
  */
-function collectRefLabels(table: Table, ownLabel: string, byId: Map<string, GeneratorBase>): Set<string> {
+function collectRefLabels(table: Table, ownLabel: string, byId: Map<string, GeneratorBase>, skip?: ReadonlySet<string>): Set<string> {
 	const ownColumns = table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0);
 	const targets = new Set<string>();
 	for (const column of table.columns) {
+		if (skip?.has(column.name.trim())) {
+			continue;
+		}
 		if (column.fk) {
 			const fkTable = column.fkTable.trim();
 			if (fkTable && fkTable !== ownLabel) {
@@ -77,8 +131,9 @@ export function nestedTableLabels(table: Table): string[] {
  * Reference edges between the workspace's tables (logical identity →
  * referenced identities), derived from FK columns and the `table` references of
  * the configured generators. Self-references are skipped (FK validation already
- * reports those). Basis of the cycle detection (findTableCycle in
- * table/validation.ts).
+ * reports those), and so is what only the late columns of a table read (see
+ * lateColumnNames): these are the edges that decide the order of generation.
+ * Basis of the cycle detection (findTableCycle in table/validation.ts).
  */
 export function buildTableRefEdges(entries: TableSource[], generators: GeneratorBase[]): Map<string, string[]> {
 	const byId = generatorsById(generators);
@@ -88,7 +143,7 @@ export function buildTableRefEdges(entries: TableSource[], generators: Generator
 			continue;
 		}
 		const ownLabel = (logicalTableName(entry.table) || entry.relativePath);
-		const targets = collectRefLabels(entry.table, ownLabel, byId);
+		const targets = collectRefLabels(entry.table, ownLabel, byId, lateColumnNames(entry.table, ownLabel, byId));
 		if (targets.size > 0 && !edges.has(ownLabel)) {
 			edges.set(ownLabel, [...targets]);
 		}

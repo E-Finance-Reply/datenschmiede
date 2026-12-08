@@ -77,6 +77,8 @@ export interface WebviewStrings {
 	fkPickerClear: string;
 	/** Display text of the foreign key generator; `{0}` = table, `{1}` = column. */
 	fkGeneratorDisplay: string;
+	/** The same for a foreign key that is filled in afterwards (see Column.fkDeferred): a dashed arrow. */
+	fkGeneratorDisplayDeferred: string;
 	fkGeneratorUnset: string;
 	fkTableRequiredError: string;
 	fkTableNotFoundError: string;
@@ -89,6 +91,11 @@ export interface WebviewStrings {
 	fkMaxDepthPlaceholder: string;
 	fkMaxDepthHint: string;
 	fkMaxDepthError: string;
+	/** Checkbox of the picker for a foreign key to another table: filled in once that table exists (see Column.fkDeferred). */
+	fkDeferredLabel: string;
+	fkDeferredHint: string;
+	/** The flag on a foreign key to the own table — only a file edited by hand can carry it. */
+	fkDeferredSelfError: string;
 	fkColumnRequiredError: string;
 	fkColumnNotFoundError: string;
 	/** Conditions of a foreign key, edited in the picker once a reference is set. */
@@ -419,6 +426,7 @@ const en: WebviewStrings = {
 	fkPickerCurrent: 'Currently referenced',
 	fkPickerClear: 'Remove reference',
 	fkGeneratorDisplay: 'Foreign key → {0}.{1}',
+	fkGeneratorDisplayDeferred: 'Foreign key ⇢ {0}.{1}',
 	fkGeneratorUnset: 'Foreign key → not set',
 	fkTableRequiredError: 'Select a referenced table.',
 	fkTableNotFoundError: 'This table was not found. It may have been deleted, renamed, or moved.',
@@ -429,6 +437,10 @@ const en: WebviewStrings = {
 	fkMaxDepthHint:
 		'This column points at the table itself: a hierarchy. Every record refers to an earlier one; the first record, and the share this column leaves empty, have none above them. A number limits the levels (1 = no record has a parent).',
 	fkMaxDepthError: 'The maximum depth must be a whole number from 1.',
+	fkDeferredLabel: 'Fill in afterwards',
+	fkDeferredHint:
+		'For two tables that reference each other: this foreign key gets its values only once the referenced table exists. It does not decide the number of records.',
+	fkDeferredSelfError: 'A reference to the table itself cannot be filled in afterwards — untick "Fill in afterwards".',
 	fkColumnRequiredError: 'Select a referenced column.',
 	fkColumnNotFoundError: 'This column was not found in the referenced table.',
 	fkConditionsLabel: 'Conditions',
@@ -735,6 +747,7 @@ const de: WebviewStrings = {
 	fkPickerCurrent: 'Aktuell referenziert',
 	fkPickerClear: 'Referenz entfernen',
 	fkGeneratorDisplay: 'Fremdschlüssel → {0}.{1}',
+	fkGeneratorDisplayDeferred: 'Fremdschlüssel ⇢ {0}.{1}',
 	fkGeneratorUnset: 'Fremdschlüssel → nicht gesetzt',
 	fkTableRequiredError: 'Tabelle auswählen.',
 	fkTableNotFoundError: 'Diese Tabelle wurde nicht gefunden. Sie wurde möglicherweise gelöscht, umbenannt oder verschoben.',
@@ -745,6 +758,10 @@ const de: WebviewStrings = {
 	fkMaxDepthHint:
 		'Diese Spalte zeigt auf die Tabelle selbst: eine Hierarchie. Jeder Datensatz verweist auf einen früheren; der erste Datensatz und der Anteil, den diese Spalte leer lässt, haben niemanden über sich. Eine Zahl begrenzt die Ebenen (1 = kein Datensatz hat einen Elternsatz).',
 	fkMaxDepthError: 'Die maximale Tiefe muss eine ganze Zahl ab 1 sein.',
+	fkDeferredLabel: 'Nachträglich füllen',
+	fkDeferredHint:
+		'Für zwei Tabellen, die sich gegenseitig referenzieren: dieser Fremdschlüssel erhält seine Werte erst, wenn die referenzierte Tabelle erzeugt ist. Er bestimmt nicht die Anzahl der Datensätze.',
+	fkDeferredSelfError: 'Ein Verweis auf die Tabelle selbst lässt sich nicht nachträglich füllen — entferne den Haken bei „Nachträglich füllen“.',
 	fkColumnRequiredError: 'Spalte auswählen.',
 	fkColumnNotFoundError: 'Diese Spalte wurde in der referenzierten Tabelle nicht gefunden.',
 	fkConditionsLabel: 'Bedingungen',

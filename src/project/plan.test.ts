@@ -321,3 +321,104 @@ test('the export sample builds a plan that names its file generator', async () =
 	assert.ok(plan.file_generators.length > 0);
 	assert.ok(plan.tables.some((item) => item.output.format.startsWith('custom:')));
 });
+
+// Foreign keys that are filled in afterwards, and chains of linked records.
+
+const CARD_HOLDERS = table('holders', [
+	column('id', { pk: true, type: 'integer' }),
+	column('segment'),
+	column('main_card', { fk: true, fkTable: 'shop.cards', fkColumn: 'no', fkDeferred: true, generator: { id: 'foreign-key', params: {} } }),
+]);
+const CARDS = table('cards', [
+	column('no', { pk: true, type: 'integer' }),
+	column('holder', { fk: true, fkTable: 'shop.holders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
+	column('kind'),
+]);
+const MUTUAL = { 'holders.td': CARD_HOLDERS, 'cards.td': CARDS };
+const MUTUAL_COUNTS = [{ path: 'holders.td', records: '50' }, { path: 'cards.td', records: '1..2' }];
+
+test('a foreign key that is filled in afterwards does not decide the records of its table', () => {
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS), sources(MUTUAL)));
+	const [holders, cards] = plan.tables;
+	// The holders are a table of their own count although they point at the cards...
+	assert.equal(holders.records, 50);
+	assert.equal(holders.driving_fk, null);
+	assert.deepEqual(holders.columns.map((c) => c.fk_deferred), [false, false, true]);
+	// ...and the cards hang on the holders.
+	assert.deepEqual(cards.records, { min: 1, max: 2 });
+	assert.equal(cards.driving_fk_column, 'holder');
+	assert.deepEqual(cards.columns.map((c) => c.fk_deferred), [false, false, false]);
+});
+
+test('the mark of a column that is no foreign key does not count', () => {
+	const former = table('holders', [column('id', { pk: true, type: 'integer' }), column('main_card', { fkTable: 'shop.cards', fkColumn: 'no', fkDeferred: true })]);
+	const plan = planOf(buildPlan('/work', project([{ path: 'holders.td', records: '5' }]), sources({ 'holders.td': former })));
+	assert.deepEqual(plan.tables[0].columns.map((c) => c.fk_deferred), [false, false]);
+});
+
+const BACK_AND_FORTH = {
+	name: 'Back and forth',
+	records: '4',
+	steps: [
+		{ table: 'shop.holders', conditions: [{ column: 'segment', operator: '=', value: ' vip ' }] },
+		{ table: 'shop.cards', link: { table: 'shop.holders', column: 'main_card' }, conditions: [{ column: 'kind', operator: '=', value: 'gold' }] },
+		{ table: 'shop.holders', link: { table: 'shop.cards', column: 'holder' }, conditions: [] },
+	],
+};
+
+test('every step of a chain reaches the table it belongs to, with what joins it to the steps next to it', () => {
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL)));
+	const [holders, cards] = plan.tables;
+	assert.deepEqual(holders.additional_records, [
+		{
+			count: 4,
+			conditions: [{ column: 'segment', operator: '=', value: 'vip' }],
+			table: '',
+			column: '',
+			id: 'chain:0:0',
+			chain: 'Back and forth',
+			step: 1,
+			links: [{ column: 'main_card', table: 'shop.cards', group: 'chain:0:1' }],
+			keep: [],
+			claim: null,
+		},
+		{ count: 4, conditions: [], table: '', column: '', id: 'chain:0:2', chain: 'Back and forth', step: 3, links: [], keep: ['id'], claim: null },
+	]);
+	assert.deepEqual(cards.additional_records, [
+		{
+			count: 4,
+			conditions: [{ column: 'kind', operator: '=', value: 'gold' }],
+			table: '',
+			column: '',
+			id: 'chain:0:1',
+			chain: 'Back and forth',
+			step: 2,
+			links: [{ column: 'holder', table: 'shop.holders', group: 'chain:0:2' }],
+			keep: ['no'],
+			// Joined through the foreign key that decides the cards: one of the cards its holder gets anyway.
+			claim: 'holder',
+		},
+	]);
+	assert.equal(planTableSummary(holders), 'shop.holders: 50 records, plus 4 for chain "Back and forth", plus 4 for chain "Back and forth"');
+	assert.equal(planTableSummary(cards), 'shop.cards: 1..2 per shop.holders');
+});
+
+test('a chain scales with the plan like a fixed count, every step alike', () => {
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL)));
+	const counts = (scaled: Plan) => scaled.tables.flatMap((t) => t.additional_records.map((group) => group.count));
+	assert.deepEqual(counts(scalePlan(plan, 10)), [40, 40, 40]);
+	assert.deepEqual(counts(scalePlan(plan, 0.1)), [1, 1, 1]);
+});
+
+test('a chain that cannot be created stops the plan with the message of the Problems view', () => {
+	const broken = { name: 'Broken', records: 'many', steps: [{ table: 'shop.holders', conditions: [] }, { table: 'shop.nowhere', conditions: [] }] };
+	assert.deepEqual(errorsOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [broken] }), sources(MUTUAL))), [
+		'Chain "Broken": "many" is not a number of chains — use a whole number from 1 on.',
+		'Chain "Broken", step 2: table "shop.nowhere" was not found. It may have been deleted, renamed, or moved.',
+	]);
+});
+
+test('a project without chains hands the runner none', () => {
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS), sources(MUTUAL)));
+	assert.deepEqual(plan.tables.map((t) => t.additional_records), [[], []]);
+});

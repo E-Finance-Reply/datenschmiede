@@ -56,6 +56,7 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			lookups: files(snapshot.lookups),
 			generators: files(snapshot.generators),
 			fileGenerators: files(snapshot.fileGenerators),
+			projects: files(snapshot.projects),
 			generatorList: toGeneratorList(snapshot.generators),
 		},
 		projects: files(snapshot.projects),
@@ -83,7 +84,13 @@ export function replaceLines(edit: vscode.WorkspaceEdit, uri: vscode.Uri, change
 export async function applyRenamePlan(plan: RenamePlan, workspace: IndexedWorkspace): Promise<boolean> {
 	const edit = new vscode.WorkspaceEdit();
 	const texts = new Map<string, string>();
-	for (const file of [...workspace.workspace.tables, ...workspace.workspace.lookups, ...workspace.workspace.generators, ...workspace.workspace.fileGenerators]) {
+	for (const file of [
+		...workspace.workspace.tables,
+		...workspace.workspace.lookups,
+		...workspace.workspace.generators,
+		...workspace.workspace.fileGenerators,
+		...workspace.projects,
+	]) {
 		texts.set(file.path, file.text);
 	}
 	const changed: vscode.Uri[] = [];

@@ -155,3 +155,37 @@ test('a table that refers to itself gets an edge to itself, and stays a table of
 		{ fromTable: 'hr.staff', fromColumn: 'team', toTable: 'hr.teams', toColumn: 'id', cardinality: '1..5' },
 	]);
 });
+
+test('a foreign key that is filled in afterwards is marked on its edge and never carries the cardinality', () => {
+	const kunden = table('bank', 'kunden', [
+		column('id', { pk: true }),
+		column('hauptkonto', { fk: true, fkTable: 'bank.konten', fkColumn: 'id', fkDeferred: true }),
+		column('berater', { fk: true, fkTable: 'bank.berater', fkColumn: 'id' }),
+	]);
+	const konten = table('bank', 'konten', [column('id', { pk: true }), column('inhaber', { fk: true, fkTable: 'bank.kunden', fkColumn: 'id' })]);
+	const berater = table('bank', 'berater', [column('id', { pk: true })]);
+	const project = createEmptyProject('demo');
+	project.tables = [{ path: 'kunden.td' }, { path: 'konten.td' }, { path: 'berater.td' }];
+	const diagram = buildProjectDiagram(
+		project,
+		[
+			{ relativePath: 'kunden.td', table: kunden },
+			{ relativePath: 'konten.td', table: konten },
+			{ relativePath: 'berater.td', table: berater },
+		],
+		[
+			{ path: 'kunden.td', records: '3', secondary: true, referencedTable: 'bank.berater' },
+			{ path: 'konten.td', records: '1..2', secondary: true, referencedTable: 'bank.kunden' },
+			{ path: 'berater.td', records: '5', secondary: false },
+		],
+	);
+	assert.deepEqual(
+		diagram.edges.map((edge) => [edge.fromColumn, edge.toTable, edge.deferred ?? false, edge.cardinality ?? '']),
+		[
+			// The deferred one comes first in the table, yet the second one decides the record count.
+			['hauptkonto', 'bank.konten', true, ''],
+			['berater', 'bank.berater', false, '3'],
+			['inhaber', 'bank.kunden', false, '1..2'],
+		],
+	);
+});

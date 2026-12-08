@@ -358,3 +358,48 @@ test('without conditions there is nothing for additional records to meet: the nu
 	const former = column({ name: 'customer', fkConditions: [{ column: 'status', operator: '=', value: 'x' }], fkAdditionalRecords: '25' });
 	assert.ok(!serializeTable(tableWith([former])).includes('fk_additional_records'));
 });
+
+// A foreign key that is filled in afterwards (two tables that reference each other): one line below fk_column.
+
+test('a foreign key that is filled in afterwards says so right after its column, and is read back', () => {
+	const text = serializeTable(tableWith([foreignKey({ fkDeferred: true })]));
+	assert.ok(text.includes('fk_table = "shop.customers"\nfk_column = "id"\nfk_deferred = true\ndescription = ""\n'), text);
+	const read = parseTableText(text);
+	assert.equal(read.columns[0].fkDeferred, true);
+	assert.equal(serializeTable(read), text);
+});
+
+test('the line about filling in afterwards comes before the conditions and what follows them', () => {
+	const fkConditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
+	const text = serializeTable(tableWith([foreignKey({ fkDeferred: true, fkConditions, fkAdditionalRecords: '25' })]));
+	assert.ok(
+		text.includes(
+			'fk_column = "id"\nfk_deferred = true\nfk_conditions = [\n\t{ column = "status", operator = "=", value = "aktiv" },\n]\nfk_additional_records = 25\n',
+		),
+		text,
+	);
+	const read = parseTableText(text);
+	assert.equal(read.columns[0].fkDeferred, true);
+	assert.deepEqual(read.columns[0].fkConditions, fkConditions);
+	assert.equal(serializeTable(read), text);
+});
+
+test('a foreign key that is not filled in afterwards is written as before', () => {
+	const plain = serializeTable(tableWith([foreignKey()]));
+	assert.ok(!plain.includes('fk_deferred'));
+	assert.equal(serializeTable(tableWith([foreignKey({ fkDeferred: false })])), plain);
+	assert.equal(parseTableText(plain).columns[0].fkDeferred, undefined);
+	// Only `true` switches it on: anything else written by hand does not.
+	for (const written of ['false', '"true"', '1']) {
+		const edited = plain.replace('fk_column = "id"\n', `fk_column = "id"\nfk_deferred = ${written}\n`);
+		assert.ok(edited.includes(`fk_deferred = ${written}\n`), written);
+		assert.equal(parseTableText(edited).columns[0].fkDeferred, undefined, written);
+		assert.equal(serializeTable(parseTableText(edited)), plain, written);
+	}
+});
+
+test('left on a column that is no foreign key, the mark is not written', () => {
+	const former = column({ name: 'customer', fkDeferred: true });
+	assert.ok(!serializeTable(tableWith([former])).includes('fk_deferred'));
+	assert.equal(serializeTable(tableWith([former])), serializeTable(tableWith([column({ name: 'customer' })])));
+});

@@ -77,3 +77,24 @@ test('a number that is none, or records nobody can create, add nothing to the es
 	// Without conditions the number does not count: every customer has orders.
 	assert.deepEqual(estimates(asking('10', [])), [[100, 100], [200, 500]]);
 });
+
+// Chains of linked records (see Chain in project/model.ts) add one record per step.
+
+test('a chain adds its records to the tables of its steps, and none where a step takes a record its parent gets anyway', () => {
+	const project = createEmptyProject('Shop');
+	project.tables = [{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '0..2' }];
+	const chain = (steps: { table: string; link?: { table: string; column: string } }[]) => ({ name: 'c', records: '7', steps: steps.map((step) => ({ ...step, conditions: [] })) });
+	const estimatesWith = (chains: ReturnType<typeof chain>[], orderItem = orders()) =>
+		buildOutputFiles({ ...project, chains }, [CUSTOMERS, orderItem]).map((row) => [row.estimatedMin, row.estimatedMax]);
+
+	assert.deepEqual(estimatesWith([]), [[100, 100], [0, 200]]);
+	// Customers only: seven more of them, each with the orders any customer gets.
+	assert.deepEqual(estimatesWith([chain([{ table: 'shop.customers' }])]), [[107, 107], [0, 214]]);
+	// Customer and order: the order is one of that customer's — there for certain, but not on top.
+	const pair = chain([{ table: 'shop.customers' }, { table: 'shop.orders', link: { table: 'shop.orders', column: 'customer' } }]);
+	assert.deepEqual(estimatesWith([pair]), [[107, 107], [7, 214]]);
+	// With conditions on that foreign key only the customers of the chain are certain to have orders.
+	assert.deepEqual(estimatesWith([pair], orders([{ column: 'status', operator: '=', value: 'active' }])), [[107, 107], [7, 214]]);
+	// A chain with a problem creates nothing.
+	assert.deepEqual(estimatesWith([{ ...pair, records: 'x' }]), [[100, 100], [0, 200]]);
+});

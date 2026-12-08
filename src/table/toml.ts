@@ -34,6 +34,7 @@ import {
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
 	fkAdditionalRecordsOf,
+	fkDeferredOf,
 	fkConditionsOf,
 	parseNullPercent,
 } from './model';
@@ -83,6 +84,9 @@ function toColumn(raw: unknown): Column {
 	if (additional !== '') {
 		column.fkAdditionalRecords = additional;
 	}
+	if (c.fk_deferred === true) {
+		column.fkDeferred = true;
+	}
 	// The generator part is parsed by the generator layer itself (see
 	// generator/configToml.ts).
 	const generator = parseGeneratorConfig(c);
@@ -97,7 +101,7 @@ function toColumn(raw: unknown): Column {
  * condition. A comparison that is left out is `=`; one nobody knows is kept
  * for validation to report. An entry that is no table is dropped.
  */
-function toFkConditions(raw: unknown): FkCondition[] {
+export function toFkConditions(raw: unknown): FkCondition[] {
 	if (!Array.isArray(raw)) {
 		return [];
 	}
@@ -111,6 +115,17 @@ function toFkConditions(raw: unknown): FkCondition[] {
 				value: toConditionValue(condition.value),
 			};
 		});
+}
+
+/**
+ * One condition as a line of the array it is written in (`fk_conditions` of a
+ * column, `conditions` of a chain step in a project): an inline table, which
+ * has to stay on its line — hence JSON.stringify for the strings (TOML's
+ * escapes are JSON's) rather than tomlString, which would spread a value with
+ * a line break over several lines.
+ */
+export function fkConditionLine(condition: FkCondition): string {
+	return `\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`;
 }
 
 /**
@@ -404,19 +419,17 @@ export function serializeTable(table: Table): string {
 			// foreign key — keeps the file clean otherwise.
 			lines.push(`fk_table = ${tomlString(column.fkTable)}`);
 			lines.push(`fk_column = ${tomlString(column.fkColumn)}`);
+			if (fkDeferredOf(column)) {
+				// Only written when set — filled in once the referenced table exists
+				// (see Column.fkDeferred in the model).
+				lines.push('fk_deferred = true');
+			}
 			const conditions = fkConditionsOf(column);
 			if (conditions.length > 0) {
 				// Only written when there are any — one condition per line, so
-				// that changing one shows as one line of a diff. An inline table
-				// has to stay on its line, hence JSON.stringify for the strings
-				// (TOML's escapes are JSON's) rather than tomlString, which would
-				// spread a value with a line break over several lines.
+				// that changing one shows as one line of a diff (see fkConditionLine).
 				lines.push('fk_conditions = [');
-				for (const condition of conditions) {
-					lines.push(
-						`\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`,
-					);
-				}
+				lines.push(...conditions.map(fkConditionLine));
 				lines.push(']');
 				// How many records that meet them a run adds to the referenced
 				// table — a bare number where it is one, otherwise as typed, so

@@ -16,12 +16,14 @@
  */
 
 import { generatorsById } from '../generator/base';
-import { parseProjectText } from '../project/toml';
+import { chainTitle } from '../project/chains';
+import { chainsOf } from '../project/model';
+import { findChainLineInfo, parseProjectText } from '../project/toml';
 import { logicalTableName } from '../table/model';
 import { tomlString } from '../tomlUtil';
 import { findColumnLineInfo, findOutputLine, parseTableText } from '../table/toml';
 import { RefFile, RefWorkspace } from './rename';
-import { RefSymbol, SiteField, referenceSites, sameSymbol } from './sites';
+import { ChainSite, RefSymbol, SiteField, chainSites, referenceSites, sameSymbol } from './sites';
 
 export interface Usage {
 	/** File the usage is in. */
@@ -30,8 +32,8 @@ export interface Usage {
 	owner: string;
 	/** Column of the table the usage belongs to; empty for the table itself and for code. */
 	column: string;
-	/** What kind of place it is: a field of refs/sites.ts, a line of code, or an entry of a project. */
-	field: SiteField | 'mention' | 'project';
+	/** What kind of place it is: a field of refs/sites.ts, a line of code, an entry of a project, or a place in one of its chains. */
+	field: SiteField | 'mention' | 'project' | ChainSite['field'];
 	/** What tells places of one kind apart: a parameter name, the path of a structure node. */
 	detail: string;
 	/** 0-based line of the place in the file, as close as a scan of the text gets. */
@@ -92,6 +94,31 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 				field: site.field,
 				detail: site.detail,
 				line: site.columnIndex >= 0 ? (position?.nameLine ?? position?.columnsLine ?? 0) : site.field === 'driving_lookup' ? 0 : outputLine,
+			});
+		}
+	}
+
+	// The chains of the projects: owner is the project, detail the chain and its step.
+	for (const file of workspace.projects ?? []) {
+		let project;
+		try {
+			project = parseProjectText(file.text);
+		} catch {
+			continue;
+		}
+		const chainLines = findChainLineInfo(file.text);
+		for (const site of chainSites(project)) {
+			if (!sameSymbol(site.symbol, symbol)) {
+				continue;
+			}
+			const info = chainLines[site.chain];
+			usages.push({
+				path: file.path,
+				owner: project.name.trim() || file.path,
+				column: '',
+				field: site.field,
+				detail: `${chainTitle(chainsOf(project)[site.chain], site.chain)} · ${site.step + 1}`,
+				line: info?.stepLines[site.step] ?? info?.chainLine ?? 0,
 			});
 		}
 	}

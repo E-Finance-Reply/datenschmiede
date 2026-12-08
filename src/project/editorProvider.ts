@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { LookupEntry } from '../lookup/repository';
 import { Project, ProjectTable, PythonLink } from './model';
+import { buildChainProblems, buildChainTableOptions } from './chainsView';
 import { buildProjectDiagram } from './diagram';
 import { buildOutputFiles } from './outputFiles';
 import { buildPickerTree } from './pickerTree';
@@ -555,8 +556,9 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 
 	/**
 	 * What is derived here for a project webview: the tree of the tables tab,
-	 * the file list of the overview and the diagram, with the time of the last
-	 * run. Built in one place for every message that carries it — the webview
+	 * the file list of the overview, the diagram, and for the chains tab the
+	 * tables to choose from with the problems of the chains — with the time of
+	 * the last run. Built in one place for every message that carries it — the webview
 	 * tells a state it has already drawn from a new one by comparing them (see
 	 * hostViewKey in media/project.js), which only works if the same document
 	 * and the same workspace always give the same payload.
@@ -570,6 +572,11 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			pickerTree,
 			outputFiles,
 			diagram,
+			// The chains tab: what a step can name, and what is wrong with the
+			// chains as they stand — checked here, so the form holds no copy of
+			// the rules (see project/chainsView.ts).
+			chainTables: buildChainTableOptions(project, this.cachedEntries),
+			chainProblems: buildChainProblems(project, this.cachedEntries),
 			lastRunAt: lastRun?.finishedAt,
 			// What the last run generated from — the form offers to take both over,
 			// which repeats exactly that run.

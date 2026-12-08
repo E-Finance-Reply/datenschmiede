@@ -10,7 +10,8 @@ import { fkConditionText } from '../../table/model';
  * run creates more in the referenced table where the column asks for that
  * (fk_additional_records). A table's *driving* FK column additionally
  * determines, together with the project's cardinality, how many records are
- * created per referenced record (see python/generate.py).
+ * created per referenced record (see python/generate.py) — which a foreign key
+ * that is filled in afterwards (fk_deferred) never is.
  *
  * It is assigned automatically when the FK checkbox is ticked and is selectable
  * on FK columns only (see media/table.js).
@@ -31,7 +32,9 @@ class ForeignKeyGenerator extends GeneratorBase {
 		const conditions = (ctx.fkConditions ?? []).map(fkConditionText);
 		// "+25": the records that meet the conditions and are created on top.
 		const additional = conditions.length > 0 && (ctx.fkAdditionalRecords ?? '').trim() !== '' ? `; +${(ctx.fkAdditionalRecords ?? '').trim()}` : '';
-		return `FK → ${table || '?'}.${column || '?'}${conditions.length > 0 ? ` (${conditions.join(', ')}${additional})` : ''}`;
+		// A dashed arrow for a foreign key that is filled in afterwards (see Column.fkDeferred).
+		const arrow = ctx.fkDeferred === true ? '⇢' : '→';
+		return `FK ${arrow} ${table || '?'}.${column || '?'}${conditions.length > 0 ? ` (${conditions.join(', ')}${additional})` : ''}`;
 	}
 
 	public override validate(_config: GeneratorConfig, _ctx: GeneratorContext): GeneratorIssue[] {

@@ -10,7 +10,7 @@
  * vscode-free checks.
  */
 
-import { COLUMN_TYPES, FkCondition, fkAdditionalRecordsOf, fkConditionsOf } from '../table/model';
+import { COLUMN_TYPES, FkCondition, fkAdditionalRecordsOf, fkConditionsOf, fkDeferredOf } from '../table/model';
 
 /**
  * Data types of a generator parameter: the same as for columns in the table
@@ -105,6 +105,8 @@ export interface GeneratorContext {
 	fkConditions?: FkCondition[];
 	/** How many records that meet the conditions the foreign key adds to the referenced table (see Column.fkAdditionalRecords), as typed; empty or absent for none. */
 	fkAdditionalRecords?: string;
+	/** `true` for a foreign key that is filled in afterwards (see Column.fkDeferred); absent otherwise, and where a caller does not say. */
+	fkDeferred?: boolean;
 	/**
 	 * The foreign key columns of the own table with the table each points at
 	 * (column name -> `fk_table`). A `column` parameter that follows an
@@ -135,7 +137,7 @@ export function ownForeignKeysOf(columns: { name: string; fk: boolean; fkTable: 
  * column itself and its neighbours matter for that, not the workspace lists.
  */
 export function referenceContext(
-	column: { name: string; fk?: boolean; fkTable: string; fkColumn: string; fkConditions?: FkCondition[]; fkAdditionalRecords?: string },
+	column: { name: string; fk?: boolean; fkTable: string; fkColumn: string; fkConditions?: FkCondition[]; fkAdditionalRecords?: string; fkDeferred?: boolean },
 	ownColumns: string[],
 	ownForeignKeys: Record<string, string> = {},
 ): GeneratorContext {
@@ -146,6 +148,8 @@ export function referenceContext(
 		fkColumn: column.fkColumn,
 		fkConditions: fkConditionsOf({ fk: column.fk === true, fkConditions: column.fkConditions }),
 		fkAdditionalRecords: fkAdditionalRecordsOf({ fk: column.fk === true, fkConditions: column.fkConditions, fkAdditionalRecords: column.fkAdditionalRecords }),
+		// Only carried where it is set, so that a context without it stays what it was.
+		...(fkDeferredOf({ fk: column.fk === true, fkDeferred: column.fkDeferred }) ? { fkDeferred: true } : {}),
 		ownForeignKeys,
 		tables: [],
 		lookups: [],

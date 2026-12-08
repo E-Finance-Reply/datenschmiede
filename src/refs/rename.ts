@@ -22,7 +22,8 @@ import { parseGeneratorText, serializeGenerator } from '../generator/toml';
 import { parseLookupText, serializeLookup } from '../lookup/csv';
 import { Table, logicalTableName } from '../table/model';
 import { parseTableText, serializeTable } from '../table/toml';
-import { RefSymbol, referenceSites, sameSymbol } from './sites';
+import { parseProjectText, serializeProject } from '../project/toml';
+import { RefSymbol, chainSites, referenceSites, sameSymbol } from './sites';
 
 /** What is renamed, and to what. */
 export type Rename =
@@ -46,6 +47,8 @@ export interface RefWorkspace {
 	lookups: RefFile[];
 	generators: RefFile[];
 	fileGenerators: RefFile[];
+	/** The projects: their chains name tables and columns (see chainSites in refs/sites.ts). Absent where a caller has none to give. */
+	projects?: RefFile[];
 	/** Every generator a column may use (built-in ones and the custom ones of the workspace) — they know where their parameters name things. */
 	generatorList: readonly GeneratorBase[];
 }
@@ -184,6 +187,22 @@ export function planRename(workspace: RefWorkspace, rename: Rename, includeDefin
 				return changed;
 			}),
 		);
+	}
+
+	// The chains of the projects name tables and columns, too.
+	if (rename.kind === 'table' || rename.kind === 'column') {
+		for (const file of workspace.projects ?? []) {
+			take(
+				file,
+				rewrite(file, rename, parseProjectText, serializeProject, (project) => {
+					const sites = chainSites(project).filter((site) => sameSymbol(site.symbol, symbol));
+					for (const site of sites) {
+						site.rename(reference);
+					}
+					return sites.length;
+				}),
+			);
+		}
 	}
 
 	if (includeDefinition && (rename.kind === 'lookup' || rename.kind === 'lookupColumn')) {

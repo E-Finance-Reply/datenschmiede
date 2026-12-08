@@ -1,3 +1,4 @@
+import { buildChainGroups } from './chains';
 import { Project } from './model';
 import type { RunResult } from './runResults';
 import { parseCardinality, parseCount } from '../table/cardinality';
@@ -135,6 +136,28 @@ export function buildOutputFiles(
 		}
 	}
 
+	// The chains of linked records add one record per step to the step's table
+	// (see buildChainGroups) — unless the step takes one of the records its
+	// parent gets anyway: that adds none, but makes sure the parent has it.
+	const chainGroups = buildChainGroups(project, entries);
+	const claimedByLabel = new Map<string, number>();
+	for (const group of chainGroups) {
+		const sums = group.claim === null ? additionalByLabel : claimedByLabel;
+		sums.set(group.table, (sums.get(group.table) ?? 0) + group.count);
+	}
+	/** The records of the referenced table that the chains make sure meet the conditions of a table's deciding foreign key. */
+	function chainParents(label: string): number {
+		const parents = new Map<string, number>();
+		for (const group of chainGroups) {
+			if (group.table === label && group.claim !== null) {
+				for (const link of group.links.filter((candidate) => candidate.column === group.claim)) {
+					parents.set(link.group, group.count);
+				}
+			}
+		}
+		return [...parents.values()].reduce((sum, count) => sum + count, 0);
+	}
+
 	/** First outgoing FK reference (the same rule as the run's driving FK column, see project/run.ts). */
 	function outgoingLabel(entry: TableItem): string | undefined {
 		if (!entry.table) {
@@ -167,7 +190,8 @@ export function buildOutputFiles(
 		const raw = (selected.records ?? '').trim();
 		const parentLabel = outgoingLabel(selected.entry);
 		// What foreign keys of the other selected tables add to this one (see
-		// Column.fkAdditionalRecords) comes on top of its own count.
+		// Column.fkAdditionalRecords) comes on top of its own count, and so do
+		// the records of the chains.
 		const added = additionalByLabel.get(label) ?? 0;
 		if (!parentLabel || !byLabel.has(parentLabel)) {
 			const count = parseCount(raw);
@@ -188,8 +212,10 @@ export function buildOutputFiles(
 		const drivingColumn = selected.entry.table ? outgoingFkColumn(selected.entry.table, label) : undefined;
 		const narrowed = drivingColumn !== undefined && fkConditionsOf(drivingColumn).length > 0;
 		// …at least the ones this very foreign key has created to meet them.
-		const certain = narrowed ? (drivingColumn ? additionalOf(drivingColumn, label) : 0) : parent.min;
-		return { min: certain * cardinality.min + added, max: parent.max * cardinality.max + added };
+		const certain = narrowed ? (drivingColumn ? additionalOf(drivingColumn, label) : 0) + chainParents(label) : parent.min;
+		// A record a chain takes is there even where its parent could go without one.
+		const claimed = claimedByLabel.get(label) ?? 0;
+		return { min: Math.max(certain * cardinality.min, claimed) + added, max: parent.max * cardinality.max + added };
 	}
 
 	return project.tables.map((table): OutputFileRow => {

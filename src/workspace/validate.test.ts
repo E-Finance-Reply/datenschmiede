@@ -182,3 +182,44 @@ test('the answers of the Python check land in the file and on the line they are 
 	assert.equal(validation.line + 1, lineOf(users, 'name = "code"'));
 	assert.equal(validation.message, 'Column "code": too long');
 });
+
+test('a circle is none once one of the two foreign keys is filled in afterwards', () => {
+	const fk = (table: string, fkDeferred = false) => column('other', { fk: true, fkTable: table, fkColumn: 'id', fkDeferred, generator: { id: 'foreign-key', params: {} } });
+	const items = workspace({
+		'a.td': tableText('a', [column('id', { pk: true }), fk('shop.b', true)]),
+		'b.td': tableText('b', [column('id', { pk: true }), fk('shop.a')]),
+	});
+	assert.deepEqual(report(items), {});
+});
+
+test('the circle says how to resolve it', () => {
+	const fk = (table: string) => column('other', { fk: true, fkTable: table, fkColumn: 'id', generator: { id: 'foreign-key', params: {} } });
+	const items = workspace({
+		'a.td': tableText('a', [column('id', { pk: true }), fk('shop.b')]),
+		'b.td': tableText('b', [column('id', { pk: true }), fk('shop.a')]),
+	});
+	assert.match(findingsOf(items, 'a.td')[0].message, /Circular reference between tables \(shop\.a → shop\.b → shop\.a\).*mark one of the two foreign keys as "Fill in afterwards"/);
+});
+
+test('the problems of a chain sit on the line of the chain or of the step', () => {
+	const orders = tableText('orders', [column('id', { pk: true }), column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } })]);
+	const project = serializeProject({
+		...createEmptyProject('Shop'),
+		tables: [{ path: 'customers.td', records: '10' }, { path: 'orders.td', records: '1..2' }],
+		chains: [
+			{ name: 'Fine', records: '5', steps: [{ table: 'shop.customers', conditions: [] }, { table: 'shop.orders', link: { table: 'shop.orders', column: 'customer' }, conditions: [] }] },
+			{ name: 'Broken', records: 'x', steps: [{ table: 'shop.customers', conditions: [{ column: 'nix', operator: '=', value: '1' }] }, { table: 'shop.orders', conditions: [] }] },
+		],
+	});
+	const items = workspace({ 'customers.td': CUSTOMERS, 'orders.td': orders, 'shop.tdproject': project });
+	const lines = project.split('\n');
+	const brokenLine = lines.findIndex((line, index) => line === '[[chains]]' && lines[index + 1] === 'name = "Broken"') + 1;
+	const stepLines = lines.map((line, index) => (line === '[[chains.steps]]' && index + 1 > brokenLine ? index + 1 : 0)).filter((line) => line > 0);
+	assert.deepEqual(report(items), {
+		'shop.tdproject': [`${brokenLine}: chain-records-invalid`, `${stepLines[0]}: chain-condition-column-not-found`, `${stepLines[1]}: chain-link-missing`],
+	});
+	assert.equal(
+		findingsOf(items, 'shop.tdproject')[1].message,
+		'Chain "Broken", step 1: a condition looks at column "nix", which table "shop.customers" does not have. It may have been renamed or removed.',
+	);
+});

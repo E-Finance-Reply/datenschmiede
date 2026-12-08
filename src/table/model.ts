@@ -95,6 +95,15 @@ export interface Column {
 	 * reference to another table (see fkAdditionalRecordsOf).
 	 */
 	fkAdditionalRecords?: string;
+	/**
+	 * Filled in afterwards: the foreign key gets its values only once the
+	 * referenced table exists, instead of that table having to be generated
+	 * first. This is what lets two tables reference each other — one of the two
+	 * foreign keys has to wait. Such a foreign key never decides the number of
+	 * records (see outgoingFkColumn), and a reference to the table itself has no
+	 * use for it. Only relevant while `fk` is true (see fkDeferredOf).
+	 */
+	fkDeferred?: boolean;
 	description: string;
 	/**
 	 * Hidden column: still visible everywhere in the extension (editor, FK
@@ -730,10 +739,22 @@ export function parseAdditionalRecords(raw: string): number | null {
 }
 
 /**
+ * `true` for a foreign key that is filled in afterwards (see Column.fkDeferred).
+ * The flag of a column that is no foreign key (any more) does not count.
+ */
+export function fkDeferredOf(column: { fk: boolean; fkDeferred?: boolean }): boolean {
+	return column.fk && column.fkDeferred === true;
+}
+
+/**
  * The first FK column that points at another table — the one whose cardinality
  * decides how many records the table gets (the same rule as the run's driving FK
- * column, see project/run.ts).
+ * column, see project/run.ts). A foreign key that is filled in afterwards is
+ * passed over: the table it points at does not exist yet when the records are
+ * counted.
  */
 export function outgoingFkColumn(table: Table, ownLabel: string): Column | undefined {
-	return table.columns.find((column) => column.fk && column.fkTable.trim() !== '' && column.fkTable.trim() !== ownLabel);
+	return table.columns.find(
+		(column) => column.fk && !fkDeferredOf(column) && column.fkTable.trim() !== '' && column.fkTable.trim() !== ownLabel,
+	);
 }

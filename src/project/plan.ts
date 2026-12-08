@@ -1,6 +1,7 @@
-import { Project, parseReferenceDate, parseSeed } from './model';
+import { ChainGroup, buildChainGroups, chainTitle, validateChains } from './chains';
+import { Project, chainsOf, parseReferenceDate, parseSeed } from './model';
 import { validateProjectSettings, validateRequiredTables } from './validation';
-import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
+import { formatChainIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import {
@@ -10,6 +11,7 @@ import {
 	createDefaultSqlOptions,
 	fkAdditionalRecordsOf,
 	fkConditionsOf,
+	fkDeferredOf,
 	outgoingFkColumn,
 	parseAdditionalRecords,
 	parseNullPercent,
@@ -49,6 +51,13 @@ export interface PlanColumn {
 	 * on is the list the referenced table carries: PlanTable.additional_records.
 	 */
 	fk_additional_records: number;
+	/**
+	 * The foreign key is filled in only once the table it points at exists (see
+	 * Column.fkDeferred) — what lets two tables reference each other. The
+	 * runner generates it, and every column that reads it, after that table
+	 * (see Runner.late_columns).
+	 */
+	fk_deferred: boolean;
 	/** Column is generated but not written to the output file (see Column.hidden). */
 	hidden: boolean;
 	/** The values must be distinct (see Column.unique); a primary key is read from `pk`. */
@@ -59,16 +68,33 @@ export interface PlanColumn {
 }
 
 /**
- * Records a table gets on top of its own count because a foreign key of another
- * table asks for them (see Column.fkAdditionalRecords): `count` records that
- * meet `conditions`, appended to the others.
+ * Records a table gets on top of its own count: `count` records that meet
+ * `conditions`, appended to the others. Either a foreign key of another table
+ * asks for them (see Column.fkAdditionalRecords), or they are one step of a
+ * chain of linked records (see Chain in project/model.ts) — then the group
+ * also says which of its foreign keys point at the records of which other
+ * group.
  */
 export interface PlanAdditionalRecords {
 	count: number;
 	conditions: { column: string; operator: string; value: string }[];
-	/** The foreign key that asks for them — its table and column, for the messages of a run. */
+	/** The foreign key that asks for them — its table and column, for the messages of a run. Empty for a step of a chain. */
 	table: string;
 	column: string;
+	/** A step of a chain only (see ChainGroup): what identifies the group in the plan, and what the messages of a run call it. */
+	id?: string;
+	chain?: string;
+	step?: number;
+	/** Foreign key columns of this table that point at the records of another group — of the same chain, record by record. */
+	links?: { column: string; table: string; group: string }[];
+	/** Columns of this table that the links of other groups read: never left empty. */
+	keep?: string[];
+	/**
+	 * Name of the table's deciding foreign key when a link runs over it: the
+	 * records are then taken from the ones the linked parent gets anyway instead
+	 * of being added (see ChainGroup.claim).
+	 */
+	claim?: string | null;
 }
 
 /** One table of the plan, including its record count and output settings. */
@@ -409,6 +435,7 @@ export function buildPlanColumns(
 				value: condition.value.trim(),
 			})),
 			fk_additional_records: additionalRecords,
+			fk_deferred: fkDeferredOf(column),
 			hidden: column.hidden,
 			unique: !!column.unique,
 			null_percent: nullPercent ?? 0,
@@ -513,6 +540,29 @@ export function attachAdditionalRecords(tables: PlanTable[], errors: string[], l
 }
 
 /**
+ * Hands every table the records the chains of the project ask of it (see
+ * buildChainGroups): one group per step, in the list the records asked for by
+ * foreign keys are in — the runner creates both the same way.
+ */
+export function attachChainGroups(tables: PlanTable[], groups: ChainGroup[]): void {
+	const byLabel = new Map(tables.map((table) => [table.label, table] as const));
+	for (const group of groups) {
+		byLabel.get(group.table)?.additional_records.push({
+			count: group.count,
+			conditions: group.conditions,
+			table: '',
+			column: '',
+			id: group.id,
+			chain: group.chain,
+			step: group.step,
+			links: group.links,
+			keep: group.keep,
+			claim: group.claim,
+		});
+	}
+}
+
+/**
  * Builds the plan for python/generate.py — or a list of errors if the project
  * is not runnable yet (missing files, missing or invalid record counts,
  * unresolvable generators). The errors mirror the editors' diagnostics; here
@@ -602,6 +652,11 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 		});
 	}
 	attachAdditionalRecords(tables, errors);
+	// A chain that cannot be created stops the run with the message the
+	// Problems view shows for it — leaving it out would look like success.
+	const chains = chainsOf(project);
+	errors.push(...validateChains(project, labelled).map((issue) => formatChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain))));
+	attachChainGroups(tables, buildChainGroups(project, labelled));
 
 	if (errors.length > 0) {
 		return { errors };
@@ -641,7 +696,11 @@ export function planTableSummary(table: PlanTable): string {
 			? `${table.records} records`
 			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
 	// What foreign keys of other tables add on top, each named with who asks for it.
-	const additional = table.additional_records.map((group) => `, plus ${group.count} for ${group.table}.${group.column}`).join('');
+	// A step of a chain that takes its records from the ones a parent gets anyway adds none.
+	const additional = table.additional_records
+		.filter((group) => !group.claim)
+		.map((group) => `, plus ${group.count} for ${group.chain !== undefined ? `chain "${group.chain}"` : `${group.table}.${group.column}`}`)
+		.join('');
 	return `${table.label}: ${records}${additional}`;
 }
 

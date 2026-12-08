@@ -6,7 +6,7 @@ import { ownForeignKeysOf } from '../generator/types';
 import type { KnownTableRef } from '../generator/types';
 import { referenceSites } from '../refs/sites';
 import { Column, StructureNode, Table, createEmptyTable, createStructureNode, embeddedTables, logicalTableName } from './model';
-import { buildRequiredEdges, buildTableRefEdges, computeRequiredClosure, nestedTableLabels } from './references';
+import { buildRequiredEdges, buildTableRefEdges, computeRequiredClosure, lateColumnNames, nestedTableLabels } from './references';
 import { parseTableText, serializeTable } from './toml';
 import { findTableCycle, validateTable } from './validation';
 
@@ -172,4 +172,61 @@ test('a rename finds the table, the link and the columns of the nested table', (
 	}
 	const [, nested] = table.output.json.nodes;
 	assert.deepEqual([nested.table, nested.via, nested.children[0].source], ['shop.positions', 'order_id', 'quantity']);
+});
+
+// Foreign keys that are filled in afterwards (see Column.fkDeferred): what
+// they reference does not have to be generated first, so it closes no circle.
+
+function mutual(deferred: boolean, extra: Column[] = []): { relativePath: string; label: string; table: Table }[] {
+	const holders: Table = {
+		...createEmptyTable('holders'),
+		schema: 'shop',
+		columns: [
+			column('id', { pk: true }),
+			column('main_card', { fk: true, fkTable: 'shop.cards', fkColumn: 'no', fkDeferred: deferred, generator: { id: 'foreign-key', params: {} } }),
+			...extra,
+		],
+	};
+	const cards: Table = {
+		...createEmptyTable('cards'),
+		schema: 'shop',
+		columns: [column('no', { pk: true }), column('holder', { fk: true, fkTable: 'shop.holders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } })],
+	};
+	return [
+		{ relativePath: 'holders.td', label: 'shop.holders', table: holders },
+		{ relativePath: 'cards.td', label: 'shop.cards', table: cards },
+	];
+}
+
+test('two tables that reference each other are a circle, until one of the foreign keys waits', () => {
+	const circle = buildTableRefEdges(mutual(false), [...BUILTIN_GENERATORS]);
+	assert.deepEqual(findTableCycle('shop.holders', circle), ['shop.holders', 'shop.cards', 'shop.holders']);
+
+	const resolved = buildTableRefEdges(mutual(true), [...BUILTIN_GENERATORS]);
+	assert.equal(findTableCycle('shop.holders', resolved), null);
+	assert.equal(findTableCycle('shop.cards', resolved), null);
+	// Only the order of generation leaves the foreign key out...
+	assert.deepEqual([...resolved], [['shop.cards', ['shop.holders']]]);
+	// ...the table it points at still has to be part of a run.
+	assert.deepEqual([...computeRequiredClosure(new Set(['holders.td']), mutual(true), [...BUILTIN_GENERATORS])].sort(), ['cards.td', 'holders.td']);
+});
+
+test('a column that reads a foreign key which waits is late with it, and what it references closes no circle either', () => {
+	const kind = column('card_kind', { generator: { id: 'related', params: { fk: 'main_card', column: 'kind' } } });
+	const entriesWith = mutual(true, [kind, column('note')]);
+	const byId = generatorsById([...BUILTIN_GENERATORS]);
+	assert.deepEqual([...lateColumnNames(entriesWith[0].table, 'shop.holders', byId)], ['main_card', 'card_kind']);
+	assert.deepEqual([...lateColumnNames(entriesWith[1].table, 'shop.cards', byId)], []);
+	assert.equal(findTableCycle('shop.holders', buildTableRefEdges(entriesWith, [...BUILTIN_GENERATORS])), null);
+	// Without the mark the same column is part of the circle.
+	assert.notEqual(findTableCycle('shop.holders', buildTableRefEdges(mutual(false, [kind]), [...BUILTIN_GENERATORS])), null);
+});
+
+test('a reference to the table itself never waits', () => {
+	const tree: Table = {
+		...createEmptyTable('nodes'),
+		schema: 'shop',
+		columns: [column('id', { pk: true }), column('parent', { fk: true, fkTable: 'shop.nodes', fkColumn: 'id', fkDeferred: true })],
+	};
+	assert.deepEqual([...lateColumnNames(tree, 'shop.nodes', generatorsById([...BUILTIN_GENERATORS]))], []);
 });

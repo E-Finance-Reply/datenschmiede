@@ -1,4 +1,4 @@
-import { formatFileGeneratorIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
+import { formatChainIssueMessage, formatFileGeneratorIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { validateFileGenerator } from '../filegen/validation';
 import { GeneratorBase } from '../generator/base';
@@ -7,7 +7,9 @@ import { findParameterLineInfo, isKnownParameterType } from '../generator/toml';
 import { KnownLookupRef, KnownTableRef } from '../generator/types';
 import { findLookupLineInfo } from '../lookup/csv';
 import { parseWeight } from '../lookup/model';
-import { findProjectKeyLine, findTableLineInfo } from '../project/toml';
+import { chainTitle, validateChains } from '../project/chains';
+import { chainsOf } from '../project/model';
+import { findChainLineInfo, findProjectKeyLine, findTableLineInfo } from '../project/toml';
 import { buildTableRows, validateProjectRecords, validateProjectSettings, validateRequiredTables } from '../project/validation';
 import { logicalTableName } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
@@ -166,7 +168,10 @@ function checkTable(entry: TableItem, ctx: TableContext): Finding[] {
 				lineFinding(
 					lines,
 					0,
-					l10n.t('Circular reference between tables ({0}) — the generation order cannot be resolved.', cycle.join(' → ')),
+					l10n.t(
+						'Circular reference between tables ({0}) — the generation order cannot be resolved. Where two tables reference each other, mark one of the two foreign keys as "Fill in afterwards".',
+						cycle.join(' → '),
+					),
 					'cycle-tables',
 					true,
 				),
@@ -308,12 +313,25 @@ function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators:
 	];
 	const lineInfoByPath = findTableLineInfo(entry.text);
 
-	return issues.map((issue) => {
+	const findings = issues.map((issue) => {
 		// A problem of a project setting sits on that setting's own line, one
 		// of a table on the line naming the table.
 		const line = issue.key ? findProjectKeyLine(entry.text, issue.key) : lineInfoByPath.get(issue.path)?.pathLine;
 		return lineFinding(lines, line ?? 0, formatProjectIssueMessage(issue), issue.kind, !!issue.warning);
 	});
+
+	// The chains of linked records: a problem of a step sits on the line that
+	// opens the step, one of the chain as a whole on the line that opens the chain.
+	const chains = chainsOf(entry.project);
+	if (chains.length > 0) {
+		const chainLines = findChainLineInfo(entry.text);
+		for (const issue of validateChains(entry.project, tableEntries)) {
+			const info = chainLines[issue.chain];
+			const line = (issue.step !== undefined ? info?.stepLines[issue.step] : undefined) ?? info?.chainLine ?? 0;
+			findings.push(lineFinding(lines, line, formatChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain)), issue.kind, false));
+		}
+	}
+	return findings;
 }
 
 /** Validates one lookup list: every row needs a parseable weight. */

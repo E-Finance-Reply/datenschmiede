@@ -536,6 +536,43 @@ werben:
 Im Beispiel zeigt das die Spalte `geworben_von` der Tabelle
 [`kunden`](samples/tables/core/kunden.td).
 
+#### Gegenseitige Referenzen: nachträglich füllen
+
+Zwei Tabellen können **aufeinander** zeigen — ein Konto hat einen Inhaber
+(`konten.inhaber → kunden`), und der Kunde nennt sein Hauptkonto
+(`kunden.hauptkonto → konten`). Keine der beiden kann dann zuerst fertig
+sein. Das löst der Haken **„Nachträglich füllen“** im Fremdschlüssel-Dialog
+(unter dem Ziel, für jeden Verweis auf eine *andere* Tabelle): Er gehört an
+**einen** der beiden Fremdschlüssel und legt damit fest, welche Tabelle
+vorangeht.
+
+- Die Tabelle mit dem markierten Fremdschlüssel wird **zuerst** erzeugt,
+  noch ohne diese Spalte; danach entsteht die andere, die auf sie zeigt, und
+  zum Schluss wird die Spalte **nachgetragen** — im Beispiel: Kunden, Konten,
+  dann das Hauptkonto jedes Kunden. Geschrieben wird die Datei der ersten
+  Tabelle erst, wenn sie vollständig ist
+- Ein solcher Fremdschlüssel **bestimmt nie die Datensatzanzahl** seiner
+  Tabelle: Sie bleibt eine mit eigener Anzahl im Projekt (bzw. hängt an
+  ihrem ersten *nicht* markierten Fremdschlüssel)
+- Mit ihm warten alle Spalten, die aus ihm **abgeleitet** sind (Kombinieren,
+  `{spalte}`-Parameter, Generatoren, die über ihn lesen). Die übrigen
+  Spalten der Tabelle stehen der anderen Tabelle schon zur Verfügung — nur
+  die nachgetragenen nicht: Wer sie von dort aus lesen will, bekommt eine
+  Meldung des Laufs
+- Bedingungen, **Leer %**, **Eindeutig** und „Zusätzliche Datensätze“ gelten
+  wie bei jedem Fremdschlüssel. Die Anzeige des Generators zeigt einen
+  gestrichelten Pfeil (`Fremdschlüssel ⇢ bank.konten.id`), das ER-Diagramm
+  eine gestrichelte Kante
+- Ohne den Haken meldet die Problems-Ansicht den Kreis als **zyklische
+  Referenz** und nennt die beteiligten Tabellen; an einem Verweis auf die
+  eigene Tabelle (Hierarchie) hat er keine Wirkung, auch das wird gemeldet
+- Im `load_order.sql` eines SQL-Laufs stört der Kreis nicht: Die
+  Fremdschlüssel werden dort ohnehin erst nach allen Daten angelegt
+
+Der Verweis sagt *irgendein* Konto — nicht eines des Kunden selbst. Wo es
+auf bestimmte, zueinander passende Datensätze ankommt, legt das Projekt sie
+als [Verknüpfungskette](#verknüpfungsketten) fest.
+
 Es gibt zwei Vorschauen, beide über denselben Python-Läufer wie der echte
 Lauf und beide mit 20 Datensätzen inklusive aller referenzierten Tabellen:
 
@@ -792,8 +829,9 @@ dieselben Probleme zusätzlich direkt am Feld. Gemeldet werden u. a.
 fehlende oder nicht (mehr) existierende FK-Ziele, Tabellen, die eine
 Tabelle eines Projekts braucht, die aber nicht zum Projekt gehören, fehlende/ungültige
 Generator-Parameter, Referenzen auf umbenannte oder gelöschte
-Tabellen/Spalten/Nachschlagelisten/Generatoren, zyklische Referenzen,
-fehlende Gewichte, unbenannte oder nicht zugeordnete Knoten der
+Tabellen/Spalten/Nachschlagelisten/Generatoren, zyklische Referenzen
+(sofern nicht einer der beteiligten Fremdschlüssel nachträglich gefüllt
+wird), Ketten eines Projekts, die nicht aufgehen, fehlende Gewichte, unbenannte oder nicht zugeordnete Knoten der
 JSON-/XML-Zielstruktur, Python-Syntaxfehler in den Code-Zellen von `.tdgen`
 und `.filegen`, ein Dateigenerator ohne Namen, mit unbekannter Struktur oder
 leerer `write`-Methode sowie kaputtes TOML/CSV mit genauer Zeile/Spalte.
@@ -1022,7 +1060,7 @@ mehrstufig), `positionssumme` (Aggregation `SUM(...) GROUP BY`) und
 
 Ein Testdatenprojekt bündelt eine Auswahl von Tabellen mit Datensatzanzahl
 je Tabelle, verknüpftem Python-Interpreter und Ausgabeordner — die
-Grundlage für den Generator-Lauf. Der Editor hat drei Tabs:
+Grundlage für den Generator-Lauf. Der Editor hat vier Tabs:
 
 **Übersicht**: Name und Beschreibung, die Zeile für den verknüpften
 **Python-Interpreter** (Status samt Version, **„Ändern…“**-Knopf), der
@@ -1095,12 +1133,19 @@ und „Alle auf-/zuklappen“ für seinen Teilbaum. Jede Tabellenzeile hat:
   (`5`) oder Bereich (`1..3`)
 - einen Knopf zum direkten **Öffnen** der `.td`-Datei
 
+**Ketten**: Verknüpfungsketten — festgelegte Folgen zusammengehöriger
+Datensätze über mehrere Tabellen, siehe
+[Verknüpfungsketten](#verknüpfungsketten).
+
 **ER-Diagramm**: die ausgewählten Tabellen als Kästen mit ihren
 Schlüsselspalten (Primär- und Fremdschlüssel) und den
 Fremdschlüssel-Beziehungen als Kanten — automatisch angeordnet und rein
 lesend. Jeder Kasten zeigt die berechnete Datensatzanzahl und nach einem Lauf
 die des letzten Laufs; die Beziehung, die die Anzahl bestimmt, trägt ihre
-Kardinalität. Ein Klick auf einen Kasten öffnet die `.td`-Datei.
+Kardinalität. Ein Fremdschlüssel, der nachträglich gefüllt wird (siehe
+[Gegenseitige Referenzen](#gegenseitige-referenzen-nachträglich-füllen)),
+ist gestrichelt gezeichnet; die Tabelle, die zuerst entsteht, steht links.
+Ein Klick auf einen Kasten öffnet die `.td`-Datei.
 
 Die Ansicht zeigt zunächst das ganze Diagramm und lässt sich danach bewegen:
 
@@ -1117,6 +1162,110 @@ zusammen). **SVG** speichert das Diagramm in natürlicher Größe als
 eigenständige SVG-Datei — mit den Farben des gerade eingestellten Themes fest
 in der Datei, sodass sie in Browser, Wiki, Inkscape oder einer Präsentation
 genauso aussieht wie im Editor.
+
+### Verknüpfungsketten
+
+Zufällig erzeugte Daten enthalten selten genau die Konstellation, die ein
+Test braucht: einen VIP-Kunden mit einem Depotkonto, das zugleich das
+Hauptkonto eines Firmenkunden ist, der wiederum ein Kreditkonto hat. Eine
+**Verknüpfungskette** beschreibt eine solche Folge Schritt für Schritt, und
+ein Lauf erzeugt sie — so oft wie angegeben, **zusätzlich** zu den
+Datensätzen, die die Tabellen ohnehin bekommen.
+
+Im Tab **„Ketten“** hat jede Kette einen **Namen**, eine **Anzahl** und ihre
+**Schritte**:
+
+- Ein Schritt nennt eine **Tabelle** des Projekts und beliebig viele
+  **Bedingungen** über deren Spalten — dieselben Vergleiche und Werte wie
+  bei den [Bedingungen eines Fremdschlüssels](#bedingungen-nur-bestimmte-datensätze-referenzieren)
+- Ab dem zweiten Schritt steht darüber **„verknüpft über“**: der
+  Fremdschlüssel, der den Schritt mit dem davor verbindet. Zur Auswahl
+  stehen die Fremdschlüssel zwischen den beiden Tabellen, in beiden
+  Richtungen; gibt es genau einen, ist er schon gewählt
+- Dieselbe Tabelle darf **mehrfach** vorkommen — Kunde → Konto → Kunde →
+  Konto. Dafür müssen die beiden Tabellen aufeinander zeigen, einer der
+  beiden Fremdschlüssel also
+  [nachträglich gefüllt](#gegenseitige-referenzen-nachträglich-füllen) werden
+
+Ein Lauf erzeugt je Kette und Schritt **einen Datensatz**: Er erfüllt die
+Bedingungen des Schritts, und der Fremdschlüssel der Verknüpfung zeigt genau
+auf den Datensatz des Nachbarschritts derselben Kette. Aus `Anzahl = 5` und
+vier Schritten werden also fünf Ketten mit je vier Datensätzen.
+
+- Die Spalten, auf die die Bedingungen schauen, werden **passend gemacht**
+  wie bei den [zusätzlichen Datensätzen](#zusätzliche-datensätze-passende-elternsätze-erzeugen)
+  eines Fremdschlüssels: gesetzt, neu gezogen oder als passende Zeile einer
+  Nachschlageliste gewählt. Hat der Fremdschlüssel der Verknüpfung selbst
+  Bedingungen, gelten sie für den Datensatz, auf den er zeigt, zusätzlich
+- Die Datensätze eines Schritts stehen **am Ende** seiner Tabelle. Hängt die
+  Tabelle über den Fremdschlüssel der Verknüpfung an der des Nachbarschritts
+  (er bestimmt ihre Datensatzanzahl), ist der Datensatz stattdessen **einer
+  der Kind-Datensätze**, die dessen Datensatz ohnehin bekommt — die
+  Kardinalität im Projekt bleibt gewahrt. Braucht eine Kette mehr Kinder
+  eines Datensatzes, als die Kardinalität erlaubt, bricht der Lauf mit einer
+  Meldung ab
+- Alle **übrigen** Spalten und Fremdschlüssel der Datensätze werden wie
+  sonst erzeugt; ein **Leer-Anteil** spart die Verknüpfungen und die
+  Bedingungsspalten aus, und ein **eindeutiger** Fremdschlüssel behält die
+  Verknüpfungen der Ketten und verteilt die übrigen Datensätze um sie herum
+- Am Ende **prüft** der Lauf jede Kette: Erfüllt ein Datensatz seine
+  Bedingungen nicht oder zeigt eine Verknüpfung woandershin, bricht er ab,
+  statt Daten zu liefern, die nur angeblich passen
+- Die Datensätze zählen in der Übersicht **Generierte Dateien** und im
+  ER-Diagramm mit, das Protokoll des Laufs nennt sie je Kette und Schritt,
+  und `--scale` der Kommandozeile skaliert die Anzahl wie eine feste
+  Datensatzanzahl. Die Vorschau einer Tabelle kennt kein Projekt und damit
+  keine Ketten
+- **Nicht möglich** ist eine Verknüpfung über einen Verweis auf die eigene
+  Tabelle (Hierarchie), ein Schritt in einer Tabelle mit **führender
+  Nachschlageliste** und derselbe Fremdschlüssel für **beide** Nachbarn
+  eines Schritts — er hat nur einen Wert. Das und alles, was nicht (mehr)
+  zusammenpasst — eine Tabelle, die nicht zum Projekt gehört, eine
+  umbenannte Spalte, eine fehlende Anzahl —, zeigt der Tab am Feld und die
+  Problems-Ansicht an der Zeile der Projektdatei; eine Kette mit einem
+  solchen Problem hält den Lauf an
+
+In der Projektdatei steht eine Kette hinter den Tabellen. Tabellen und
+Spalten sind hier über ihre **Namen** genannt (`schema.name`), nicht über
+den Pfad; `link` nennt die Tabelle, die den Fremdschlüssel trägt, und seine
+Spalte:
+
+```toml
+[[chains]]
+name = "VIP mit Depot und Firmenkredit"
+records = 5
+
+[[chains.steps]]
+table = "bank.kunden"
+conditions = [
+	{ column = "segment", operator = "=", value = "VIP" },
+]
+
+[[chains.steps]]
+table = "bank.konten"
+link = { table = "bank.konten", column = "inhaber" }
+conditions = [
+	{ column = "art", operator = "=", value = "DEPOT" },
+]
+
+[[chains.steps]]
+table = "bank.kunden"
+link = { table = "bank.kunden", column = "hauptkonto" }
+conditions = [
+	{ column = "segment", operator = "=", value = "FIRMA" },
+]
+
+[[chains.steps]]
+table = "bank.konten"
+link = { table = "bank.konten", column = "inhaber" }
+conditions = [
+	{ column = "art", operator = "=", value = "KREDIT" },
+]
+```
+
+Gelesen: ein VIP-Kunde; ein Depotkonto, dessen Inhaber er ist; ein
+Firmenkunde, dessen Hauptkonto dieses Depot ist; ein Kreditkonto dieses
+Firmenkunden.
 
 ### Python-Interpreter
 
@@ -1148,8 +1297,8 @@ diese Stellen und folgt dem neuen Namen dorthin.
 
 | Was | Wo der Name verwendet wird |
 | :--- | :--- |
-| **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle |
-| **Spalte** | Fremdschlüssel, die auf sie zeigen, und deren Bedingungen; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
+| **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle, die Schritte und Verknüpfungen der Ketten eines Projekts |
+| **Spalte** | Fremdschlüssel, die auf sie zeigen, und deren Bedingungen; Verknüpfungen und Bedingungen der Ketten eines Projekts; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
 | **Nachschlageliste** | Generator-Parameter vom Typ Liste (auch die eigener Generatoren), führende Nachschlageliste |
 | **Spalte einer Liste** | die Spaltenauswahl der Generatoren, die aus der Liste lesen |
 | **Generator / Dateigenerator** | `custom:<name>` als Generator einer Spalte bzw. als Dateityp einer Tabelle |
@@ -1199,7 +1348,9 @@ Ablauf des Laufs:
 
 1. **Reihenfolge bestimmen**: Tabellen topologisch nach Fremdschlüssel-
    und Generator-Referenzen, innerhalb einer Tabelle Spalte für Spalte
-   (abhängige Spalten nach ihren Quellen, Custom-Code zuletzt)
+   (abhängige Spalten nach ihren Quellen, Custom-Code zuletzt). Ein
+   Fremdschlüssel, der nachträglich gefüllt wird, zählt dabei nicht: Seine
+   Spalte entsteht, sobald die Tabelle existiert, auf die er zeigt
 2. **Daten erzeugen**: vektorisiert über pandas/numpy; referenzierte
    Tabellen entstehen über die Kardinalität je Datensatz der
    referenzierten Tabelle, die treibende FK-Spalte gleich mit — bei einer
@@ -1299,7 +1450,7 @@ entstanden ist.
 | `--python <Pfad>` | Interpreter (Python ab 3.10). Ohne die Option: die Umgebungsvariable `DATENSCHMIEDE_PYTHON`, dann der im Projekt verknüpfte Interpreter, sofern es ihn auf diesem Rechner gibt, dann `python` bzw. `python3` aus dem Suchpfad |
 | `--seed <Zahl>`, `--date <Datum>` | Seed und Stichtag dieses Laufs statt der im Projekt gesetzten |
 | `--output <Ordner>` | Ausgabeordner statt des im Projekt gesetzten, relativ zum aktuellen Ordner; Variablen wie `{date}` gelten weiter |
-| `--scale <Faktor>` | multipliziert die festen Datensatzanzahlen — `0.1` für einen schnellen Probelauf, `10` für einen Lasttest. Anzahlen je referenziertem Datensatz (`1..3`) bleiben, sie wachsen über ihre Elterntabellen mit |
+| `--scale <Faktor>` | multipliziert die festen Datensatzanzahlen, auch die der zusätzlichen Datensätze und der Ketten — `0.1` für einen schnellen Probelauf, `10` für einen Lasttest. Anzahlen je referenziertem Datensatz (`1..3`) bleiben, sie wachsen über ihre Elterntabellen mit |
 | `--check` | hält vor dem Erzeugen an: liest alles, baut den Plan, prüft Interpreter und Pakete und sagt, ob der Lauf starten kann |
 | `--emit-plan <Datei>` | schreibt den Plan des Laufs als JSON (`-` für die Standardausgabe) und hält an — ganz ohne Python |
 | `--json` | gibt den Fortschritt als JSON-Zeilen aus: die Ereignisse des Läufers, unverändert |
@@ -1387,7 +1538,10 @@ description = "Verweist auf einen aktiven Kunden aus Deutschland oder Österreic
 ```
 
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
-referenziert die logische Identität `schema.name`. `fk_conditions` steht nur
+referenziert die logische Identität `schema.name`. Direkt darunter steht
+`fk_deferred = true`, wo der Fremdschlüssel nachträglich gefüllt wird (siehe
+[Gegenseitige Referenzen](#gegenseitige-referenzen-nachträglich-füllen)).
+`fk_conditions` steht nur
 dort, wo der Fremdschlüssel Bedingungen hat: je Bedingung eine Zeile mit der
 Spalte der referenzierten Tabelle, dem Vergleich (`=`, `!=`, `<`, `<=`, `>`,
 `>=`, `in`) und dem Wert als Text; `fk_additional_records` darunter nennt,

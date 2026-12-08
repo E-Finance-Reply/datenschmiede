@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILTIN_GENERATORS, findBuiltinGenerator } from './index';
 import { GeneratorBase, isOrderedPair } from '../base';
-import { GeneratorContext, splitList } from '../types';
+import { GeneratorContext, referenceContext, splitList } from '../types';
 
 /** A column `value` in a table with two more columns, one of them a foreign key. */
 const CONTEXT: GeneratorContext = {
@@ -197,6 +197,33 @@ test('a foreign key that adds records to the table it points at says how many, n
 	assert.equal(shown(undefined), 'FK → shop.customers.id (status = active)');
 	// Without conditions there is nothing such records would meet.
 	assert.equal(shown('25', []), 'FK → shop.customers.id');
+});
+
+test('a foreign key that is filled in afterwards is shown with a dashed arrow, everything else as usual', () => {
+	const fkConditions = [{ column: 'status', operator: '=', value: 'active' }];
+	const shown = (fkDeferred: boolean | undefined, conditions: typeof fkConditions | undefined = undefined, fkAdditionalRecords?: string) =>
+		generator('foreign-key').displayString(
+			{ id: 'foreign-key', params: {} },
+			{ ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions: conditions, fkAdditionalRecords, fkDeferred },
+		);
+	assert.equal(shown(true), 'FK ⇢ shop.customers.id');
+	assert.equal(shown(true, fkConditions), 'FK ⇢ shop.customers.id (status = active)');
+	assert.equal(shown(true, fkConditions, '25'), 'FK ⇢ shop.customers.id (status = active; +25)');
+	assert.equal(shown(false, fkConditions), 'FK → shop.customers.id (status = active)');
+	assert.equal(shown(undefined), 'FK → shop.customers.id');
+	// What it requires is the same either way: the table still has to be part of a run.
+	const refs = (fkDeferred: boolean) =>
+		generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkDeferred });
+	assert.deepEqual(refs(true), refs(false));
+});
+
+test('the context of a column carries the mark only for a foreign key that has it', () => {
+	const base = { name: 'customer', fkTable: 'shop.customers', fkColumn: 'id' };
+	assert.equal(referenceContext({ ...base, fk: true, fkDeferred: true }, []).fkDeferred, true);
+	assert.ok(!('fkDeferred' in referenceContext({ ...base, fk: true }, [])));
+	assert.ok(!('fkDeferred' in referenceContext({ ...base, fk: true, fkDeferred: false }, [])));
+	// Left on a column that is no foreign key (any more), it does not count.
+	assert.ok(!('fkDeferred' in referenceContext({ ...base, fk: false, fkDeferred: true }, [])));
 });
 
 for (const [name, fkConditions, expected] of FK_DISPLAY) {

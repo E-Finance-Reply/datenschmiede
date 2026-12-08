@@ -8,6 +8,7 @@ import {
 	fkConditionNeedsValue,
 	fkConditionsOf,
 	logicalTableName,
+	fkDeferredOf,
 	outgoingFkColumn,
 	parseAdditionalRecords,
 	parseNullPercent,
@@ -59,6 +60,8 @@ export type IssueKind =
 	| 'fk-additional-invalid'
 	| 'fk-additional-self'
 	| 'fk-additional-lookup-led'
+	/** A reference to the table itself that is marked as filled in afterwards: there is nothing to wait for (a warning). */
+	| 'fk-deferred-self'
 	| 'gen-missing'
 	| 'gen-not-found'
 	| 'gen-fk-only'
@@ -254,6 +257,10 @@ export function validateTable(
 
 			issues.push(...validateFkConditions(column, columnIndex, referencedTable ? referencedTable.columns : null, toItself));
 			issues.push(...validateFkAdditionalRecords(column, columnIndex, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup));
+			if (toItself && fkDeferredOf(column)) {
+				// A hierarchy reads the keys of its own table, which are there when it is generated.
+				issues.push({ columnIndex, columnName: column.name, kind: 'fk-deferred-self', warning: true });
+			}
 		}
 
 		const maxDepth = selfReferenceDepth(column);
@@ -304,6 +311,7 @@ export function validateTable(
 			fkColumn: column.fkColumn,
 			fkConditions: fkConditionsOf(column),
 			fkAdditionalRecords: fkAdditionalRecordsOf(column),
+			fkDeferred: fkDeferredOf(column),
 			ownForeignKeys,
 			tables: knownTables,
 			lookups,
