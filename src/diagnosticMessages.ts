@@ -37,6 +37,38 @@ export function formatTableIssueMessage(issue: Issue): string {
 				label,
 				issue.detail ?? '',
 			);
+		case 'fk-condition-column-missing':
+			return l10n.t('Foreign key column "{0}": a condition has no column selected.', label);
+		case 'fk-condition-column-not-found':
+			return l10n.t(
+				'Foreign key column "{0}": a condition looks at column "{1}", which was not found in the referenced table. It may have been renamed or removed.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'fk-condition-self-column':
+			return l10n.t('Foreign key column "{0}": a condition cannot look at the foreign key column itself.', label);
+		case 'fk-condition-operator-invalid':
+			return l10n.t(
+				'Foreign key column "{0}": a condition uses the unknown comparison "{1}" — use =, !=, <, <=, >, >= or in.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'fk-condition-value-missing':
+			return l10n.t('Foreign key column "{0}": the condition on column "{1}" has no value to compare with.', label, issue.detail ?? '');
+		case 'fk-additional-invalid':
+			return l10n.t(
+				'Foreign key column "{0}": "{1}" is not a number of additional records — use a whole number from 1 on, or leave the field empty.',
+				label,
+				issue.detail ?? '',
+			);
+		case 'fk-additional-self':
+			return l10n.t('Foreign key column "{0}": a reference to the table itself cannot create additional records — remove their number.', label);
+		case 'fk-additional-lookup-led':
+			return l10n.t(
+				'Foreign key column "{0}": the referenced table gets exactly one record per row of lookup list "{1}", so no additional records can be created in it — remove their number.',
+				label,
+				issue.detail ?? '',
+			);
 		case 'gen-missing':
 			return l10n.t('Column "{0}" has no generator selected — select and configure one.', label);
 		case 'gen-not-found':

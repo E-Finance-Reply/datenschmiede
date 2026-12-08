@@ -15,7 +15,7 @@
 
 	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,key:boolean,hidden:boolean}} DiagramColumn */
 	/** @typedef {{path:string,label:string,schema:string,name:string,columns:DiagramColumn[],records?:string,estimatedMin?:number,estimatedMax?:number,secondary:boolean,referencedTable?:string,lastRunRecords?:number}} DiagramTable */
-	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string}} DiagramEdge */
+	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string,conditions?:string[],additional?:number}} DiagramEdge */
 	/** @typedef {{tables:DiagramTable[],edges:DiagramEdge[],lastRunAt?:number}} ProjectDiagram */
 	/**
 	 * @typedef {Object} DiagramOptions
@@ -674,6 +674,14 @@
 				const label = svgEl('text', { class: 'er-edge-label', x: mid.x, y: mid.y - 6, 'text-anchor': 'middle' });
 				label.textContent = edge.cardinality;
 				group.appendChild(label);
+			}
+			// The conditions of the foreign key: which records it points at at all.
+			if (edge.conditions && edge.conditions.length > 0) {
+				tooltip += `\n${strings.diagramEdgeConditions.replace('{0}', edge.conditions.join(', '))}`;
+				// …and how many such records the foreign key adds to the referenced table.
+				if (edge.additional) {
+					tooltip += `\n${strings.diagramEdgeAdditional.replace('{0}', formatNumber(edge.additional)).replace('{1}', edge.toTable)}`;
+				}
 			}
 			appendTitle(group, tooltip);
 

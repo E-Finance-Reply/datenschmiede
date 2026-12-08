@@ -147,6 +147,65 @@ test('a related value requires its foreign key column first and the column it re
 	assert.deepEqual(refs.columns, [{ table: 'shop.customers', column: 'name' }]);
 });
 
+test('a foreign key requires its table, its column and the columns its conditions look at', () => {
+	const context: GeneratorContext = {
+		...CONTEXT,
+		ownColumnName: 'customer_id',
+		fkTable: 'shop.customers',
+		fkColumn: 'id',
+		fkConditions: [
+			{ column: 'status', operator: '=', value: 'active' },
+			{ column: 'status', operator: '!=', value: '' },
+			{ column: 'id', operator: '>', value: '100' },
+			{ column: 'country', operator: 'in', value: 'DE, AT' },
+			{ column: ' ', operator: '=', value: 'x' },
+		],
+	};
+	const refs = generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, context);
+	assert.deepEqual(refs.tables, ['shop.customers']);
+	// Each column once, the referenced one first.
+	assert.deepEqual(refs.columns, [
+		{ table: 'shop.customers', column: 'id' },
+		{ table: 'shop.customers', column: 'status' },
+		{ table: 'shop.customers', column: 'country' },
+	]);
+	assert.deepEqual(refs.ownColumns, []);
+	// Without conditions it is the table and the column alone, as before.
+	const plain = generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, { ...context, fkConditions: undefined });
+	assert.deepEqual(plain.columns, [{ table: 'shop.customers', column: 'id' }]);
+});
+
+const FK_DISPLAY: [name: string, conditions: { column: string; operator: string; value: string }[] | undefined, expected: string][] = [
+	['no condition', undefined, 'FK → shop.customers.id'],
+	['an empty list of conditions', [], 'FK → shop.customers.id'],
+	['one condition', [{ column: 'status', operator: '=', value: 'active' }], 'FK → shop.customers.id (status = active)'],
+	[
+		'several conditions',
+		[{ column: 'status', operator: '=', value: 'active' }, { column: 'country', operator: 'in', value: 'DE, AT' }],
+		'FK → shop.customers.id (status = active, country in DE, AT)',
+	],
+	['a comparison with nothing', [{ column: 'left_on', operator: '=', value: ' ' }], 'FK → shop.customers.id (left_on = ∅)'],
+	['a condition that is not filled in yet', [{ column: '', operator: '', value: '' }], 'FK → shop.customers.id (? = ∅)'],
+];
+
+test('a foreign key that adds records to the table it points at says how many, next to its conditions', () => {
+	const fkConditions = [{ column: 'status', operator: '=', value: 'active' }];
+	const shown = (fkAdditionalRecords: string | undefined, conditions = fkConditions) =>
+		generator('foreign-key').displayString({ id: 'foreign-key', params: {} }, { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions: conditions, fkAdditionalRecords });
+	assert.equal(shown('25'), 'FK → shop.customers.id (status = active; +25)');
+	assert.equal(shown(' '), 'FK → shop.customers.id (status = active)');
+	assert.equal(shown(undefined), 'FK → shop.customers.id (status = active)');
+	// Without conditions there is nothing such records would meet.
+	assert.equal(shown('25', []), 'FK → shop.customers.id');
+});
+
+for (const [name, fkConditions, expected] of FK_DISPLAY) {
+	test(`a foreign key with ${name} is shown as ${JSON.stringify(expected)}`, () => {
+		const context: GeneratorContext = { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions };
+		assert.equal(generator('foreign-key').displayString({ id: 'foreign-key', params: {} }, context), expected);
+	});
+}
+
 test('a sequence and a date offset are generated after the columns they read', () => {
 	const sequence = generator('sequence').requiredRefs({ id: 'sequence', params: { restart_by: 'customer_id', pattern: '{ordered}-##' } }, CONTEXT);
 	assert.deepEqual(sequence.ownColumns, ['ordered', 'customer_id']);

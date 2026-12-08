@@ -19,7 +19,7 @@
 import { GeneratorBase } from '../generator/base';
 import { CUSTOM_GENERATOR_PREFIX, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { customFormatName, isCustomFormat } from '../filegen/model';
-import { StructureNode, Table } from '../table/model';
+import { StructureNode, Table, fkConditionsOf } from '../table/model';
 
 /** Something that has a name others refer to. */
 export type RefSymbol =
@@ -39,6 +39,7 @@ export type RefSymbol =
 export type SiteField =
 	| 'fk_table'
 	| 'fk_column'
+	| 'fk_condition'
 	| 'generator'
 	| 'param'
 	| 'placeholder'
@@ -191,6 +192,20 @@ export function referenceSites(table: Table, ownLabel: string, generators: Map<s
 						column.fkColumn = value;
 					},
 				});
+			}
+			// A condition names a column of the referenced table, too.
+			for (const condition of fkConditionsOf(column)) {
+				if (condition.column.trim() !== '') {
+					sites.push({
+						symbol: { kind: 'column', table: target, column: condition.column.trim() },
+						columnIndex,
+						field: 'fk_condition',
+						detail: '',
+						rename: (value) => {
+							condition.column = value;
+						},
+					});
+				}
 			}
 		}
 

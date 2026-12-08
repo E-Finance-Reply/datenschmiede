@@ -100,6 +100,7 @@ STREAM_COLUMN = 2
 STREAM_LOOKUP = 3
 STREAM_NULL = 4
 STREAM_UNIQUE = 5
+STREAM_ADDITIONAL = 6
 
 # How often the duplicates of a column that has to be unique are drawn again
 # before the run gives up, and after how many attempts in a row that removed
@@ -107,6 +108,10 @@ STREAM_UNIQUE = 5
 # otherwise be asked every time).
 UNIQUE_ATTEMPTS = 50
 UNIQUE_STALLED = 5
+
+# How often the values of the records a foreign key adds to the table it points
+# at are drawn again until they meet its conditions (see Runner.meet_conditions).
+ADDITIONAL_ATTEMPTS = 50
 
 # Stands in for a missing value while pandas writes a CSV in which every value
 # is quoted: pandas would quote the configured NULL text like any other value,
@@ -236,6 +241,18 @@ PATTERN_SLOTS = {
 
 # Texts that mean "true" where a boolean value is given as text.
 TRUE_WORDS = ("true", "1", "yes", "ja", "wahr", "y", "j")
+# Their counterparts, where a text has to be one or the other (see
+# Runner.condition_operand): a typo must not silently count as "false".
+FALSE_WORDS = ("false", "0", "no", "nein", "falsch", "n")
+
+# The orderings a condition of a foreign key can make (see Runner.condition_mask);
+# `=`, `!=` and `in` are handled there, since they also deal with missing values.
+CONDITION_ORDERINGS = {
+    "<": lambda values, operand: values < operand,
+    "<=": lambda values, operand: values <= operand,
+    ">": lambda values, operand: values > operand,
+    ">=": lambda values, operand: values >= operand,
+}
 
 
 def split_list(text):
@@ -261,6 +278,40 @@ def cast_text(text, ctype):
     if ctype == "boolean":
         return text.strip().lower() in TRUE_WORDS
     return text
+
+
+def comparable_values(series, ctype):
+    """
+    The values of a column in the form a condition compares them in, and what
+    kind of value that is: "number", "boolean", "moment" (a date or a
+    timestamp), "duration" (a time of day) or "text".
+
+    What the values really are decides first — a column declared `string` that
+    a number generator fills holds numbers. Only a column of objects (texts of
+    a lookup list, what custom code returned) is read as the data type the
+    column is declared with; what cannot be read as that is missing.
+    """
+    dtype = series.dtype
+    if pd.api.types.is_bool_dtype(dtype):
+        return "boolean", series
+    if pd.api.types.is_numeric_dtype(dtype):
+        return "number", series
+    if pd.api.types.is_datetime64_any_dtype(dtype):
+        return "moment", series
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return "duration", series
+    present = series.notna()
+    text = series.astype(object).where(present, "").astype(str)
+    if ctype in ("integer", "float", "decimal"):
+        return "number", pd.to_numeric(text.str.replace(",", ".", regex=False), errors="coerce")
+    if ctype == "boolean":
+        word = text.str.strip().str.lower()
+        return "boolean", word.isin(TRUE_WORDS).where(word.isin(TRUE_WORDS + FALSE_WORDS)).astype(object)
+    if ctype in ("date", "datetime"):
+        return "moment", pd.to_datetime(text.where(present), errors="coerce")
+    if ctype == "time":
+        return "duration", pd.to_timedelta(text.where(present), errors="coerce")
+    return "text", text
 
 
 class NullTokenWriter(io.TextIOBase):
@@ -1003,6 +1054,14 @@ class Runner:
         self.unique_columns = set()
         # Columns of the table being generated whose empty values are already set.
         self.nulled = set()
+        # Foreign key column of the table being generated -> the keys it can
+        # take, for the ones with conditions (see fk_parents).
+        self.fk_parent_cache = {}
+        # The records foreign keys of other tables add to the table being
+        # generated (see plan_additional), each group with the positions of its
+        # records, and the lookup lists whose rows are settled for them.
+        self.additional = []
+        self.pinned_lookups = set()
         # label -> what the load script needs to know about a table written as
         # SQL (see write_sql), in the order the tables were written.
         self.sql_tables = {}
@@ -1118,8 +1177,15 @@ class Runner:
             deps = set((column.get("generator") or {}).get("own_column_refs", []))
             # A reference to the table itself reads the keys of its own
             # records: the key column has to be there first.
-            if self.is_self_reference(table, column) and column.get("fk_column") != column["name"]:
-                deps.add(column["fk_column"])
+            if self.is_self_reference(table, column):
+                if column.get("fk_column") != column["name"]:
+                    deps.add(column["fk_column"])
+                # ...and so do the columns its conditions look at.
+                deps.update(
+                    condition.get("column")
+                    for condition in column.get("fk_conditions") or []
+                    if condition.get("column") and condition.get("column") != column["name"]
+                )
             return deps
 
         remaining = {c["name"]: c for c in columns}
@@ -1357,20 +1423,15 @@ class Runner:
             return self.default_by_type(table, column, n)
 
         if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
-            ref_table, ref_column = column.get("fk_table"), column.get("fk_column")
             if self.is_self_reference(table, column):
                 return self.self_reference(table, column, n, params)
-            ref_values = self.values(ref_table, ref_column)
-            if ref_values is None:
-                raise RuntimeError(
-                    f'Column {table["label"]}.{column["name"]}: referenced values '
-                    f'{ref_table}.{ref_column} are not available'
-                )
-            # Only records that have a key can be pointed at.
-            parents = pd.Series(ref_values).dropna().reset_index(drop=True)
+            # Only records that have a key — and meet the conditions of the
+            # foreign key, if it has any — can be pointed at.
+            parents = self.fk_parents(table, column)
             if len(parents) == 0:
                 # Nothing to point at — the parent has no records (or none with
-                # a key), so every reference stays empty.
+                # a key, or none that meets the conditions), so every reference
+                # stays empty.
                 return pd.Series([None] * n, dtype=object)
             # Picked by position, which keeps the parent's type (a nullable
             # integer key stays one instead of turning into floats).
@@ -1427,6 +1488,13 @@ class Runner:
             if "functions" not in defn:
                 defn["functions"] = build_custom_functions(defn)
             generate, parse_params = defn["functions"]
+            if n == 0:
+                # A table without records — its referenced table has none, or
+                # none that meets the conditions of the foreign key — has
+                # nothing to compute. The code is not run for it: it would be
+                # handed empty columns of no particular type, which code
+                # written for values rarely copes with.
+                return pd.Series([], dtype=object)
             # Custom code may draw from numpy's or Python's global generators
             # instead of ctx.rng — they are restarted from this column's stream,
             # so that such code repeats itself with the same seed as well.
@@ -1756,6 +1824,153 @@ class Runner:
         """`True` for a foreign key column that points at the table it belongs to."""
         return bool(column.get("fk")) and bool(column.get("fk_table")) and column.get("fk_table") == table["label"]
 
+    def condition_operand(self, table, column, condition, kind, text):
+        """
+        The value a condition compares with, as the kind of value its column
+        holds (see comparable_values) — with a message that names the foreign
+        key and the condition for a text that is none of that kind.
+        """
+        subject = f'{self.where(table, column)}: the condition on "{condition.get("column")}"'
+        if kind == "number":
+            raw = text.replace(",", ".")
+            try:
+                # A whole number stays one: a key beyond 2^53 is no exact float.
+                return int(raw) if re.fullmatch(r"[+-]?\d+", raw) else float(raw)
+            except ValueError:
+                raise RuntimeError(f'{subject} compares numbers, and "{text}" is none') from None
+        if kind == "boolean":
+            word = text.lower()
+            if word not in TRUE_WORDS + FALSE_WORDS:
+                raise RuntimeError(f'{subject} compares truth values, and "{text}" is none (use "true" or "false")')
+            return word in TRUE_WORDS
+        if kind == "moment":
+            try:
+                # A fixed date, or one relative to the reference date ("today-90d").
+                return self.resolve_moment(table, column, text)
+            except RuntimeError:
+                raise RuntimeError(
+                    f'{subject} compares dates, and "{text}" is none (use e.g. "2026-01-31" or "today-90d")'
+                ) from None
+        if kind == "duration":
+            if not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", text):
+                raise RuntimeError(f'{subject} compares times of day, and "{text}" is none (use e.g. "08:30")')
+            return pd.Timedelta(text if text.count(":") == 2 else f"{text}:00")
+        return text
+
+    def condition_mask(self, table, column, condition, values, ctype):
+        """
+        Which of `values` — one column of the referenced table — meet one
+        condition of a foreign key (see FkCondition in src/table/model.ts).
+
+        A missing value meets no comparison but `!=`: it is not equal to
+        anything. An empty value to compare with asks for exactly the missing
+        ones (`=`) or for the others (`!=`); an empty text counts as missing
+        there, since a file read back could not tell the two apart.
+        """
+        series = pd.Series(values).reset_index(drop=True)
+        present = series.notna().to_numpy()
+        kind, comparable = comparable_values(series, ctype)
+        operator = str(condition.get("operator") or "=").strip()
+        text = str(condition.get("value") if condition.get("value") is not None else "").strip()
+        subject = f'{self.where(table, column)}: the condition on "{condition.get("column")}"'
+
+        def met(compare):
+            """The records that have a value and for which `compare` holds."""
+            hit = np.zeros(len(series), dtype=bool)
+            if present.any():
+                hit[present] = pd.Series(compare(comparable[present])).fillna(False).to_numpy(dtype=bool)
+            return hit
+
+        if operator in ("=", "!="):
+            if text == "":
+                hit = ~present
+                if kind == "text":
+                    hit = hit | (comparable == "").to_numpy(dtype=bool)
+            else:
+                operand = self.condition_operand(table, column, condition, kind, text)
+                hit = met(lambda present_values: present_values == operand)
+            return hit if operator == "=" else ~hit
+        if operator == "in":
+            entries = split_list(text)
+            if not entries:
+                raise RuntimeError(f"{subject} has no values to compare with")
+            operands = [self.condition_operand(table, column, condition, kind, entry) for entry in entries]
+            return met(lambda present_values: present_values.isin(operands))
+        ordering = CONDITION_ORDERINGS.get(operator)
+        if ordering is None:
+            raise RuntimeError(f'{subject} uses the unknown comparison "{operator}" (use =, !=, <, <=, >, >= or in)')
+        if text == "":
+            raise RuntimeError(f"{subject} has no value to compare with")
+        operand = self.condition_operand(table, column, condition, kind, text)
+        return met(lambda present_values: ordering(present_values, operand))
+
+    def fk_condition_mask(self, table, column):
+        """
+        Which records of the referenced table a foreign key may point at: the
+        ones that meet EVERY condition of the column — `None` for a foreign
+        key without conditions, where any record will do.
+        """
+        conditions = column.get("fk_conditions") or []
+        if not conditions:
+            return None
+        ref_table = column.get("fk_table")
+        definition = self.tables.get(ref_table) or {}
+        types = {c["name"]: c.get("type") for c in definition.get("columns", [])}
+        mask = None
+        for condition in conditions:
+            name = condition.get("column") or ""
+            values = self.values(ref_table, name) if name else None
+            if values is None:
+                raise RuntimeError(
+                    f'{self.where(table, column)}: the condition on "{name}" cannot be checked — '
+                    f"{ref_table} has no such column (or it is not generated yet)"
+                )
+            met = self.condition_mask(table, column, condition, values, types.get(name))
+            mask = met if mask is None else mask & met
+        return mask
+
+    @staticmethod
+    def describe_conditions(column):
+        """The conditions of a foreign key as one line for a message."""
+        return " and ".join(
+            f'{c.get("column")} {c.get("operator") or "="} "{c.get("value") if c.get("value") is not None else ""}"'
+            for c in column.get("fk_conditions") or []
+        )
+
+    def fk_parents(self, table, column):
+        """
+        The keys a foreign key column can take: the values of the referenced
+        column in the records that have one and — if the foreign key has
+        conditions — meet them. Kept for the table being generated when there
+        are conditions: drawing duplicates again asks for them repeatedly, and
+        each time would read the columns of the conditions from the store.
+        """
+        name = column["name"]
+        if name in self.fk_parent_cache:
+            return self.fk_parent_cache[name]
+        ref_table, ref_column = column.get("fk_table"), column.get("fk_column")
+        ref_values = self.values(ref_table, ref_column)
+        if ref_values is None:
+            raise RuntimeError(f"{self.where(table, column)}: referenced values {ref_table}.{ref_column} are not available")
+        parents = pd.Series(ref_values).reset_index(drop=True)
+        mask = self.fk_condition_mask(table, column)
+        if mask is None:
+            return parents.dropna().reset_index(drop=True)
+        if len(mask) > 0 and not mask.any():
+            # Most likely a value that is spelled differently in the data — said
+            # here, since all the run shows otherwise is empty references.
+            emit(
+                "log",
+                table=table["label"],
+                message=(
+                    f"Column {name}: none of the {len(mask)} records of {ref_table} meets "
+                    f"{self.describe_conditions(column)} — there is nothing to point at."
+                ),
+            )
+        parents = parents[mask].dropna().reset_index(drop=True)
+        self.fk_parent_cache[name] = parents
+        return parents
+
     def self_reference(self, table, column, n, params):
         """
         A foreign key to the table itself: a hierarchy — employees and their
@@ -1770,6 +1985,10 @@ class Runner:
         it, the share the column leaves empty (`null_percent`). `max_depth`
         limits the number of levels (a root is level 1); a column that has to
         be unique gives every record at most one child, i.e. chains.
+
+        With conditions only the records that meet them can be a parent ("the
+        superior is a manager"); a record without such a record before it
+        becomes a root as well.
         """
         label, name, key_column = table["label"], column["name"], column.get("fk_column")
         if key_column == name:
@@ -1791,18 +2010,33 @@ class Runner:
         positions = np.arange(n, dtype=np.int64)
         roots = self.null_mask(label, name, n, self.null_share(table, column))
         roots[0] = True
+        # Which records can be a parent at all (None: every one of them).
+        eligible = self.fk_condition_mask(table, column)
         if name in self.unique_columns:
             # Each record the child of the one before it; a root starts a new
             # chain, and so does the record that would exceed the depth.
+            if eligible is not None:
+                # ...or whose predecessor cannot be pointed at.
+                roots = roots | ~np.concatenate(([False], eligible[:-1]))
             if max_depth is not None:
                 last_root = np.maximum.accumulate(np.where(roots, positions, 0))
                 roots = roots | ((positions - last_root) % max_depth == 0)
             parent = np.where(roots, -1, positions - 1)
         else:
             # Evenly among the records before it: floor(u * i) is one of 0..i-1.
-            parent = np.where(roots, -1, (self.rng.random(n) * positions).astype(np.int64))
+            draw = self.rng.random(n)
+            if eligible is None:
+                parent = np.where(roots, -1, (draw * positions).astype(np.int64))
+            else:
+                # The same among the records before it that meet the
+                # conditions; one that has none before it is a root.
+                candidates = np.flatnonzero(eligible)
+                before = np.searchsorted(candidates, positions)
+                roots = roots | (before == 0)
+                picked = np.minimum((draw * before).astype(np.int64), max(len(candidates) - 1, 0))
+                parent = np.where(roots, -1, candidates[picked]) if len(candidates) > 0 else np.full(n, -1, dtype=np.int64)
             if max_depth is not None:
-                parent = self.limit_depth(parent, max_depth)
+                parent = self.limit_depth(parent, max_depth, eligible)
 
         # A record without a key cannot be pointed at; its children become roots.
         has_parent = parent >= 0
@@ -1810,11 +2044,13 @@ class Runner:
         parent[keyless] = -1
         return null_out(keys.iloc[np.where(parent >= 0, parent, 0)].reset_index(drop=True), parent < 0)
 
-    def limit_depth(self, parent, max_depth):
+    def limit_depth(self, parent, max_depth, eligible=None):
         """
         Re-attaches the records of a forest (`parent` holds the position of
         each record's parent, -1 for a root) that lie deeper than `max_depth`
-        levels to an earlier record that is not on the last level.
+        levels to an earlier record that is not on the last level — and, where
+        the foreign key has conditions, is one of the `eligible` records. A
+        record that finds none becomes a root.
 
         One pass is enough: a record that moves up takes everything below it
         along, so nothing gets deeper by it — and what it is attached to was
@@ -1835,12 +2071,234 @@ class Runner:
         too_deep = np.flatnonzero(depth > max_depth)
         if len(too_deep) == 0:
             return parent
-        # The first record is a root, so every other one has a candidate before it.
-        candidates = np.flatnonzero(depth < max_depth)
-        before = np.searchsorted(candidates, too_deep)
         parent = parent.copy()
-        parent[too_deep] = candidates[(self.rng.random(len(too_deep)) * before).astype(np.int64)]
+        draw = self.rng.random(len(too_deep))
+        if eligible is None:
+            # The first record is a root, so every other one has a candidate before it.
+            candidates = np.flatnonzero(depth < max_depth)
+            before = np.searchsorted(candidates, too_deep)
+            parent[too_deep] = candidates[(draw * before).astype(np.int64)]
+            return parent
+        candidates = np.flatnonzero((depth < max_depth) & eligible)
+        if len(candidates) == 0:
+            parent[too_deep] = -1
+            return parent
+        before = np.searchsorted(candidates, too_deep)
+        picked = np.minimum((draw * before).astype(np.int64), len(candidates) - 1)
+        parent[too_deep] = np.where(before == 0, -1, candidates[picked])
         return parent
+
+    def plan_additional(self, table, n):
+        """
+        The records foreign keys of other tables add to this one (see
+        Column.fkAdditionalRecords in src/table/model.ts): "25 more customers
+        that are active", so that the foreign key asking for them always finds
+        something to point at. They follow the table's own `n` records, one
+        group per foreign key; the new number of records is returned.
+
+        They are records like the others — numbered on, unique where the table
+        is, pointed at by whoever references the table — except that the
+        columns the conditions look at are made to meet them (see
+        pin_lookup_rows and meet_conditions).
+        """
+        label = table["label"]
+        start = n
+        for group in table.get("additional_records") or []:
+            count = int(group.get("count") or 0)
+            if count <= 0:
+                continue
+            self.additional.append({**group, "rows": np.arange(start, start + count)})
+            start += count
+            emit(
+                "log",
+                table=label,
+                message=(
+                    f'{count} additional records that meet {self.describe_conditions({"fk_conditions": group.get("conditions")})} '
+                    f'(for {group.get("table")}.{group.get("column")}).'
+                ),
+            )
+        return start
+
+    def asking(self, group):
+        """The foreign key that asks for a group of additional records, as the messages of its conditions name it."""
+        return {"label": group.get("table")}, {"name": group.get("column")}
+
+    def conditions_met(self, group, conditions, values, ctype):
+        """Which of `values` — one column, of any records — meet all the given conditions of a group."""
+        asking_table, asking_column = self.asking(group)
+        met = np.ones(len(values), dtype=bool)
+        for condition in conditions:
+            met &= self.condition_mask(asking_table, asking_column, condition, values, ctype)
+        return met
+
+    def pin_lookup_rows(self, table, column, n):
+        """
+        Called before a column that reads a lookup list is generated: the
+        additional records of the table get rows of that list which meet the
+        conditions on the columns read from it. Settling the ROW rather than
+        the value keeps what else is read from the list in step — the status
+        "shipped" and the flag "completed" still come from one row.
+        """
+        generator = column.get("generator") or {}
+        list_name = (generator.get("params") or {}).get("list", "")
+        key = (table["label"], list_name)
+        lookup = self.lookups.get(list_name)
+        if generator.get("id") != "lookup" or lookup is None or not lookup["columns"] or key in self.pinned_lookups:
+            return
+        self.pinned_lookups.add(key)
+        # Column of this table -> the column of the list it reads.
+        readers = {
+            c["name"]: ((c.get("generator") or {}).get("params") or {}).get("column", "")
+            for c in table["columns"]
+            if (c.get("generator") or {}).get("id") == "lookup"
+            and ((c.get("generator") or {}).get("params") or {}).get("list", "") == list_name
+        }
+        types = {c["name"]: c.get("type") for c in table["columns"]}
+        indices = None
+        for number, group in enumerate(self.additional):
+            conditions = [c for c in group.get("conditions") or [] if readers.get(c.get("column")) in lookup["columns"]]
+            if not conditions:
+                continue
+            fits = np.ones(len(lookup["rows"]), dtype=bool)
+            for condition in conditions:
+                values, _weights = self.lookup_column(list_name, readers[condition["column"]])
+                fits &= self.conditions_met(group, [condition], pd.Series(values, dtype=object), types.get(condition["column"]))
+            _values, weights = self.lookup_column(list_name, lookup["columns"][0])
+            weights = np.asarray(weights, dtype=float) * fits
+            if weights.sum() <= 0:
+                # Rows of weight 0 are never drawn — unless they are all there is.
+                weights = fits.astype(float)
+            if weights.sum() <= 0:
+                raise RuntimeError(
+                    f'{self.where(*self.asking(group))}: no row of lookup list "{list_name}" meets '
+                    f'{self.describe_conditions({"fk_conditions": conditions})}, so no additional record of '
+                    f'{table["label"]} can either'
+                )
+            if indices is None:
+                indices = np.array(self.lookup_indices(table, list_name, n), dtype=np.int64, copy=True)
+            stream = self.stream(STREAM_ADDITIONAL, table["label"], list_name, number)
+            indices[group["rows"]] = stream.choice(len(weights), size=len(group["rows"]), p=weights / weights.sum())
+        if indices is not None:
+            self.lookup_row_indices[key] = indices
+
+    def meet_conditions(self, table, column, n):
+        """
+        Called once a column is generated: makes the additional records of the
+        table meet the conditions that look at this column.
+
+        A value the conditions name (`=`, `in`) is simply set — one of them at
+        random where there are several. Where they only fence the value in
+        (`!=`, `<`, `>=` …), the column's generator is asked again for the
+        records that miss, until all of them fit; a generator that never
+        yields such a value stops the run with a message that says so.
+        """
+        label, name = table["label"], column["name"]
+        ctype = column.get("type")
+        for number, group in enumerate(self.additional):
+            conditions = [c for c in group.get("conditions") or [] if c.get("column") == name]
+            if not conditions:
+                continue
+            rows = group["rows"]
+            subject = f'{self.where(*self.asking(group))}: {self.describe_conditions({"fk_conditions": conditions})}'
+
+            def missing():
+                values = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[rows]
+                return ~self.conditions_met(group, conditions, values, ctype)
+
+            miss = missing()
+            if not miss.any():
+                continue
+            values = pd.Series(self.data[label][name]).reset_index(drop=True)
+            kind, _comparable = comparable_values(values, ctype)
+            as_text = pd.api.types.is_object_dtype(values.dtype) or pd.api.types.is_string_dtype(values.dtype)
+            operator_of = lambda c: str(c.get("operator") or "=").strip()  # noqa: E731
+            text_of = lambda c: str(c.get("value") if c.get("value") is not None else "").strip()  # noqa: E731
+            equal = [c for c in conditions if operator_of(c) == "="]
+            listed = [c for c in conditions if operator_of(c) == "in"]
+
+            if any(text_of(c) == "" for c in equal):
+                # "Has no value": left empty.
+                mask = np.zeros(n, dtype=bool)
+                mask[rows[miss]] = True
+                self.data[label][name] = null_out(values, mask)
+            elif equal or listed:
+                source = equal[0] if equal else listed[0]
+                texts = [text_of(source)] if equal else split_list(text_of(source))
+                # A column of texts keeps the value as typed; any other holds what the text stands for.
+                named = [
+                    text if as_text else self.condition_operand(*self.asking(group), source, kind, text)
+                    for text in texts
+                ]
+                probe = pd.Series(named, dtype=object) if as_text else pd.Series(named)
+                fitting = [value for value, fits in zip(named, self.conditions_met(group, conditions, probe, ctype)) if fits]
+                if not fitting:
+                    raise RuntimeError(f"{subject} cannot be met by any value: the conditions on {name} contradict each other")
+                stream = self.stream(STREAM_ADDITIONAL, label, name, number)
+                picked = pd.Series([fitting[i] for i in stream.integers(0, len(fitting), size=int(miss.sum()))])
+                self.data[label][name] = self.with_values(values, rows[miss], picked)
+            else:
+                generator_id = (column.get("generator") or {}).get("id", "")
+                if not self.draws_again(column):
+                    raise RuntimeError(
+                        f"{subject} cannot be met by the additional records of {label}: the values of {name} follow from "
+                        f'the rest of the record (generator "{generator_id}") and cannot be drawn again — '
+                        'compare with "=" or "in" to have the value set'
+                    )
+                for attempt in range(1, ADDITIONAL_ATTEMPTS + 1):
+                    positions = rows[miss]
+                    fresh = self.drawn_again(table, column, positions, n, attempt, STREAM_ADDITIONAL)
+                    current = pd.Series(self.data[label][name]).reset_index(drop=True)
+                    self.data[label][name] = self.with_values(current, positions, fresh)
+                    miss = missing()
+                    if not miss.any():
+                        break
+                else:
+                    raise RuntimeError(
+                        f"{subject}: {int(miss.sum())} of the {len(rows)} additional records of {label} still do not "
+                        f"meet it after {ADDITIONAL_ATTEMPTS} attempts — the generator of {label}.{name} does not yield "
+                        "such values"
+                    )
+
+    @staticmethod
+    def with_values(values, positions, fresh):
+        """A column with other values at `positions`, in its own type where they fit it and as objects where not."""
+        values = pd.Series(values).reset_index(drop=True).copy()
+        fresh = pd.Series(fresh).reset_index(drop=True)
+        if values.dtype != fresh.dtype:
+            try:
+                fresh = fresh.astype(values.dtype)
+            except (TypeError, ValueError):
+                values, fresh = values.astype(object), fresh.astype(object)
+        values.iloc[positions] = fresh.to_numpy()
+        return values
+
+    def check_additional(self, table):
+        """
+        The last word on the additional records of a table: every one of them
+        meets every condition it was created for — or the run stops. What was
+        set can be undone later (a column that has to be unique draws its
+        duplicates again), and records that only claim to fit would be worse
+        than none.
+        """
+        label = table["label"]
+        types = {c["name"]: c.get("type") for c in table["columns"]}
+        for group in self.additional:
+            for condition in group.get("conditions") or []:
+                name = condition.get("column") or ""
+                subject = f'{self.where(*self.asking(group))}: {self.describe_conditions({"fk_conditions": [condition]})}'
+                if name not in self.data[label]:
+                    raise RuntimeError(f'{subject} cannot be met by additional records — {label} has no column "{name}"')
+                values = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[group["rows"]]
+                miss = ~self.conditions_met(group, [condition], values, types.get(name))
+                if miss.any():
+                    why = (
+                        f" — {label}.{name} has to be unique, and the same value cannot be set twice"
+                        if name in self.unique_columns
+                        else ""
+                    )
+                    raise RuntimeError(
+                        f"{subject}: {int(miss.sum())} of the {len(values)} additional records of {label} do not meet it{why}"
+                    )
 
     def null_mask(self, label, name, n, share):
         """
@@ -1878,15 +2336,17 @@ class Runner:
         fixed = ("combine", "lookup", "related", "constant", "sequence")
         return (column.get("generator") or {}).get("id", "") not in fixed
 
-    def drawn_again(self, table, column, positions, n, attempt):
+    def drawn_again(self, table, column, positions, n, attempt, kind=STREAM_UNIQUE):
         """
         Other values for the records at `positions` of a column, from a stream
         of this attempt's own — so that asking for uniqueness changes nothing
-        about the values that were unique to begin with.
+        about the values that were unique to begin with. `kind` keeps the
+        streams of the two who ask apart: uniqueness, and the conditions the
+        additional records of a table have to meet (see meet_conditions).
         """
         generator = column.get("generator") or {}
         params = generator.get("params", {})
-        self.rng = self.stream(STREAM_UNIQUE, table["label"], column["name"], attempt)
+        self.rng = self.stream(kind, table["label"], column["name"], attempt)
         templated = any(isinstance(value, str) and PARAM_TEMPLATE_RE.search(value) for value in params.values())
         gen_id = generator.get("id", "")
         if templated or gen_id.startswith("custom:") or gen_id == "date-offset":
@@ -1948,14 +2408,14 @@ class Runner:
 
         if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
             # Every parent at most once: a one-to-one relation. Drawn without
-            # replacement from the parents that exist.
-            parents = pd.Series(self.values(column.get("fk_table"), column.get("fk_column"))).dropna()
-            parents = parents.drop_duplicates().reset_index(drop=True)
+            # replacement from the parents that exist (and meet the conditions).
+            parents = self.fk_parents(table, column).drop_duplicates().reset_index(drop=True)
             wanted = values.notna().to_numpy()
             if int(wanted.sum()) > len(parents):
+                limited = f" that meet {self.describe_conditions(column)}" if column.get("fk_conditions") else ""
                 raise RuntimeError(
                     f"Column {label}.{name} must be unique, but {int(wanted.sum())} records need a parent of their own "
-                    f'and {column.get("fk_table")}.{column.get("fk_column")} has only {len(parents)}'
+                    f'and {column.get("fk_table")}.{column.get("fk_column")} has only {len(parents)}{limited}'
                 )
             positions = np.zeros(n, dtype=np.int64)
             positions[wanted] = stream.permutation(len(parents))[: int(wanted.sum())]
@@ -2038,6 +2498,9 @@ class Runner:
         self.data[label] = {}
         # Columns whose empty values were already set while generating them.
         self.nulled = set()
+        self.fk_parent_cache = {}
+        self.additional = []
+        self.pinned_lookups = set()
         unique, composite_key = self.unique_plan(table)
         self.unique_columns = unique
         # A lookup list read by a column that has to be unique hands out each of
@@ -2064,23 +2527,36 @@ class Runner:
                 )
             n = len(lookup["rows"])
             self.lookup_row_indices[(label, driving_lookup)] = np.arange(n, dtype=np.int64)
+            asked = next((g for g in table.get("additional_records") or [] if int(g.get("count") or 0) > 0), None)
+            if asked is not None:
+                # One record per list row, each row once: there is none left for another record.
+                raise RuntimeError(
+                    f'{self.where(*self.asking(asked))}: table {label} gets exactly one record per row of lookup list '
+                    f'"{driving_lookup}", so no additional records can be created in it'
+                )
         elif table.get("driving_fk"):
             driving = table["driving_fk"]
             parent_label, parent_column = driving["table"], driving["column"]
-            parent_values = self.values(parent_label, parent_column)
-            if parent_values is None:
-                raise RuntimeError(
-                    f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
-                )
-            # Only records that have a key get children.
-            parent_values = pd.Series(parent_values).dropna().reset_index(drop=True)
+            driving_name = table["driving_fk_column"]
+            driving_column = next((c for c in table["columns"] if c["name"] == driving_name), None)
+            if driving_column is not None and driving_column.get("fk_conditions"):
+                # Only the records that meet the conditions of the foreign key
+                # get children: "one delivery per order that was shipped".
+                parent_values = self.fk_parents(table, driving_column)
+            else:
+                parent_values = self.values(parent_label, parent_column)
+                if parent_values is None:
+                    raise RuntimeError(
+                        f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
+                    )
+                # Only records that have a key get children.
+                parent_values = pd.Series(parent_values).dropna().reset_index(drop=True)
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
             counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
             n = int(counts.sum())
             # The driving FK column is produced right during row construction:
             # every record of the referenced table gets `counts` related
             # records. Repeated by position, which keeps the parent's type.
-            driving_name = table["driving_fk_column"]
             self.data[label][driving_name] = parent_values.iloc[
                 np.repeat(np.arange(len(parent_values)), counts)
             ].reset_index(drop=True)
@@ -2092,14 +2568,41 @@ class Runner:
                     f'{parent_label} is {lo}..{hi} — use "1" or "0..1" in the project, or a value of {parent_label}.'
                     f"{parent_column} that occurs only once"
                 )
+            total = self.plan_additional(table, n)
+            if total > n:
+                # The additional records need a parent, too: one of the same
+                # records, drawn as a foreign key that does not decide the rows
+                # draws it — or, where every parent has one record at most, one
+                # of those that are still without.
+                taken = self.data[label][driving_name]
+                if driving_name in unique:
+                    free = parent_values[~parent_values.isin(taken)].drop_duplicates().reset_index(drop=True)
+                    if len(free) < total - n:
+                        raise RuntimeError(
+                            f"Column {label}.{driving_name} must be unique, but the {total - n} additional records of "
+                            f"{label} need a record of {parent_label} of their own and only {len(free)} are without one"
+                        )
+                    picked = free.iloc[self.rng.permutation(len(free))[: total - n]]
+                elif len(parent_values) > 0:
+                    picked = parent_values.iloc[self.rng.integers(0, len(parent_values), size=total - n)]
+                else:
+                    picked = pd.Series([None] * (total - n), dtype=object)
+                self.data[label][driving_name] = pd.concat([taken, picked], ignore_index=True)
+                n = total
+                if driving_column is not None:
+                    self.meet_conditions(table, driving_column, n)
         else:
-            n = int(table["records"])
+            n = self.plan_additional(table, int(table["records"]))
 
         self.row_counts[label] = n
 
         for column in self.sorted_columns(table):
             self.rng = self.stream(STREAM_COLUMN, label, column["name"])
+            if self.additional:
+                self.pin_lookup_rows(table, column, n)
             self.data[label][column["name"]] = self.generate_column(table, column, n).reset_index(drop=True)
+            if self.additional:
+                self.meet_conditions(table, column, n)
             if column["name"] in unique:
                 self.make_unique(table, column, n)
             # Column-by-column progress for the run log (output channel).
@@ -2116,7 +2619,15 @@ class Runner:
             name = column["name"]
             share = self.null_share(table, column)
             if share > 0 and name not in self.nulled and name in self.data[label]:
-                self.data[label][name] = null_out(self.data[label][name], self.null_mask(label, name, n, share))
+                mask = self.null_mask(label, name, n, share)
+                for group in self.additional:
+                    if any(condition.get("column") == name for condition in group.get("conditions") or []):
+                        # What was made to meet a condition is not emptied again.
+                        mask[group["rows"]] = False
+                self.data[label][name] = null_out(self.data[label][name], mask)
+
+        if self.additional:
+            self.check_additional(table)
 
         return n
 

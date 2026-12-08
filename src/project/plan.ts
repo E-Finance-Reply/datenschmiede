@@ -3,7 +3,17 @@ import { validateProjectSettings, validateRequiredTables } from './validation';
 import { formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { parseCardinality, parseCount } from '../table/cardinality';
-import { StructureNode, Table, createDefaultParquetOptions, createDefaultSqlOptions, outgoingFkColumn, parseNullPercent } from '../table/model';
+import {
+	StructureNode,
+	Table,
+	createDefaultParquetOptions,
+	createDefaultSqlOptions,
+	fkAdditionalRecordsOf,
+	fkConditionsOf,
+	outgoingFkColumn,
+	parseAdditionalRecords,
+	parseNullPercent,
+} from '../table/model';
 import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { GeneratorBase, generatorsById } from '../generator/base';
 import { CustomGenerator } from '../generator/custom';
@@ -27,6 +37,18 @@ export interface PlanColumn {
 	fk: boolean;
 	fk_table: string;
 	fk_column: string;
+	/**
+	 * Conditions the referenced record has to meet (see Column.fkConditions):
+	 * the foreign key only points at records of `fk_table` that meet all of
+	 * them — and, where it decides the table's rows, only those get records.
+	 */
+	fk_conditions: { column: string; operator: string; value: string }[];
+	/**
+	 * How many records that meet the conditions the foreign key adds to
+	 * `fk_table` (see Column.fkAdditionalRecords), 0 for none. What a run acts
+	 * on is the list the referenced table carries: PlanTable.additional_records.
+	 */
+	fk_additional_records: number;
 	/** Column is generated but not written to the output file (see Column.hidden). */
 	hidden: boolean;
 	/** The values must be distinct (see Column.unique); a primary key is read from `pk`. */
@@ -34,6 +56,19 @@ export interface PlanColumn {
 	/** Share of the values to leave empty, 0..100 (see Column.nullPercent). */
 	null_percent: number;
 	generator: (GeneratorConfig & { table_refs: string[]; own_column_refs: string[] }) | null;
+}
+
+/**
+ * Records a table gets on top of its own count because a foreign key of another
+ * table asks for them (see Column.fkAdditionalRecords): `count` records that
+ * meet `conditions`, appended to the others.
+ */
+export interface PlanAdditionalRecords {
+	count: number;
+	conditions: { column: string; operator: string; value: string }[];
+	/** The foreign key that asks for them — its table and column, for the messages of a run. */
+	table: string;
+	column: string;
 }
 
 /** One table of the plan, including its record count and output settings. */
@@ -51,6 +86,8 @@ export interface PlanTable {
 	 * ignored — see Table.drivingLookup and run_table in python/generate.py.
 	 */
 	driving_lookup: string | null;
+	/** What foreign keys of other tables add to this one (see attachAdditionalRecords); empty for most. */
+	additional_records: PlanAdditionalRecords[];
 	columns: PlanColumn[];
 	output: PlanOutput;
 }
@@ -345,6 +382,20 @@ export function buildPlanColumns(
 				formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'null-invalid', detail: rawNullPercent }),
 			);
 		}
+		// The same goes for a number of additional records that is none, and for
+		// a hierarchy that asks for some: its records are the ones that point.
+		const rawAdditional = fkAdditionalRecordsOf(column);
+		let additionalRecords = 0;
+		if (rawAdditional !== '') {
+			const parsed = parseAdditionalRecords(rawAdditional);
+			if (parsed === null) {
+				errors.push(formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'fk-additional-invalid', detail: rawAdditional }));
+			} else if (column.fkTable.trim() === label) {
+				errors.push(formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'fk-additional-self' }));
+			} else {
+				additionalRecords = parsed;
+			}
+		}
 		return {
 			name: column.name,
 			type: column.type,
@@ -352,6 +403,12 @@ export function buildPlanColumns(
 			fk: column.fk,
 			fk_table: column.fkTable.trim(),
 			fk_column: column.fkColumn.trim(),
+			fk_conditions: fkConditionsOf(column).map((condition) => ({
+				column: condition.column.trim(),
+				operator: condition.operator.trim() || '=',
+				value: condition.value.trim(),
+			})),
+			fk_additional_records: additionalRecords,
 			hidden: column.hidden,
 			unique: !!column.unique,
 			null_percent: nullPercent ?? 0,
@@ -414,6 +471,45 @@ export function toPlanFileGenerators(entries: PlanFileGeneratorSource[]): Plan['
 		});
 	}
 	return result;
+}
+
+/**
+ * Hands every table the records that foreign keys of the others add to it (see
+ * Column.fkAdditionalRecords): the table a foreign key points at is generated
+ * first, so it has to know what will be asked of it. A foreign key whose table
+ * is not among `tables` adds nothing — it is not generated.
+ *
+ * @param limit An upper bound for each number (the preview's handful of records).
+ */
+export function attachAdditionalRecords(tables: PlanTable[], errors: string[], limit?: number): void {
+	const byLabel = new Map(tables.map((table) => [table.label, table] as const));
+	for (const table of tables) {
+		for (const column of table.columns) {
+			const target = column.fk_additional_records > 0 && column.fk_table !== table.label ? byLabel.get(column.fk_table) : undefined;
+			if (!target) {
+				continue;
+			}
+			if (target.driving_lookup) {
+				// One record per list row, each row once: there is no row left for another record.
+				errors.push(
+					l10n.t(
+						'Column "{0}.{1}": table "{2}" gets exactly one record per row of lookup list "{3}", so no additional records can be created in it.',
+						table.label,
+						column.name,
+						target.label,
+						target.driving_lookup,
+					),
+				);
+				continue;
+			}
+			target.additional_records.push({
+				count: limit === undefined ? column.fk_additional_records : Math.min(column.fk_additional_records, limit),
+				conditions: column.fk_conditions,
+				table: table.label,
+				column: column.name,
+			});
+		}
+	}
 }
 
 /**
@@ -500,10 +596,12 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 			driving_fk: driving && !drivingLookup ? { table: driving.fkTable.trim(), column: driving.fkColumn.trim() } : null,
 			driving_fk_column: driving && !drivingLookup ? driving.name : null,
 			driving_lookup: drivingLookup || null,
+			additional_records: [],
 			columns,
 			output: toPlanOutput(table),
 		});
 	}
+	attachAdditionalRecords(tables, errors);
 
 	if (errors.length > 0) {
 		return { errors };
@@ -542,22 +640,29 @@ export function planTableSummary(table: PlanTable): string {
 		: typeof table.records === 'number'
 			? `${table.records} records`
 			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
-	return `${table.label}: ${records}`;
+	// What foreign keys of other tables add on top, each named with who asks for it.
+	const additional = table.additional_records.map((group) => `, plus ${group.count} for ${group.table}.${group.column}`).join('');
+	return `${table.label}: ${records}${additional}`;
 }
 
 /**
  * Multiplies the fixed record counts of a plan — a tenth of the data for a
  * quick check, ten times as much for a load test. Counts per referenced record
  * ("1..3 per customer") stay as they are: they scale with the tables they hang
- * on. A table that had records keeps at least one.
+ * on. A table that had records keeps at least one. The records a foreign key
+ * adds to the table it points at are a fixed number, too, and scale with it.
  */
 export function scalePlan(plan: Plan, factor: number): Plan {
+	const scaled = (count: number) => Math.max(1, Math.round(count * factor));
 	return {
 		...plan,
-		tables: plan.tables.map((table) =>
-			typeof table.records === 'number' && !table.driving_lookup && table.records > 0
-				? { ...table, records: Math.max(1, Math.round(table.records * factor)) }
-				: table,
-		),
+		tables: plan.tables.map((table) => ({
+			...table,
+			...(typeof table.records === 'number' && !table.driving_lookup && table.records > 0 ? { records: scaled(table.records) } : {}),
+			additional_records: table.additional_records.map((group) => ({ ...group, count: scaled(group.count) })),
+			columns: table.columns.map((column) =>
+				column.fk_additional_records > 0 ? { ...column, fk_additional_records: scaled(column.fk_additional_records) } : column,
+			),
+		})),
 	};
 }

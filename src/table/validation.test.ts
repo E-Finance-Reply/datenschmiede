@@ -192,3 +192,96 @@ test('the depth of a hierarchy survives being written and read', () => {
 	assert.equal(selfReferenceDepth(read.columns[1]), '3');
 	assert.equal(selfReferenceDepth(read.columns[0]), '');
 });
+
+// The conditions of a foreign key (see Runner.fk_condition_mask in python/generate.py).
+const CONDITION_CASES: [name: string, conditions: { column: string; operator: string; value: string }[], expected: string[]][] = [
+	['no condition', [], []],
+	['a comparison with a column of the referenced table', [{ column: 'name', operator: '=', value: 'Ada' }], []],
+	['several conditions', [{ column: 'name', operator: '!=', value: 'Ada' }, { column: 'id', operator: '>=', value: '100' }], []],
+	['an equality with nothing: the records without a value', [{ column: 'name', operator: '=', value: '' }], []],
+	['an inequality with nothing: the records with a value', [{ column: 'name', operator: '!=', value: '  ' }], []],
+	['a list of values', [{ column: 'name', operator: 'in', value: 'Ada, Grace' }], []],
+	['a condition without a column', [{ column: ' ', operator: '=', value: 'x' }], ['fk-condition-column-missing']],
+	['a column the referenced table does not have', [{ column: 'gone', operator: '=', value: 'x' }], ['fk-condition-column-not-found']],
+	['a comparison that does not exist', [{ column: 'name', operator: '~', value: 'x' }], ['fk-condition-operator-invalid']],
+	['an order without a value', [{ column: 'id', operator: '<', value: '' }], ['fk-condition-value-missing']],
+	['a list without a value', [{ column: 'name', operator: 'in', value: ' , ' }], ['fk-condition-value-missing']],
+	[
+		'every condition is checked on its own',
+		[{ column: '', operator: '=', value: '' }, { column: 'gone', operator: '>', value: '' }],
+		['fk-condition-column-missing', 'fk-condition-column-not-found', 'fk-condition-value-missing'],
+	],
+];
+
+for (const [name, fkConditions, expected] of CONDITION_CASES) {
+	test(`a foreign key with ${name} reports ${JSON.stringify(expected)}`, () => {
+		const fk = column({ name: 'customer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', fkConditions, generator: { id: 'foreign-key', params: {} } });
+		assert.deepEqual(kinds(tableWith([fk])), expected);
+	});
+}
+
+test('the conditions of a foreign key to a table that is gone are not checked against its columns', () => {
+	const fk = column({ name: 'customer_id', fk: true, fkTable: 'shop.gone', fkColumn: 'id', fkConditions: [{ column: 'whatever', operator: '<', value: '' }], generator: { id: 'foreign-key', params: {} } });
+	// The missing table is the one thing to fix first; what the condition lacks itself is still said.
+	assert.deepEqual(kinds(tableWith([fk])), ['fk-table-not-found', 'fk-condition-value-missing']);
+});
+
+test('conditions are checked on foreign keys only', () => {
+	const former = column({ name: 'customer_id', fkTable: 'shop.customers', fkColumn: 'id', fkConditions: [{ column: 'gone', operator: '~', value: '' }] });
+	assert.deepEqual(kinds(tableWith([former])), []);
+});
+
+test('a hierarchy may be narrowed by the other columns of its table, not by the reference itself', () => {
+	const key = column({ name: 'id', type: 'integer', pk: true });
+	const kind = column({ name: 'kind' });
+	const parent = (fkConditions: { column: string; operator: string; value: string }[]) =>
+		column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', fkConditions, generator: { id: 'foreign-key', params: {} } });
+	// A column the workspace list does not know yet counts: the table itself is at hand.
+	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'kind', operator: '=', value: 'group' }])])), []);
+	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'parent_id', operator: '=', value: '' }])])), ['fk-condition-self-column']);
+	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'gone', operator: '=', value: 'x' }])])), ['fk-condition-column-not-found']);
+});
+
+// The number of records a foreign key adds to the table it points at (see Runner.plan_additional in python/generate.py).
+const ADDITIONAL_CASES: [name: string, overrides: Partial<Column>, expected: string[]][] = [
+	['a number of additional records', { fkAdditionalRecords: '25' }, []],
+	['no number', { fkAdditionalRecords: ' ' }, []],
+	['a number that is none', { fkAdditionalRecords: 'viele' }, ['fk-additional-invalid']],
+	['none at all', { fkAdditionalRecords: '0' }, ['fk-additional-invalid']],
+	['a fraction', { fkAdditionalRecords: '2.5' }, ['fk-additional-invalid']],
+	['a number too large to be exact', { fkAdditionalRecords: '99999999999999999999' }, ['fk-additional-invalid']],
+	['a number but no conditions: nothing is asked for', { fkAdditionalRecords: 'viele', fkConditions: [] }, []],
+	['a table led by a lookup list', { fkTable: 'shop.groups', fkAdditionalRecords: '5' }, ['fk-additional-lookup-led']],
+];
+
+for (const [name, overrides, expected] of ADDITIONAL_CASES) {
+	test(`a foreign key with ${name} reports ${JSON.stringify(expected)}`, () => {
+		const fk = column({
+			name: 'customer_id',
+			fk: true,
+			fkTable: 'shop.customers',
+			fkColumn: 'id',
+			fkConditions: [{ column: 'name', operator: '=', value: 'Ada' }],
+			generator: { id: 'foreign-key', params: {} },
+			...overrides,
+		});
+		const known: KnownTableRef[] = [...KNOWN_TABLES, { label: 'shop.groups', columns: ['id', 'name'], drivingLookup: 'groups' }];
+		assert.deepEqual(validateTable(tableWith([fk]), known, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS).map((issue) => issue.kind), expected);
+	});
+}
+
+test('a hierarchy cannot ask for additional records: its records are the ones that point', () => {
+	const key = column({ name: 'id', type: 'integer', pk: true });
+	const kind = column({ name: 'kind' });
+	const parent = column({
+		name: 'parent_id',
+		type: 'integer',
+		fk: true,
+		fkTable: 'shop.orders',
+		fkColumn: 'id',
+		fkConditions: [{ column: 'kind', operator: '=', value: 'group' }],
+		fkAdditionalRecords: '3',
+		generator: { id: 'foreign-key', params: {} },
+	});
+	assert.deepEqual(kinds(tableWith([key, kind, parent])), ['fk-additional-self']);
+});

@@ -67,6 +67,10 @@ export interface ProjectWebviewStrings {
 	outputFilesColRecords: string;
 	/** Suffix after a referenced table's record count; `{0}` = referenced table. */
 	outputFilesPerRecordSuffix: string;
+	/** Tooltip line of a diagram edge whose foreign key has conditions; `{0}` = the conditions. */
+	diagramEdgeConditions: string;
+	/** Tooltip line below it: `{0}` records that meet the conditions are added to table `{1}`. */
+	diagramEdgeAdditional: string;
 	/** Shown instead of a file name for the temporary file type, which writes no file. */
 	outputFilesTemporaryText: string;
 	outputFilesEmptyText: string;
@@ -206,6 +210,8 @@ const en: ProjectWebviewStrings = {
 	outputFilesColFileName: 'File name',
 	outputFilesColRecords: 'Records',
 	outputFilesPerRecordSuffix: 'per record of {0}',
+	diagramEdgeConditions: 'only where {0}',
+	diagramEdgeAdditional: '+{0} such records in {1}',
 	outputFilesTemporaryText: 'no file — temporary table',
 	outputFilesEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
 
@@ -327,6 +333,8 @@ const de: ProjectWebviewStrings = {
 	outputFilesColFileName: 'Dateiname',
 	outputFilesColRecords: 'Datensätze',
 	outputFilesPerRecordSuffix: 'je Datensatz von {0}',
+	diagramEdgeConditions: 'nur wo {0}',
+	diagramEdgeAdditional: '+{0} solche Datensätze in {1}',
 	outputFilesTemporaryText: 'keine Datei — temporäre Tabelle',
 	outputFilesEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',
 

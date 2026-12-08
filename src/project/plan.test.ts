@@ -67,6 +67,110 @@ test('a primary table gets a fixed count, a table with a foreign key a count per
 	assert.deepEqual(orders.columns[1].generator?.table_refs, ['shop.customers']);
 });
 
+test('the conditions of a foreign key reach the runner trimmed, every column names its own', () => {
+	const narrowed = table('orders', [
+		column('id', { pk: true, type: 'integer' }),
+		column('customer', {
+			fk: true,
+			fkTable: 'shop.customers',
+			fkColumn: 'id',
+			fkConditions: [
+				{ column: ' name ', operator: ' != ', value: ' Ada ' },
+				{ column: 'id', operator: '', value: '' },
+				{ column: 'name', operator: 'in', value: 'Ada, Grace' },
+			],
+			generator: { id: 'foreign-key', params: {} },
+		}),
+		// Conditions left on a column that is no foreign key any more are none.
+		column('note', { fkConditions: [{ column: 'name', operator: '=', value: 'x' }] }),
+	]);
+	const plan = planOf(
+		buildPlan('/work', project([{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '1..3' }]), sources({ 'customers.td': CUSTOMERS, 'orders.td': narrowed })),
+	);
+	const [customers, orders] = plan.tables;
+	assert.deepEqual(customers.columns.map((item) => item.fk_conditions), [[], []]);
+	assert.deepEqual(orders.columns.map((item) => item.fk_conditions), [
+		[],
+		[
+			{ column: 'name', operator: '!=', value: 'Ada' },
+			{ column: 'id', operator: '=', value: '' },
+			{ column: 'name', operator: 'in', value: 'Ada, Grace' },
+		],
+		[],
+	]);
+	// The column the count per customer follows is still the foreign key, conditions or not.
+	assert.equal(orders.driving_fk_column, 'customer');
+});
+
+/** Orders whose customer has to have a name, with `additional` more such customers asked for. */
+function ordersAdding(additional: string, overrides: Partial<Column> = {}): Table {
+	return table('orders', [
+		column('id', { pk: true, type: 'integer' }),
+		column('customer', {
+			fk: true,
+			fkTable: 'shop.customers',
+			fkColumn: 'id',
+			fkConditions: [{ column: 'name', operator: '!=', value: '' }],
+			fkAdditionalRecords: additional,
+			generator: { id: 'foreign-key', params: {} },
+			...overrides,
+		}),
+	]);
+}
+
+const BOTH_COUNTS = [{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '1..3' }];
+
+test('the records a foreign key adds are handed to the table it points at', () => {
+	const invoices = table('invoices', [
+		column('payer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id', fkConditions: [{ column: 'id', operator: '>', value: '5' }], fkAdditionalRecords: '7', generator: { id: 'foreign-key', params: {} } }),
+	]);
+	const plan = planOf(
+		buildPlan(
+			'/work',
+			project([...BOTH_COUNTS, { path: 'invoices.td', records: '1' }]),
+			sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding(' 25 '), 'invoices.td': invoices }),
+		),
+	);
+	const [customers, orders, bills] = plan.tables;
+	assert.deepEqual(customers.additional_records, [
+		{ count: 25, conditions: [{ column: 'name', operator: '!=', value: '' }], table: 'shop.orders', column: 'customer' },
+		{ count: 7, conditions: [{ column: 'id', operator: '>', value: '5' }], table: 'shop.invoices', column: 'payer' },
+	]);
+	assert.deepEqual([orders.additional_records, bills.additional_records], [[], []]);
+	assert.deepEqual(orders.columns.map((item) => item.fk_additional_records), [0, 25]);
+	assert.equal(planTableSummary(customers), 'shop.customers: 100 records, plus 25 for shop.orders.customer, plus 7 for shop.invoices.payer');
+	// A fixed number, like the table's own: it scales with it.
+	const tenth = scalePlan(plan, 0.1);
+	assert.deepEqual(tenth.tables[0].additional_records.map((group) => group.count), [3, 1]);
+	assert.deepEqual(tenth.tables[1].columns.map((item) => item.fk_additional_records), [0, 3]);
+	assert.equal(tenth.tables[0].records, 10);
+	// The plan it was scaled from is left as it was.
+	assert.deepEqual(plan.tables[0].additional_records.map((group) => group.count), [25, 7]);
+});
+
+test('a number of additional records without conditions, or on a column that is no foreign key, asks for nothing', () => {
+	const none = planOf(buildPlan('/work', project(BOTH_COUNTS), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding('25', { fkConditions: [] }) })));
+	assert.deepEqual(none.tables[0].additional_records, []);
+	// (Without its foreign key the table of the orders has a count of its own.)
+	const counts = [BOTH_COUNTS[0], { path: 'orders.td', records: '5' }];
+	const former = planOf(buildPlan('/work', project(counts), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding('25', { fk: false }) })));
+	assert.deepEqual(former.tables[0].additional_records, []);
+});
+
+test('additional records that cannot be created stop the plan with the words of the Problems view', () => {
+	const errors = errorsOf(buildPlan('/work', project(BOTH_COUNTS), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding('viele') })));
+	assert.equal(errors.length, 1);
+	assert.match(errors[0], /"viele" is not a number of additional records/);
+
+	// A table led by a lookup list has one record per list row, and no more.
+	const led: Table = { ...CUSTOMERS, drivingLookup: 'groups' };
+	const withList = { ...sources({ 'customers.td': led, 'orders.td': ordersAdding('5') }), lookups: [{ name: 'groups', lookup: { ...createEmptyLookup('groups'), columns: ['id'], rows: [] } }] };
+	const refused = errorsOf(buildPlan('/work', project(BOTH_COUNTS), withList));
+	assert.deepEqual(refused, [
+		'Column "shop.orders.customer": table "shop.customers" gets exactly one record per row of lookup list "groups", so no additional records can be created in it.',
+	]);
+});
+
 test('without a seed and a reference date the plan names neither: the runner takes its own', () => {
 	const plan = planOf(buildPlan('/work', project([{ path: 'customers.td', records: '5' }]), sources(BOTH)));
 	assert.equal('seed' in plan, false);

@@ -12,7 +12,7 @@
  */
 
 import { Project } from './model';
-import { Table, logicalTableName } from '../table/model';
+import { Table, fkAdditionalRecordsOf, fkConditionText, fkConditionsOf, logicalTableName, parseAdditionalRecords } from '../table/model';
 
 /**
  * A column inside a diagram box — only the fields needed for drawing. Every
@@ -75,6 +75,10 @@ export interface DiagramEdge {
 	 * unlabeled.
 	 */
 	cardinality?: string;
+	/** The conditions of the foreign key, each as it reads (`status = active`) — absent without any. */
+	conditions?: string[];
+	/** How many records that meet the conditions the foreign key adds to the referenced table — absent for none. */
+	additional?: number;
 }
 
 /** The complete diagram model handed to the webview. */
@@ -177,6 +181,14 @@ export function buildProjectDiagram(
 			};
 			if (isDriving && item.row?.secondary && item.row.records) {
 				edge.cardinality = item.row.records;
+			}
+			const conditions = fkConditionsOf(column).map(fkConditionText);
+			if (conditions.length > 0) {
+				edge.conditions = conditions;
+			}
+			const additional = toItself ? null : parseAdditionalRecords(fkAdditionalRecordsOf(column));
+			if (additional !== null) {
+				edge.additional = additional;
 			}
 			const key = `${edge.fromTable}|${edge.fromColumn}|${edge.toTable}|${edge.toColumn}`;
 			if (!seen.has(key)) {

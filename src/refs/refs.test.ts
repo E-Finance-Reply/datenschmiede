@@ -56,7 +56,13 @@ function everyKindOfReference(): Table {
 	table.drivingLookup = 'regions';
 	table.columns = [
 		column('id', { pk: true }),
-		column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'customer_id', generator: { id: 'foreign-key', params: {} } }),
+		column('customer', {
+			fk: true,
+			fkTable: 'shop.customers',
+			fkColumn: 'customer_id',
+			fkConditions: [{ column: 'status', operator: '=', value: 'status' }, { column: '', operator: '=', value: '' }],
+			generator: { id: 'foreign-key', params: {} },
+		}),
 		column('customer_name', { generator: { id: 'related', params: { fk: 'customer', column: 'name' } } }),
 		column('country', { generator: { id: 'lookup', params: { list: 'countries', column: 'code' } } }),
 		column('label', { generator: { id: 'combine', params: { template: '{id}-{country}-{id}' } } }),
@@ -88,6 +94,8 @@ test('every kind of place a table definition names something', () => {
 		[
 			'customer.fk_table -> table shop.customers',
 			'customer.fk_column -> column shop.customers.customer_id',
+			// A condition names a column of the table the foreign key leads to; one without a column names nothing.
+			'customer.fk_condition -> column shop.customers.status',
 			'customer_name.param(fk) -> column shop.orders.customer',
 			// The column of the table the foreign key leads to.
 			'customer_name.param(column) -> column shop.customers.name',
@@ -200,6 +208,43 @@ test('renaming a key column follows it into the foreign keys that name it', () =
 	assert.deepEqual(orders.columns.filter((item) => item.fkTable === 'shop.core.kunden').map((item) => item.fkColumn), ['kd_nr']);
 	// The foreign key column of the orders is also called kunden_nr — it belongs to another table and stays.
 	assert.ok(orders.columns.some((item) => item.name === 'kunden_nr'));
+});
+
+test('renaming a column follows it into the conditions of the foreign keys that look at it', () => {
+	const workspace = tiny();
+	const parent = { ...createEmptyTable('parents'), columns: [column('id', { pk: true }), column('status'), column('region')] };
+	const child = {
+		...createEmptyTable('children'),
+		columns: [
+			column('parent', {
+				fk: true,
+				fkTable: 'parents',
+				fkColumn: 'id',
+				fkConditions: [{ column: 'status', operator: '=', value: 'status' }, { column: 'region', operator: 'in', value: 'north, south' }],
+				generator: { id: 'foreign-key', params: {} },
+			}),
+			// A column of the same name in the table that points there is another column.
+			column('status'),
+		],
+	};
+	workspace.tables = [
+		{ path: 'parents.td', text: serializeTable(parent) },
+		{ path: 'children.td', text: serializeTable(child) },
+	];
+	assert.deepEqual(
+		findUsages(workspace, { kind: 'column', table: 'parents', column: 'status' }).map((usage) => [usage.path, usage.column, usage.field]),
+		[['children.td', 'parent', 'fk_condition']],
+	);
+	const { plan, after, paths } = apply(workspace, { kind: 'column', table: 'parents', from: 'status', to: 'state' });
+	assert.deepEqual(plan.skipped, []);
+	assert.deepEqual(paths, ['parents.td:1', 'children.td:1']);
+	const children = after.get('children.td');
+	// The name changes, the value it is compared with — the same word here — does not.
+	assert.deepEqual(children?.columns[0].fkConditions, [
+		{ column: 'state', operator: '=', value: 'status' },
+		{ column: 'region', operator: 'in', value: 'north, south' },
+	]);
+	assert.deepEqual(children?.columns.map((item) => item.name), ['parent', 'status']);
 });
 
 test('a column of the same name in another table is left alone', () => {

@@ -56,6 +56,35 @@ test('a box carries every named column, key or not', () => {
 	);
 });
 
+test('an edge names the conditions of its foreign key, and none where there are none', () => {
+	const narrowed = table('shop', 'orders', [
+		column('order_id', { pk: true }),
+		column('customer', {
+			fk: true,
+			fkTable: 'shop.customers',
+			fkColumn: 'email',
+			fkConditions: [{ column: 'name', operator: '!=', value: '' }, { column: 'email', operator: 'in', value: 'a@x.de, b@x.de' }],
+		}),
+	]);
+	const [edge] = diagramOf(['customers.td', customers], ['orders.td', narrowed]).edges;
+	assert.deepEqual(edge.conditions, ['name != ∅', 'email in a@x.de, b@x.de']);
+	const [plain] = diagramOf(['customers.td', customers], ['orders.td', orders]).edges;
+	assert.equal(plain.conditions, undefined);
+});
+
+test('an edge says how many records its foreign key adds to the table it points at', () => {
+	const asking = (fkAdditionalRecords: string) =>
+		table('shop', 'orders', [
+			column('order_id', { pk: true }),
+			column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'email', fkConditions: [{ column: 'name', operator: '!=', value: '' }], fkAdditionalRecords }),
+		]);
+	const additional = (orderTable: Table) => diagramOf(['customers.td', customers], ['orders.td', orderTable]).edges[0].additional;
+	assert.equal(additional(asking('25')), 25);
+	assert.equal(additional(asking('')), undefined);
+	assert.equal(additional(asking('viele')), undefined);
+	assert.equal(additional(orders), undefined);
+});
+
 test('PK and FK columns are key columns', () => {
 	const diagram = diagramOf(['customers.td', customers], ['orders.td', orders]);
 	const box = diagram.tables.find((item) => item.label === 'shop.orders');

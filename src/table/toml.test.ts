@@ -251,3 +251,110 @@ test('a structure written with name paths by the first release is still read', (
 		[['Name', 'id']],
 	);
 });
+
+// The conditions of a foreign key: one inline table per line, right after fk_column.
+
+function foreignKey(overrides: Partial<Column> = {}): Column {
+	return column({ name: 'customer', fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} }, ...overrides });
+}
+
+test('the conditions of a foreign key are written after its column, one per line, and read back', () => {
+	const fkConditions = [
+		{ column: 'status', operator: '=', value: 'aktiv' },
+		{ column: 'land', operator: 'in', value: 'DE, AT' },
+		{ column: 'gekuendigt', operator: '=', value: '' },
+	];
+	const text = serializeTable(tableWith([foreignKey({ fkConditions })]));
+	assert.ok(
+		text.includes(
+			[
+				'fk_column = "id"',
+				'fk_conditions = [',
+				'\t{ column = "status", operator = "=", value = "aktiv" },',
+				'\t{ column = "land", operator = "in", value = "DE, AT" },',
+				'\t{ column = "gekuendigt", operator = "=", value = "" },',
+				']',
+				'',
+			].join('\n'),
+		),
+		text,
+	);
+	const read = parseTableText(text);
+	assert.deepEqual(read.columns[0].fkConditions, fkConditions);
+	// Written again it is the same file.
+	assert.equal(serializeTable(read), text);
+	// The rest of the column follows; its generator still closes the block.
+	assert.ok(text.endsWith('\n]\ndescription = ""\ngenerator = "foreign-key"\n'), text);
+});
+
+test('a foreign key without conditions is written as before, and a column that is none keeps none', () => {
+	const plain = serializeTable(tableWith([foreignKey()]));
+	assert.ok(!plain.includes('fk_conditions'));
+	assert.equal(serializeTable(tableWith([foreignKey({ fkConditions: [] })])), plain);
+	assert.equal(parseTableText(plain).columns[0].fkConditions, undefined);
+	// Conditions left on a column whose reference was taken away are not written.
+	const former = column({ name: 'customer', fkConditions: [{ column: 'status', operator: '=', value: 'aktiv' }] });
+	assert.ok(!serializeTable(tableWith([former])).includes('fk_conditions'));
+});
+
+test('a value with quotes, a backslash or a tab survives being written and read', () => {
+	const fkConditions = [{ column: 'note', operator: '!=', value: 'say "no"\\now\tor never, {x} = [1]' }];
+	const text = serializeTable(tableWith([foreignKey({ fkConditions })]));
+	assert.deepEqual(parseTableText(text).columns[0].fkConditions, fkConditions);
+});
+
+test('conditions written by hand are read forgivingly', () => {
+	const text = serializeTable(tableWith([foreignKey()])).replace(
+		'fk_column = "id"\n',
+		[
+			'fk_column = "id"',
+			'fk_conditions = [',
+			'\t{ column = "status", value = "aktiv" },',
+			'\t{ column = "stufe", operator = ">=", value = 3 },',
+			'\t{ column = "aktiv", operator = "=", value = true },',
+			'\t"not a condition",',
+			']',
+			'',
+		].join('\n'),
+	);
+	assert.deepEqual(parseTableText(text).columns[0].fkConditions, [
+		// Without an operator a condition is an equality.
+		{ column: 'status', operator: '=', value: 'aktiv' },
+		// A number or a truth value is taken as the text it reads as.
+		{ column: 'stufe', operator: '>=', value: '3' },
+		{ column: 'aktiv', operator: '=', value: 'true' },
+	]);
+});
+
+// The number of records a foreign key adds to the table it points at: one line below its conditions.
+
+test('the number of additional records follows the conditions and is read back', () => {
+	const fkConditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
+	const text = serializeTable(tableWith([foreignKey({ fkConditions, fkAdditionalRecords: ' 25 ' })]));
+	assert.ok(text.includes('\t{ column = "status", operator = "=", value = "aktiv" },\n]\nfk_additional_records = 25\ndescription = ""\n'), text);
+	const read = parseTableText(text);
+	assert.equal(read.columns[0].fkAdditionalRecords, '25');
+	assert.equal(serializeTable(read), text);
+});
+
+test('a number of additional records that is none is kept as typed, so that it can be reported', () => {
+	const fkConditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
+	for (const typed of ['viele', '2.5', '-3', '1e3']) {
+		const text = serializeTable(tableWith([foreignKey({ fkConditions, fkAdditionalRecords: typed })]));
+		assert.ok(text.includes(`fk_additional_records = ${JSON.stringify(typed)}\n`), text);
+		assert.equal(parseTableText(text).columns[0].fkAdditionalRecords, typed);
+	}
+	// Leading zeros are no TOML number: the same number is written without them.
+	assert.ok(serializeTable(tableWith([foreignKey({ fkConditions, fkAdditionalRecords: '007' })])).includes('fk_additional_records = 7\n'));
+});
+
+test('without conditions there is nothing for additional records to meet: the number is not written', () => {
+	const plain = serializeTable(tableWith([foreignKey()]));
+	assert.equal(serializeTable(tableWith([foreignKey({ fkAdditionalRecords: '25' })])), plain);
+	assert.equal(serializeTable(tableWith([foreignKey({ fkConditions: [], fkAdditionalRecords: '25' })])), plain);
+	assert.equal(serializeTable(tableWith([foreignKey({ fkConditions: [{ column: 'status', operator: '=', value: 'x' }], fkAdditionalRecords: '  ' })])).includes('fk_additional_records'), false);
+	assert.equal(parseTableText(plain).columns[0].fkAdditionalRecords, undefined);
+	// Left on a column whose reference was taken away, it is not written either.
+	const former = column({ name: 'customer', fkConditions: [{ column: 'status', operator: '=', value: 'x' }], fkAdditionalRecords: '25' });
+	assert.ok(!serializeTable(tableWith([former])).includes('fk_additional_records'));
+});

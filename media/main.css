@@ -832,6 +832,66 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	max-width: 160px;
 }
 
+/* The conditions of a foreign key, between the current reference and the
+   search: which records of the referenced table can be pointed at. */
+.fk-conditions {
+	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.fk-conditions-title {
+	font-size: 0.85em;
+	font-weight: 600;
+}
+
+.fk-conditions .hint {
+	margin: 0;
+}
+
+/* Scrolls on its own, so that many conditions do not push the tree out of
+   the dialog. */
+.fk-conditions-list {
+	align-self: stretch;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-height: 22vh;
+	overflow-y: auto;
+	/* Room for the focus outline of the fields, which the scroll box would clip. */
+	padding: 2px;
+}
+
+/* One condition: column, comparison, value, remove. */
+.fk-condition {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1.2fr) auto;
+	gap: 6px;
+	align-items: center;
+}
+
+/* The fields share the row; none of them may insist on its usual width. */
+.fk-condition .text-input {
+	min-width: 0;
+}
+
+.fk-condition-add {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* The number of records a run creates on top: one short field below the conditions. */
+.fk-additional {
+	margin-top: 10px;
+}
+
+.fk-additional .text-input {
+	max-width: 140px;
+}
+
 /* ---------- Table Editor: Zielstruktur (Tab „JSON-/XML-Struktur“) ---------- */
 
 /* Ein Grid für Aufbau UND Zuordnung: links Name/Art/Werttyp, rechts die

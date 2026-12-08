@@ -91,6 +91,37 @@ export interface WebviewStrings {
 	fkMaxDepthError: string;
 	fkColumnRequiredError: string;
 	fkColumnNotFoundError: string;
+	/** Conditions of a foreign key, edited in the picker once a reference is set. */
+	fkConditionsLabel: string;
+	/** `{0}` = the referenced table. */
+	fkConditionsHint: string;
+	/** Shown instead of the hint when the foreign key points at the table itself. */
+	fkConditionsSelfHint: string;
+	fkConditionAddButton: string;
+	fkConditionRemoveLabel: string;
+	fkConditionColumnLabel: string;
+	fkConditionOperatorLabel: string;
+	fkConditionValueLabel: string;
+	/** Placeholders of the value field: for `=`/`!=`, where leaving it empty means something, and for `in`. */
+	fkConditionEmptyPlaceholder: string;
+	fkConditionListPlaceholder: string;
+	fkConditionColumnRequiredError: string;
+	/** `{0}` = the column the condition names. */
+	fkConditionColumnNotFoundError: string;
+	fkConditionSelfColumnError: string;
+	/** `{0}` = the comparison as written in the file. */
+	fkConditionOperatorError: string;
+	/** `{0}` = the column the condition names. */
+	fkConditionValueRequiredError: string;
+	/** Label of the number of records a run creates in the referenced table on top, all meeting the conditions. */
+	fkAdditionalLabel: string;
+	/** `{0}` = the referenced table. */
+	fkAdditionalHint: string;
+	fkAdditionalPlaceholder: string;
+	fkAdditionalInvalidError: string;
+	fkAdditionalSelfError: string;
+	/** `{0}` = the referenced table, `{1}` = the lookup list that leads it. */
+	fkAdditionalLookupLedError: string;
 
 	generatorColumnHeader: string;
 	generatorEmptyOption: string;
@@ -400,6 +431,30 @@ const en: WebviewStrings = {
 	fkMaxDepthError: 'The maximum depth must be a whole number from 1.',
 	fkColumnRequiredError: 'Select a referenced column.',
 	fkColumnNotFoundError: 'This column was not found in the referenced table.',
+	fkConditionsLabel: 'Conditions',
+	fkConditionsHint:
+		'Only the records of {0} that meet every condition are referenced — where this foreign key decides the number of records, only they get records here. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
+	fkConditionsSelfHint:
+		'Only the records that meet every condition can be a parent; a record without one before it has none. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
+	fkConditionAddButton: 'Add condition',
+	fkConditionRemoveLabel: 'Remove condition',
+	fkConditionColumnLabel: 'Column of the referenced table',
+	fkConditionOperatorLabel: 'Comparison',
+	fkConditionValueLabel: 'Value',
+	fkConditionEmptyPlaceholder: 'empty: without a value',
+	fkConditionListPlaceholder: 'a, b, c',
+	fkConditionColumnRequiredError: 'A condition of the foreign key has no column selected.',
+	fkConditionColumnNotFoundError: 'A condition looks at column "{0}", which was not found in the referenced table.',
+	fkConditionSelfColumnError: 'A condition cannot look at the foreign key column itself.',
+	fkConditionOperatorError: 'Unknown comparison "{0}" — use =, !=, <, <=, >, >= or in.',
+	fkConditionValueRequiredError: 'The condition on column "{0}" has no value to compare with.',
+	fkAdditionalLabel: 'Additional records',
+	fkAdditionalHint:
+		'A run creates this many records in {0} that meet all conditions — in addition to the ones the table gets anyway, so there always is something to reference. Leave empty for none.',
+	fkAdditionalPlaceholder: 'none',
+	fkAdditionalInvalidError: 'Use a whole number from 1 on, or leave the field empty.',
+	fkAdditionalSelfError: 'A reference to the table itself cannot create additional records.',
+	fkAdditionalLookupLedError: '{0} gets exactly one record per row of lookup list "{1}" — no additional records can be created in it.',
 
 	generatorColumnHeader: 'Column generator',
 	generatorEmptyOption: '— none —',
@@ -692,6 +747,30 @@ const de: WebviewStrings = {
 	fkMaxDepthError: 'Die maximale Tiefe muss eine ganze Zahl ab 1 sein.',
 	fkColumnRequiredError: 'Spalte auswählen.',
 	fkColumnNotFoundError: 'Diese Spalte wurde in der referenzierten Tabelle nicht gefunden.',
+	fkConditionsLabel: 'Bedingungen',
+	fkConditionsHint:
+		'Referenziert werden nur die Datensätze von {0}, die alle Bedingungen erfüllen — bestimmt dieser Fremdschlüssel die Datensatzanzahl, bekommen auch nur sie hier Datensätze. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
+	fkConditionsSelfHint:
+		'Elternsatz kann nur sein, wer alle Bedingungen erfüllt; ein Datensatz, vor dem kein solcher steht, hat keinen. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
+	fkConditionAddButton: 'Bedingung hinzufügen',
+	fkConditionRemoveLabel: 'Bedingung entfernen',
+	fkConditionColumnLabel: 'Spalte der referenzierten Tabelle',
+	fkConditionOperatorLabel: 'Vergleich',
+	fkConditionValueLabel: 'Wert',
+	fkConditionEmptyPlaceholder: 'leer: ohne Wert',
+	fkConditionListPlaceholder: 'a, b, c',
+	fkConditionColumnRequiredError: 'Bei einer Bedingung des Fremdschlüssels ist keine Spalte ausgewählt.',
+	fkConditionColumnNotFoundError: 'Eine Bedingung prüft die Spalte „{0}“, die in der referenzierten Tabelle nicht gefunden wurde.',
+	fkConditionSelfColumnError: 'Eine Bedingung kann nicht die Fremdschlüssel-Spalte selbst prüfen.',
+	fkConditionOperatorError: 'Unbekannter Vergleich „{0}“ — möglich sind =, !=, <, <=, >, >= und in.',
+	fkConditionValueRequiredError: 'Der Bedingung auf die Spalte „{0}“ fehlt der Wert zum Vergleichen.',
+	fkAdditionalLabel: 'Zusätzliche Datensätze',
+	fkAdditionalHint:
+		'So viele Datensätze, die alle Bedingungen erfüllen, erzeugt ein Lauf zusätzlich in {0} — zu denen, die die Tabelle ohnehin bekommt; so gibt es immer etwas zu referenzieren. Leer: keine.',
+	fkAdditionalPlaceholder: 'keine',
+	fkAdditionalInvalidError: 'Eine ganze Zahl ab 1 angeben oder das Feld leer lassen.',
+	fkAdditionalSelfError: 'Ein Verweis auf die eigene Tabelle kann keine zusätzlichen Datensätze erzeugen.',
+	fkAdditionalLookupLedError: '{0} bekommt genau einen Datensatz je Zeile der Nachschlageliste „{1}“ — dort lassen sich keine zusätzlichen Datensätze erzeugen.',
 
 	generatorColumnHeader: 'Spaltengenerator',
 	generatorEmptyOption: '— keiner —',

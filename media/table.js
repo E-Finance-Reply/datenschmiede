@@ -71,7 +71,8 @@
 	 * merely not written to the output file. Stored as `hidden` in the .td file
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
-	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
+	 * @typedef {{column:string,operator:string,value:string}} FkCondition One condition of a foreign key (counterpart to FkCondition in src/table/model.ts).
+	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkConditions?:FkCondition[],fkAdditionalRecords?:string,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
 	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
 	/** @typedef {{sheetName:string,startCell:string,includeHeader:boolean,freezeHeader:boolean,autoFilter:boolean,autoFitColumns:boolean,dateFormat:string,datetimeFormat:string}} XlsxOptions */
@@ -95,7 +96,7 @@
 	/** @typedef {{compression:string,timestampUnit:string,decimalScale:string}} ParquetOptions */
 	/** @typedef {{fileName:string,format:string,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions,sql:SqlOptions,parquet:ParquetOptions}} OutputConfig */
 	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig}} Table */
-	/** @typedef {{label:string,columns:string[]}} TableOption */
+	/** @typedef {{label:string,columns:string[],drivingLookup?:string}} TableOption */
 	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string}} GeneratorParameter */
 	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,orderedPairs?:[string,string][],custom:boolean,fkOnly:boolean}} GeneratorOption */
 	/** @typedef {{name:string,columns:string[]}} LookupOption */
@@ -380,6 +381,115 @@
 	function selfReferenceDepth(column) {
 		const generator = column.generator;
 		return generator && (generator.id === 'foreign-key' || !generator.id) ? String(generator.params.max_depth || '').trim() : '';
+	}
+
+	/** Comparisons a condition of a foreign key can make — the counterpart to FK_CONDITION_OPERATORS in src/table/model.ts. */
+	const FK_CONDITION_OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in'];
+
+	/**
+	 * The conditions of a column's foreign key — none while the column is no
+	 * foreign key (counterpart to fkConditionsOf in src/table/model.ts).
+	 * @param {Column} column
+	 * @returns {FkCondition[]}
+	 */
+	function fkConditionsOf(column) {
+		return column.fk && Array.isArray(column.fkConditions) ? column.fkConditions : [];
+	}
+
+	/**
+	 * The number of additional matching records a column's foreign key asks
+	 * for, as typed — empty where it asks for none (counterpart to
+	 * fkAdditionalRecordsOf in src/table/model.ts).
+	 * @param {Column} column
+	 */
+	function fkAdditionalRecordsOf(column) {
+		return fkConditionsOf(column).length > 0 ? (column.fkAdditionalRecords || '').trim() : '';
+	}
+
+	/**
+	 * What is wrong with that number, or '' — the counterpart to
+	 * validateFkAdditionalRecords in src/table/validation.ts.
+	 * @param {Column} column
+	 */
+	function fkAdditionalProblem(column) {
+		const raw = fkAdditionalRecordsOf(column);
+		if (raw === '') {
+			return '';
+		}
+		if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < 1) {
+			return strings.fkAdditionalInvalidError;
+		}
+		if (isSelfReference(column)) {
+			return strings.fkAdditionalSelfError;
+		}
+		// A table led by a lookup list has one record per list row, and no more.
+		const known = tableOptions.find((t) => t.label === column.fkTable.trim());
+		const list = known && typeof known.drivingLookup === 'string' ? known.drivingLookup.trim() : '';
+		return list ? strings.fkAdditionalLookupLedError.replace('{0}', column.fkTable.trim()).replace('{1}', list) : '';
+	}
+
+	/**
+	 * A condition as one short text: `status = aktiv`, `email != ∅` (counterpart
+	 * to fkConditionText in src/table/model.ts).
+	 * @param {FkCondition} condition
+	 */
+	function fkConditionText(condition) {
+		const value = (condition.value || '').trim();
+		return `${(condition.column || '').trim() || '?'} ${(condition.operator || '').trim() || '='} ${value === '' ? '∅' : value}`;
+	}
+
+	/**
+	 * `true` if a foreign key column points at the table being edited (a hierarchy).
+	 * @param {Column} column
+	 */
+	function isSelfReference(column) {
+		const ownLabel = ownTableLabel();
+		return ownLabel !== '' && column.fkTable.trim() === ownLabel;
+	}
+
+	/**
+	 * The columns of the table a foreign key column points at, as far as they
+	 * are known: the ones of this form for the table itself, otherwise what the
+	 * workspace list last saw (empty for a table that is not in it).
+	 * @param {Column} column
+	 * @returns {string[]}
+	 */
+	function fkReferencedColumns(column) {
+		if (isSelfReference(column)) {
+			return ownColumnNames();
+		}
+		const known = tableOptions.find((t) => t.label === column.fkTable.trim());
+		return known ? known.columns : [];
+	}
+
+	/**
+	 * What is wrong with one condition of a foreign key, each problem with the
+	 * field it belongs to — the counterpart to validateFkConditions in
+	 * src/table/validation.ts.
+	 * @param {Column} column
+	 * @param {FkCondition} condition
+	 * @returns {{field:'column'|'operator'|'value',message:string}[]}
+	 */
+	function fkConditionProblems(column, condition) {
+		/** @type {{field:'column'|'operator'|'value',message:string}[]} */
+		const problems = [];
+		const referenced = fkReferencedColumns(column);
+		const name = (condition.column || '').trim();
+		if (!name) {
+			problems.push({ field: 'column', message: strings.fkConditionColumnRequiredError });
+		} else if (isSelfReference(column) && name === (column.name || '').trim()) {
+			problems.push({ field: 'column', message: strings.fkConditionSelfColumnError });
+		} else if (referenced.length > 0 && !referenced.includes(name)) {
+			problems.push({ field: 'column', message: strings.fkConditionColumnNotFoundError.replace('{0}', name) });
+		}
+		const operator = (condition.operator || '').trim();
+		const value = condition.value || '';
+		if (!FK_CONDITION_OPERATORS.includes(operator)) {
+			problems.push({ field: 'operator', message: strings.fkConditionOperatorError.replace('{0}', operator) });
+		} else if (operator !== '=' && operator !== '!=' && (operator === 'in' ? splitList(value).length === 0 : value.trim() === '')) {
+			problems.push({ field: 'value', message: strings.fkConditionValueRequiredError.replace('{0}', name || '?') });
+		}
+		return problems;
 	}
 
 	// Anti-flicker: option broadcasts from the extension host (after every file
@@ -2195,9 +2305,15 @@
 		if ((config && config.id === 'foreign-key') || (!config?.id && column.fk)) {
 			const table = column.fkTable.trim();
 			const target = column.fkColumn.trim();
-			return table && target
-				? strings.fkGeneratorDisplay.replace('{0}', table).replace('{1}', target)
-				: strings.fkGeneratorUnset;
+			if (!table || !target) {
+				return strings.fkGeneratorUnset;
+			}
+			const text = strings.fkGeneratorDisplay.replace('{0}', table).replace('{1}', target);
+			// ...and which of its records: the conditions, if there are any.
+			const conditions = fkConditionsOf(column).map(fkConditionText);
+			// "+25": the records that meet them and are created on top.
+			const additional = fkAdditionalRecordsOf(column);
+			return conditions.length > 0 ? `${text} (${conditions.join(', ')}${additional ? `; +${additional}` : ''})` : text;
 		}
 		if (!config || !config.id) {
 			return '';
@@ -2426,6 +2542,16 @@
 			}
 			if (known.columns.length > 0 && !known.columns.includes(target)) {
 				return strings.fkColumnNotFoundError;
+			}
+			for (const condition of fkConditionsOf(column)) {
+				const problems = fkConditionProblems(column, condition);
+				if (problems.length > 0) {
+					return problems[0].message;
+				}
+			}
+			const additionalProblem = fkAdditionalProblem(column);
+			if (additionalProblem) {
+				return additionalProblem;
 			}
 		}
 		const config = column.generator;
@@ -2905,6 +3031,8 @@
 				}
 				column.fkTable = '';
 				column.fkColumn = '';
+				delete column.fkConditions;
+				delete column.fkAdditionalRecords;
 				postEdit();
 				genCell.rebuild();
 				refreshKeyMarks();
@@ -3576,6 +3704,9 @@
 			clear.addEventListener('click', () => {
 				column.fkTable = '';
 				column.fkColumn = '';
+				// The conditions named columns of the table that is no longer referenced.
+				delete column.fkConditions;
+				delete column.fkAdditionalRecords;
 				postEdit();
 				if (closeFkPicker) {
 					closeFkPicker(true);
@@ -3616,6 +3747,9 @@
 				depthField.appendChild(el('p', { className: 'hint', text: strings.fkMaxDepthHint }));
 				dialog.appendChild(depthField);
 			}
+
+			// Which records of the referenced table can be pointed at.
+			dialog.appendChild(renderFkConditions(column, onChanged));
 		}
 
 		const search = renderSearchField({
@@ -3641,6 +3775,11 @@
 
 		/** Applies the reference and closes. */
 		const pick = (label, columnName) => {
+			if (label !== column.fkTable.trim()) {
+				// The conditions name columns of the table referenced so far.
+				delete column.fkConditions;
+				delete column.fkAdditionalRecords;
+			}
 			column.fkTable = label;
 			column.fkColumn = columnName;
 			postEdit();
@@ -3811,6 +3950,18 @@
 
 		renderTree();
 
+		if (current) {
+			// With a reference in place the dialog is also where its depth and
+			// its conditions are edited — written as they are typed, so there is
+			// nothing to cancel, only a way out that says so.
+			const footer = el('div', { className: 'param-dialog-footer' });
+			const doneBtn = el('button', { className: 'button-primary', text: strings.generatorDoneLabel });
+			doneBtn.type = 'button';
+			doneBtn.addEventListener('click', () => closeFkPicker && closeFkPicker(false));
+			footer.appendChild(doneBtn);
+			dialog.appendChild(footer);
+		}
+
 		overlay.appendChild(dialog);
 		document.body.appendChild(overlay);
 
@@ -3840,6 +3991,196 @@
 		};
 
 		search.input.focus();
+	}
+
+	/**
+	 * The conditions of a foreign key inside its picker: one row per condition —
+	 * a column of the referenced table, a comparison and the value to compare
+	 * with — and the button that adds one. Like everything else in the picker,
+	 * a change is written as it is made.
+	 * @param {Column} column
+	 * @param {() => void} onChanged Refreshes the row of the grid (display text + warning).
+	 */
+	function renderFkConditions(column, onChanged) {
+		const toItself = isSelfReference(column);
+		const section = el('div', { className: 'fk-conditions' });
+		section.setAttribute('role', 'group');
+		section.setAttribute('aria-label', strings.fkConditionsLabel);
+		section.appendChild(el('span', { className: 'fk-conditions-title', text: strings.fkConditionsLabel }));
+		section.appendChild(
+			el('p', {
+				className: 'hint',
+				text: toItself ? strings.fkConditionsSelfHint : strings.fkConditionsHint.replace('{0}', column.fkTable.trim()),
+			}),
+		);
+		const list = el('div', { className: 'fk-conditions-list' });
+		section.appendChild(list);
+
+		/** @param {number} [focusIndex] Row whose column select gets the focus (the one just added). */
+		const renderRows = (focusIndex) => {
+			list.textContent = '';
+			// Of the own table every column but this one: whether a record can be
+			// pointed at cannot depend on what it points at itself.
+			const offered = fkReferencedColumns(column).filter((name) => !toItself || name !== (column.name || '').trim());
+			fkConditionsOf(column).forEach((condition, index) => {
+				const row = el('div', { className: 'fk-condition' });
+
+				const columnSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+				populateSelectOptions(
+					columnSelect,
+					offered,
+					(condition.column || '').trim(),
+					strings.fkColumnEmptyOption,
+					strings.generatorNotFoundSuffix,
+				);
+				columnSelect.setAttribute('aria-label', strings.fkConditionColumnLabel);
+
+				const operatorSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+				// A comparison nobody knows (a hand-edited file) stays on display, marked.
+				const current = (condition.operator || '').trim() || '=';
+				for (const operator of FK_CONDITION_OPERATORS.includes(current) ? FK_CONDITION_OPERATORS : [current, ...FK_CONDITION_OPERATORS]) {
+					const opt = /** @type {HTMLOptionElement} */ (el('option', { text: operator }));
+					opt.value = operator;
+					operatorSelect.appendChild(opt);
+				}
+				operatorSelect.value = current;
+				operatorSelect.setAttribute('aria-label', strings.fkConditionOperatorLabel);
+
+				const valueInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+				valueInput.type = 'text';
+				valueInput.value = condition.value || '';
+				valueInput.setAttribute('aria-label', strings.fkConditionValueLabel);
+
+				/** Marks the fields that have a problem, and says what the value field takes. */
+				const refreshMarks = () => {
+					const problems = fkConditionProblems(column, condition);
+					const fields = { column: columnSelect, operator: operatorSelect, value: valueInput };
+					for (const [field, control] of Object.entries(fields)) {
+						const problem = problems.find((entry) => entry.field === field);
+						updateFieldError(control, problem ? problem.message : '', !!problem);
+					}
+					const operator = (condition.operator || '').trim();
+					valueInput.placeholder =
+						operator === 'in'
+							? strings.fkConditionListPlaceholder
+							: operator === '=' || operator === '!='
+								? strings.fkConditionEmptyPlaceholder
+								: strings.fkConditionValueLabel;
+				};
+				refreshMarks();
+
+				columnSelect.addEventListener('change', () => {
+					condition.column = columnSelect.value;
+					refreshMarks();
+					postEdit();
+					onChanged();
+				});
+				operatorSelect.addEventListener('change', () => {
+					condition.operator = operatorSelect.value;
+					refreshMarks();
+					postEdit();
+					onChanged();
+				});
+				bindText(
+					valueInput,
+					(v) => {
+						condition.value = v;
+						refreshMarks();
+						onChanged();
+					},
+					postEditDebounced,
+					postEdit,
+				);
+
+				const removeBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'icon-button icon-button-danger' }));
+				removeBtn.type = 'button';
+				removeBtn.title = strings.fkConditionRemoveLabel;
+				removeBtn.setAttribute('aria-label', strings.fkConditionRemoveLabel);
+				removeBtn.appendChild(el('i', { className: 'codicon codicon-trash' }));
+				removeBtn.addEventListener('click', () => {
+					const remaining = fkConditionsOf(column).filter((entry) => entry !== condition);
+					if (remaining.length > 0) {
+						column.fkConditions = remaining;
+					} else {
+						// Without a condition there is nothing for additional records to meet.
+						delete column.fkConditions;
+						delete column.fkAdditionalRecords;
+						additionalInput.value = '';
+						updateFieldError(additionalInput, '', false);
+					}
+					postEdit();
+					onChanged();
+					renderRows();
+					addBtn.focus();
+				});
+
+				row.appendChild(wrapSelectWithChevron(columnSelect));
+				row.appendChild(wrapSelectWithChevron(operatorSelect));
+				row.appendChild(valueInput);
+				row.appendChild(removeBtn);
+				list.appendChild(row);
+				if (index === focusIndex) {
+					columnSelect.focus();
+				}
+			});
+			list.hidden = list.childElementCount === 0;
+			// Records that meet the conditions can only be asked for where there
+			// are conditions — and not of the table itself, whose records are
+			// the very ones that point.
+			additionalField.hidden = toItself || list.childElementCount === 0;
+		};
+
+		const addBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'link-button fk-condition-add' }));
+		addBtn.type = 'button';
+		addBtn.appendChild(el('i', { className: 'codicon codicon-add' }));
+		addBtn.appendChild(document.createTextNode(strings.fkConditionAddButton));
+		addBtn.addEventListener('click', () => {
+			const conditions = fkConditionsOf(column);
+			column.fkConditions = [...conditions, { column: '', operator: '=', value: '' }];
+			postEdit();
+			onChanged();
+			renderRows(conditions.length);
+		});
+		section.appendChild(addBtn);
+
+		// How many records that meet the conditions a run creates in the
+		// referenced table on top of the ones it has anyway.
+		const additionalField = el('div', { className: 'field fk-additional' });
+		const additionalLabel = el('label', { text: strings.fkAdditionalLabel });
+		const additionalInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+		additionalInput.type = 'text';
+		additionalInput.inputMode = 'numeric';
+		additionalInput.id = 'fk-additional-records';
+		additionalLabel.htmlFor = additionalInput.id;
+		additionalInput.placeholder = strings.fkAdditionalPlaceholder;
+		additionalInput.value = column.fkAdditionalRecords || '';
+		const markAdditional = () => {
+			const problem = fkAdditionalProblem(column);
+			updateFieldError(additionalInput, problem, problem !== '');
+		};
+		bindText(
+			additionalInput,
+			(v) => {
+				const value = v.trim();
+				if (value === '') {
+					delete column.fkAdditionalRecords;
+				} else {
+					column.fkAdditionalRecords = value;
+				}
+				markAdditional();
+				onChanged();
+			},
+			postEditDebounced,
+			postEdit,
+		);
+		additionalField.appendChild(additionalLabel);
+		additionalField.appendChild(additionalInput);
+		additionalField.appendChild(el('p', { className: 'hint', text: strings.fkAdditionalHint.replace('{0}', column.fkTable.trim()) }));
+		section.appendChild(additionalField);
+		markAdditional();
+
+		renderRows();
+		return section;
 	}
 
 	// Preview: has the extension host (the Python runner) generate 20 records
@@ -4144,12 +4485,20 @@
 				if (abandonParamDialog) {
 					abandonParamDialog();
 				}
+				// The foreign key picker edits its column as well (depth,
+				// conditions) — and that column is no longer part of the form.
+				if (closeFkPicker) {
+					closeFkPicker(true);
+				}
 				render();
 				break;
 			}
 			case 'parseError':
 				if (abandonParamDialog) {
 					abandonParamDialog();
+				}
+				if (closeFkPicker) {
+					closeFkPicker(true);
 				}
 				parseError = message.message;
 				render();

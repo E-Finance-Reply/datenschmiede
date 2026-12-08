@@ -1,10 +1,15 @@
 import {
 	Column,
+	FK_CONDITION_OPERATORS,
 	OUTPUT_FORMATS,
 	StructureNode,
 	Table,
+	fkAdditionalRecordsOf,
+	fkConditionNeedsValue,
+	fkConditionsOf,
 	logicalTableName,
 	outgoingFkColumn,
+	parseAdditionalRecords,
 	parseNullPercent,
 } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
@@ -16,6 +21,7 @@ import {
 	KnownTableRef,
 	ownForeignKeysOf,
 	referenceContext,
+	splitList,
 } from '../generator/types';
 
 /**
@@ -41,6 +47,18 @@ export type IssueKind =
 	| 'fk-max-depth-invalid'
 	| 'fk-missing-column'
 	| 'fk-column-not-found'
+	/** A condition of a foreign key without a column, or with one the referenced table does not have. */
+	| 'fk-condition-column-missing'
+	| 'fk-condition-column-not-found'
+	/** A condition of a foreign key to the table itself that looks at the foreign key column. */
+	| 'fk-condition-self-column'
+	/** A condition with a comparison no run knows (only possible in a hand-edited file). */
+	| 'fk-condition-operator-invalid'
+	/** An ordering or a list without anything to compare with. */
+	| 'fk-condition-value-missing'
+	| 'fk-additional-invalid'
+	| 'fk-additional-self'
+	| 'fk-additional-lookup-led'
 	| 'gen-missing'
 	| 'gen-not-found'
 	| 'gen-fk-only'
@@ -233,6 +251,9 @@ export function validateTable(
 				// would merely follow from fk-table-not-found and duplicate the message.
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-column-not-found', detail: fkColumn });
 			}
+
+			issues.push(...validateFkConditions(column, columnIndex, referencedTable ? referencedTable.columns : null, toItself));
+			issues.push(...validateFkAdditionalRecords(column, columnIndex, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup));
 		}
 
 		const maxDepth = selfReferenceDepth(column);
@@ -281,6 +302,8 @@ export function validateTable(
 			ownColumns,
 			fkTable: column.fkTable,
 			fkColumn: column.fkColumn,
+			fkConditions: fkConditionsOf(column),
+			fkAdditionalRecords: fkAdditionalRecordsOf(column),
 			ownForeignKeys,
 			tables: knownTables,
 			lookups,
@@ -312,6 +335,63 @@ export function validateTable(
 	issues.push(...validateOutputStructure(table, knownFileGenerators, knownTables));
 
 	return issues;
+}
+
+/**
+ * Checks the conditions of a foreign key: each needs a column the referenced
+ * table has, a comparison a run knows and — for an ordering or a list —
+ * something to compare with. Whether a value fits the data the column holds
+ * (a number, a date) only the run can tell, which then stops with a message.
+ *
+ * @param referencedColumns Columns of the referenced table, or `null` where it
+ * was not found — that is reported already, and nothing can be said about its columns.
+ * @param toItself The foreign key points at the table it belongs to (a hierarchy).
+ */
+function validateFkConditions(column: Column, columnIndex: number, referencedColumns: string[] | null, toItself: boolean): Issue[] {
+	const issues: Issue[] = [];
+	const base = { columnIndex, columnName: column.name } as const;
+	for (const condition of fkConditionsOf(column)) {
+		const name = condition.column.trim();
+		if (!name) {
+			issues.push({ ...base, kind: 'fk-condition-column-missing' });
+		} else if (toItself && name === column.name.trim()) {
+			// Whether a record can be pointed at would depend on what it points at itself.
+			issues.push({ ...base, kind: 'fk-condition-self-column' });
+		} else if (referencedColumns && !referencedColumns.includes(name)) {
+			issues.push({ ...base, kind: 'fk-condition-column-not-found', detail: name });
+		}
+
+		const operator = condition.operator.trim();
+		if (!(FK_CONDITION_OPERATORS as readonly string[]).includes(operator)) {
+			issues.push({ ...base, kind: 'fk-condition-operator-invalid', detail: operator });
+		} else if (fkConditionNeedsValue(operator) && (operator === 'in' ? splitList(condition.value).length === 0 : condition.value.trim() === '')) {
+			issues.push({ ...base, kind: 'fk-condition-value-missing', detail: name || '?' });
+		}
+	}
+	return issues;
+}
+
+/**
+ * Checks the number of additional matching records a foreign key asks for (see
+ * Column.fkAdditionalRecords): a whole number from 1 on, and a referenced table
+ * that can take more records — not the table itself, whose records are the
+ * very ones that point, and not one led by a lookup list, which gets exactly
+ * one record per list row.
+ */
+function validateFkAdditionalRecords(column: Column, columnIndex: number, toItself: boolean, referencedDrivingLookup: string | undefined): Issue[] {
+	const raw = fkAdditionalRecordsOf(column);
+	if (raw === '') {
+		return [];
+	}
+	const base = { columnIndex, columnName: column.name } as const;
+	if (parseAdditionalRecords(raw) === null) {
+		return [{ ...base, kind: 'fk-additional-invalid', detail: raw }];
+	}
+	if (toItself) {
+		return [{ ...base, kind: 'fk-additional-self' }];
+	}
+	const list = (referencedDrivingLookup ?? '').trim();
+	return list ? [{ ...base, kind: 'fk-additional-lookup-led', detail: list }] : [];
 }
 
 /**

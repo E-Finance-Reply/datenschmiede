@@ -10,7 +10,7 @@
  * vscode-free checks.
  */
 
-import { COLUMN_TYPES } from '../table/model';
+import { COLUMN_TYPES, FkCondition, fkAdditionalRecordsOf, fkConditionsOf } from '../table/model';
 
 /**
  * Data types of a generator parameter: the same as for columns in the table
@@ -73,6 +73,12 @@ export interface KnownTableRef {
 	 * caller only knows names.
 	 */
 	foreignKeys?: Record<string, string>;
+	/**
+	 * Name of the lookup list leading the table (see Table.drivingLookup): it
+	 * then has exactly one record per list row, and nothing can add to them.
+	 * Absent where there is none, or where a caller only knows names.
+	 */
+	drivingLookup?: string;
 }
 
 /** A lookup list (.lkp) of the workspace, used to cross-check references. */
@@ -95,6 +101,10 @@ export interface GeneratorContext {
 	fkTable: string;
 	/** The column's `fk_column` (only relevant for the foreign key generator). */
 	fkColumn: string;
+	/** The conditions of the column's foreign key (see Column.fkConditions); absent where a caller has none to give. */
+	fkConditions?: FkCondition[];
+	/** How many records that meet the conditions the foreign key adds to the referenced table (see Column.fkAdditionalRecords), as typed; empty or absent for none. */
+	fkAdditionalRecords?: string;
 	/**
 	 * The foreign key columns of the own table with the table each points at
 	 * (column name -> `fk_table`). A `column` parameter that follows an
@@ -125,7 +135,7 @@ export function ownForeignKeysOf(columns: { name: string; fk: boolean; fkTable: 
  * column itself and its neighbours matter for that, not the workspace lists.
  */
 export function referenceContext(
-	column: { name: string; fkTable: string; fkColumn: string },
+	column: { name: string; fk?: boolean; fkTable: string; fkColumn: string; fkConditions?: FkCondition[]; fkAdditionalRecords?: string },
 	ownColumns: string[],
 	ownForeignKeys: Record<string, string> = {},
 ): GeneratorContext {
@@ -134,6 +144,8 @@ export function referenceContext(
 		ownColumns,
 		fkTable: column.fkTable,
 		fkColumn: column.fkColumn,
+		fkConditions: fkConditionsOf({ fk: column.fk === true, fkConditions: column.fkConditions }),
+		fkAdditionalRecords: fkAdditionalRecordsOf({ fk: column.fk === true, fkConditions: column.fkConditions, fkAdditionalRecords: column.fkAdditionalRecords }),
 		ownForeignKeys,
 		tables: [],
 		lookups: [],

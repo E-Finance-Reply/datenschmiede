@@ -1,7 +1,17 @@
 import { Project } from './model';
 import type { RunResult } from './runResults';
 import { parseCardinality, parseCount } from '../table/cardinality';
-import { Table, isTemporaryFormat, logicalTableName, outgoingFkColumn, outputExtension } from '../table/model';
+import {
+	Column,
+	Table,
+	fkAdditionalRecordsOf,
+	fkConditionsOf,
+	isTemporaryFormat,
+	logicalTableName,
+	outgoingFkColumn,
+	outputExtension,
+	parseAdditionalRecords,
+} from '../table/model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import type { FileGeneratorOption, LookupItem, TableItem } from '../workspace/items';
 
@@ -99,6 +109,32 @@ export function buildOutputFiles(
 		}
 	}
 
+	/**
+	 * The number of additional records a foreign key column of table `ownLabel`
+	 * really adds to the table it points at: none where the number is none, for
+	 * a reference to the table itself or to one a lookup list leads (see
+	 * attachAdditionalRecords in project/plan.ts).
+	 */
+	function additionalOf(column: Column, ownLabel: string): number {
+		const target = column.fkTable.trim();
+		const count = parseAdditionalRecords(fkAdditionalRecordsOf(column));
+		if (count === null || target === ownLabel || byLabel.get(target)?.entry.table?.drivingLookup.trim()) {
+			return 0;
+		}
+		return byLabel.has(target) ? count : 0;
+	}
+
+	/** Per table, what the foreign keys of the selected tables add to it. */
+	const additionalByLabel = new Map<string, number>();
+	for (const [label, selected] of byLabel) {
+		for (const column of selected.entry.table?.columns ?? []) {
+			const count = additionalOf(column, label);
+			if (count > 0) {
+				additionalByLabel.set(column.fkTable.trim(), (additionalByLabel.get(column.fkTable.trim()) ?? 0) + count);
+			}
+		}
+	}
+
 	/** First outgoing FK reference (the same rule as the run's driving FK column, see project/run.ts). */
 	function outgoingLabel(entry: TableItem): string | undefined {
 		if (!entry.table) {
@@ -130,9 +166,12 @@ export function buildOutputFiles(
 		}
 		const raw = (selected.records ?? '').trim();
 		const parentLabel = outgoingLabel(selected.entry);
+		// What foreign keys of the other selected tables add to this one (see
+		// Column.fkAdditionalRecords) comes on top of its own count.
+		const added = additionalByLabel.get(label) ?? 0;
 		if (!parentLabel || !byLabel.has(parentLabel)) {
 			const count = parseCount(raw);
-			return count === null ? null : { min: count, max: count };
+			return count === null ? null : { min: count + added, max: count + added };
 		}
 		const cardinality = parseCardinality(raw);
 		if (!cardinality) {
@@ -144,7 +183,13 @@ export function buildOutputFiles(
 		if (!parent) {
 			return null;
 		}
-		return { min: parent.min * cardinality.min, max: parent.max * cardinality.max };
+		// Conditions on the foreign key leave out the referenced records that do
+		// not meet them: how many remain only the run can tell, at most all.
+		const drivingColumn = selected.entry.table ? outgoingFkColumn(selected.entry.table, label) : undefined;
+		const narrowed = drivingColumn !== undefined && fkConditionsOf(drivingColumn).length > 0;
+		// …at least the ones this very foreign key has created to meet them.
+		const certain = narrowed ? (drivingColumn ? additionalOf(drivingColumn, label) : 0) : parent.min;
+		return { min: certain * cardinality.min + added, max: parent.max * cardinality.max + added };
 	}
 
 	return project.tables.map((table): OutputFileRow => {

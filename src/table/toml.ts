@@ -6,6 +6,7 @@ import {
 	FixedAlignment,
 	FixedField,
 	FixedOptions,
+	FkCondition,
 	JsonOptions,
 	OutputConfig,
 	PARQUET_COMPRESSIONS,
@@ -32,9 +33,11 @@ import {
 	createDefaultSqlOptions,
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
+	fkAdditionalRecordsOf,
+	fkConditionsOf,
 	parseNullPercent,
 } from './model';
-import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
+import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
 import { encodeGeneratorConfigLines, parseGeneratorConfig } from '../generator/configToml';
 
 /** Parses the TOML text of a .td file into our table model. */
@@ -72,6 +75,14 @@ function toColumn(raw: unknown): Column {
 		unique: c.unique === true,
 		nullPercent: toNumberText(c.null_percent),
 	};
+	const conditions = toFkConditions(c.fk_conditions);
+	if (conditions.length > 0) {
+		column.fkConditions = conditions;
+	}
+	const additional = toNumberText(c.fk_additional_records);
+	if (additional !== '') {
+		column.fkAdditionalRecords = additional;
+	}
 	// The generator part is parsed by the generator layer itself (see
 	// generator/configToml.ts).
 	const generator = parseGeneratorConfig(c);
@@ -79,6 +90,42 @@ function toColumn(raw: unknown): Column {
 		column.generator = generator;
 	}
 	return column;
+}
+
+/**
+ * Reads the `fk_conditions` of a column: an array of inline tables, one per
+ * condition. A comparison that is left out is `=`; one nobody knows is kept
+ * for validation to report. An entry that is no table is dropped.
+ */
+function toFkConditions(raw: unknown): FkCondition[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return raw
+		.filter((entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry) && !(entry instanceof Date))
+		.map((entry): FkCondition => {
+			const condition = subTable(entry);
+			return {
+				column: toStr(condition.column),
+				operator: toStr(condition.operator).trim() || '=',
+				value: toConditionValue(condition.value),
+			};
+		});
+}
+
+/**
+ * The value of a condition as the text the form shows. The editor always writes
+ * a string; a number, a truth value or a date written by hand is read as the
+ * text it stands for.
+ */
+function toConditionValue(value: unknown): string {
+	if (typeof value === 'string') {
+		return value;
+	}
+	if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') {
+		return String(value);
+	}
+	return value instanceof Date ? value.toISOString() : '';
 }
 
 /** Reads the `[output]` block (missing values fall back to the defaults, see createDefaultOutput). */
@@ -357,6 +404,28 @@ export function serializeTable(table: Table): string {
 			// foreign key — keeps the file clean otherwise.
 			lines.push(`fk_table = ${tomlString(column.fkTable)}`);
 			lines.push(`fk_column = ${tomlString(column.fkColumn)}`);
+			const conditions = fkConditionsOf(column);
+			if (conditions.length > 0) {
+				// Only written when there are any — one condition per line, so
+				// that changing one shows as one line of a diff. An inline table
+				// has to stay on its line, hence JSON.stringify for the strings
+				// (TOML's escapes are JSON's) rather than tomlString, which would
+				// spread a value with a line break over several lines.
+				lines.push('fk_conditions = [');
+				for (const condition of conditions) {
+					lines.push(
+						`\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`,
+					);
+				}
+				lines.push(']');
+				// How many records that meet them a run adds to the referenced
+				// table — a bare number where it is one, otherwise as typed, so
+				// that the Problems view can still say what is wrong with it.
+				const additional = fkAdditionalRecordsOf(column);
+				if (additional !== '') {
+					lines.push(`fk_additional_records = ${tomlInteger(additional) ?? tomlString(additional)}`);
+				}
+			}
 		}
 		if (column.hidden) {
 			// Only written when set — the column is generated but not carried

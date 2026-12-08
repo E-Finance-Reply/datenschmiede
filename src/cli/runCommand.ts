@@ -146,6 +146,9 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 			} else {
 				out(text(strings.planPerParent, table.label, recordRangeText(table.records), table.driving_fk?.table ?? '?'));
 			}
+			for (const group of table.additional_records) {
+				out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));
+			}
 		}
 	}
 	if (args.options.has('check')) {

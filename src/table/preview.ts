@@ -10,6 +10,7 @@ import { resolveAnyInterpreter } from '../project/python';
 import {
 	Plan,
 	PlanTable,
+	attachAdditionalRecords,
 	buildPlanColumns,
 	toPlanCustomGenerators,
 	toPlanFileGenerators,
@@ -112,10 +113,14 @@ export async function runTablePreview(
 			// A leading lookup list also governs the preview — the record count
 			// then comes from the list, not from PREVIEW_LIMIT.
 			driving_lookup: table.drivingLookup.trim() || null,
+			additional_records: [],
 			columns: buildPlanColumns(table, label, generators, errors, usedCustomGenerators),
 			output: toPlanOutput(table),
 		});
 	}
+	// The records a foreign key adds to the table it points at are part of the
+	// preview as well — a handful of them: enough to see the reference at work.
+	attachAdditionalRecords(tables, errors, PREVIEW_LIMIT);
 
 	if (errors.length > 0) {
 		void vscode.window.showErrorMessage(vscode.l10n.t('Cannot generate test data: {0}', errors[0]));

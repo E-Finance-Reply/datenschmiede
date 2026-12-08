@@ -189,7 +189,13 @@ export function toTableOptions(entries: TableItem[]): KnownTableRef[] {
 		const columns = entry.table
 			? entry.table.columns.map((column) => column.name.trim()).filter((name) => name.length > 0)
 			: [];
-		byLabel.set(entry.label, { label: entry.label, columns, foreignKeys: entry.table ? ownForeignKeysOf(entry.table.columns) : {} });
+		const drivingLookup = entry.table?.drivingLookup.trim();
+		byLabel.set(entry.label, {
+			label: entry.label,
+			columns,
+			foreignKeys: entry.table ? ownForeignKeysOf(entry.table.columns) : {},
+			...(drivingLookup ? { drivingLookup } : {}),
+		});
 	}
 	return Array.from(byLabel.values()).sort((a, b) => a.label.localeCompare(b.label));
 }

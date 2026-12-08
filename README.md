@@ -94,9 +94,11 @@ ausführlichen Markdown-Beschreibung, welche Funktion sie demonstriert.
 Beziehungen**: sieben Tabellen in zwei Namensräumen (`shop.core` und
 `shop.sales`), FK-Ketten über drei Ebenen, Kardinalitäten, führende
 Nachschlageliste, temporäre Tabelle als Wertevorrat, eine **Hierarchie**
-(Kunden werben Kunden: `geworben_von` verweist auf die eigene Tabelle) und
-Bestellungen als **JSON mit verschachtelten Kind-Datensätzen** (jede
-Bestellung enthält ihre Positionen und ihre Lieferung). **Seed** und
+(Kunden werben Kunden: `geworben_von` verweist auf die eigene Tabelle), ein
+**Fremdschlüssel mit Bedingung** (eine Lieferung gibt es nur zu versandten
+und gelieferten Bestellungen) und Bestellungen als **JSON mit
+verschachtelten Kind-Datensätzen** (jede Bestellung enthält ihre Positionen
+und ihre Lieferung). **Seed** und
 **Stichtag** sind gesetzt, jeder Lauf erzeugt also dieselben Datensätze.
 
 [`samples/exporte.tdproject`](samples/exporte.tdproject) — **die
@@ -412,6 +414,94 @@ später über den **Stift in den Zeilenaktionen**, und der
 Fremdschlüssel-Generator zeigt das Ziel in seiner Anzeige
 (`Fremdschlüssel → shop.core.customers.id`).
 
+#### Bedingungen: nur bestimmte Datensätze referenzieren
+
+Ein Fremdschlüssel zeigt normalerweise auf *irgendeinen* Datensatz der
+referenzierten Tabelle. Steht die Beziehung, bietet derselbe Dialog darunter
+den Abschnitt **„Bedingungen“**: eine oder mehrere Zeilen aus **Spalte der
+referenzierten Tabelle**, **Vergleich** und **Wert**. Referenziert werden
+dann nur die Datensätze, die **alle** Bedingungen erfüllen — eine Lieferung
+nur zu Bestellungen mit `status in VERSANDT, GELIEFERT`, ein Vertrag nur zu
+Kunden mit `aktiv = true` **und** `land = DE`. Die Bedingungen stehen in der
+Anzeige des Generators dahinter
+(`Fremdschlüssel → shop.sales.bestellungen.bestell_nr (status in VERSANDT, GELIEFERT)`)
+und im ER-Diagramm im Tooltip des Pfeils.
+
+| Vergleich | Bedeutung |
+| :--- | :--- |
+| `=`, `!=` | gleich bzw. ungleich dem Wert. Bleibt der Wert **leer**, heißt `=`: Datensätze **ohne** Wert in dieser Spalte, und `!=`: Datensätze **mit** einem Wert |
+| `<`, `<=`, `>`, `>=` | kleiner bzw. größer — für Zahlen, Datums- und Zeitwerte, bei Texten alphabetisch |
+| `in` | einer von mehreren Werten, durch Komma getrennt (`DE, AT, CH`); ein Komma im Wert selbst wird als `\,` geschrieben |
+
+- Der Wert ist eine **Konstante** und wird so gelesen, wie die verglichene
+  Spalte ihre Werte hält: als Zahl, als Wahrheitswert (`true`/`false`,
+  `ja`/`nein`, `1`/`0`), als Datum oder Zeitpunkt — auch relativ zum Stichtag
+  wie `today-90d` — oder als Uhrzeit, sonst als Text (Groß- und
+  Kleinschreibung zählen). Passt er nicht zur Spalte (`abc` für eine Zahl),
+  bricht der Lauf mit einer Meldung ab, die Spalte und Bedingung nennt
+- Ein Datensatz **ohne Wert** in der verglichenen Spalte erfüllt keinen
+  Vergleich außer `!=`
+- Bestimmt der Fremdschlüssel die **Datensatzanzahl** der Tabelle (der erste
+  auf eine andere Tabelle), bekommen auch nur die passenden Elternsätze
+  Kind-Datensätze: Die Kardinalität im Projekt gilt je *passendem*
+  Datensatz. Die Übersicht **Generierte Dateien** schätzt die Anzahl dann
+  als Spanne ab `0` (bzw. ab dem, was die zusätzlichen Datensätze sicher
+  ergeben, siehe unten) — wie viele Datensätze passen, weiß erst der Lauf
+- Ein **eindeutiger** Fremdschlüssel verteilt sich auf die passenden
+  Datensätze; reichen sie nicht für alle Datensätze, bricht der Lauf mit
+  einer Meldung ab. Ein **Leer-Anteil** wirkt wie sonst obendrauf
+- Erfüllt **kein** Datensatz die Bedingungen, bleibt die Spalte leer (bzw.
+  die Tabelle ohne Datensätze), und das Protokoll des Laufs sagt es
+- Verglichen wird mit den Spalten der referenzierten Tabelle, auch mit
+  verborgenen. Fehlt eine davon, etwa nach einer Umbenennung von Hand,
+  meldet es die Problems-Ansicht; eine Umbenennung über die Erweiterung
+  zieht die Bedingung mit (siehe [Umbenennen und Verwendungen](#umbenennen-und-verwendungen))
+- Wird die referenzierte **Tabelle** gewechselt oder die Beziehung entfernt,
+  entfallen die Bedingungen — sie nennen Spalten der bisherigen Tabelle.
+  Eine andere Spalte derselben Tabelle zu wählen behält sie
+
+Im Beispiel zeigt das die Spalte `bestell_nr` der Tabelle
+[`lieferungen`](samples/tables/sales/lieferungen.td).
+
+##### Zusätzliche Datensätze: passende Elternsätze erzeugen
+
+Bringt die referenzierte Tabelle von sich aus keine oder zu wenige passende
+Datensätze hervor — ihre Statusliste kennt kein `aktiv`, die Kombination ist
+selten —, hilft das Feld **„Zusätzliche Datensätze“** unter den Bedingungen:
+So viele Datensätze, die **alle Bedingungen erfüllen**, erzeugt ein Lauf in
+der referenzierten Tabelle — **immer, und zusätzlich** zu denen, die sie
+ohnehin bekommt. Aus 2.000 Kunden und `25` werden 2.025, die letzten 25 mit
+`status = aktiv` und `land = DE`. Die Anzeige des Generators nennt die
+Anzahl hinter den Bedingungen (`… (status = aktiv, land = DE; +25)`).
+
+- Die zusätzlichen Datensätze stehen **am Ende** der referenzierten Tabelle
+  und sind Datensätze wie alle anderen: fortlaufend nummeriert, in ihrer
+  Datei, von jedem Fremdschlüssel referenzierbar. Hängt an der Tabelle eine
+  weitere, bekommen auch sie deren Kind-Datensätze
+- Die Spalten, auf die die Bedingungen schauen, werden **passend gemacht**:
+  bei `=` und `in` wird der Wert gesetzt (bei `in` zufällig einer der
+  Werte), bei `!=`, `<`, `<=`, `>` und `>=` wird der Generator der Spalte
+  für diese Datensätze erneut gezogen, bis der Wert passt. Liefert er nie
+  einen passenden — ein fester Wert, ein Bereich neben der Bedingung —,
+  bricht der Lauf mit einer Meldung ab
+- Liest die Spalte aus einer **Nachschlageliste**, wird statt des Werts die
+  passende **Zeile** gewählt: Was der Datensatz sonst aus dieser Liste
+  liest, passt weiter dazu (Status und „abgeschlossen“ aus derselben Zeile)
+- Spalten, die aus der gesetzten abgeleitet sind (Kombinieren,
+  `{spalte}`-Parameter, eigene Generatoren), sehen den gesetzten Wert, und
+  ein **Leer-Anteil** der Spalte spart ihn aus. Muss die Spalte
+  **eindeutig** sein, lässt sich derselbe Wert nicht mehrfach setzen — der
+  Lauf bricht dann ab, statt Datensätze zu liefern, die nur angeblich passen
+- Jeder Fremdschlüssel mit einer Anzahl bekommt **eigene** Datensätze, auch
+  wenn mehrere auf dieselbe Tabelle zeigen. Die Anzahl zählt in der
+  Übersicht **Generierte Dateien** und im ER-Diagramm bei der referenzierten
+  Tabelle mit, `--scale` der Kommandozeile skaliert sie wie eine feste
+  Datensatzanzahl, und die Vorschau erzeugt höchstens 20 davon
+- **Nicht möglich** ist die Angabe für einen Verweis auf die eigene Tabelle
+  (Hierarchie) und für eine Tabelle mit **führender Nachschlageliste** — sie
+  hat genau einen Datensatz je Listenzeile. Beides meldet die
+  Problems-Ansicht; ohne Bedingungen gibt es das Feld nicht
+
 #### Hierarchien: Fremdschlüssel auf die eigene Tabelle
 
 Im Dialog steht auch die eigene Tabelle zur Auswahl (als *diese Tabelle*
@@ -434,6 +524,10 @@ werben:
   eingehängt.
 - Ist die Spalte **eindeutig**, hat jeder Datensatz höchstens ein Kind — es
   entstehen Ketten.
+- **Bedingungen** (siehe oben) schränken ein, wer Elternsatz sein kann — nur
+  Mitarbeiter mit `rolle = Leitung` haben Unterstellte. Verglichen wird mit
+  den übrigen Spalten der eigenen Tabelle; Datensätze, zu denen es weiter
+  oben keinen passenden gibt, stehen an der Spitze.
 - An der **Anzahl** der Datensätze ändert der Verweis nichts: die Tabelle
   bleibt eine mit eigener Anzahl im Projekt (bzw. hängt weiter an ihrem
   ersten Fremdschlüssel auf eine *andere* Tabelle). Im ER-Diagramm erscheint
@@ -780,7 +874,9 @@ sie in beiden Sprachen mit diesen englischen Namen):
   daneben; über mehrere Fremdschlüssel hintereinander geht es mit
   `ctx.related` in einem eigenen Generator
 - **Foreign Key** (Fremdschlüssel; wird beim Anhaken der FK-Checkbox automatisch und
-  fest zugewiesen): zieht Werte aus der referenzierten Spalte; die erste
+  fest zugewiesen): zieht Werte aus der referenzierten Spalte — mit
+  **Bedingungen** nur aus den Datensätzen, die sie erfüllen, von denen ein
+  Lauf auf Wunsch zusätzliche erzeugt; die erste
   FK-Spalte einer Tabelle bestimmt zusammen mit der Kardinalität des
   Projekts die Datensatzanzahl
 
@@ -892,7 +988,8 @@ Aufbau:
   ruft sie automatisch mit den aktuellen Testwerten auf, das Ergebnis
   erscheint nativ unter der Zelle:
   - `def generate(params, n, ctx) -> pandas.Series` (Pflicht): erzeugt die
-    Werte
+    Werte. Für eine Tabelle **ohne Datensätze** ruft ein Lauf sie nicht
+    auf — der Code muss mit leeren Spalten nicht umgehen können
   - `def parse_params(params)` (optional): wandelt die String-Parameter in
     typisierte Werte
   - `def display_value(params)` (optional): kompakte einzeilige
@@ -1052,7 +1149,7 @@ diese Stellen und folgt dem neuen Namen dorthin.
 | Was | Wo der Name verwendet wird |
 | :--- | :--- |
 | **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle |
-| **Spalte** | Fremdschlüssel, die auf sie zeigen; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
+| **Spalte** | Fremdschlüssel, die auf sie zeigen, und deren Bedingungen; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
 | **Nachschlageliste** | Generator-Parameter vom Typ Liste (auch die eigener Generatoren), führende Nachschlageliste |
 | **Spalte einer Liste** | die Spaltenauswahl der Generatoren, die aus der Liste lesen |
 | **Generator / Dateigenerator** | `custom:<name>` als Generator einer Spalte bzw. als Dateityp einer Tabelle |
@@ -1281,11 +1378,21 @@ pk = false
 fk = true
 fk_table = "public.customers"
 fk_column = "id"
-description = "Verweist auf den Kunden"
+fk_conditions = [
+	{ column = "status", operator = "=", value = "aktiv" },
+	{ column = "land", operator = "in", value = "DE, AT" },
+]
+fk_additional_records = 25
+description = "Verweist auf einen aktiven Kunden aus Deutschland oder Österreich"
 ```
 
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
-referenziert die logische Identität `schema.name`. Ebenso stehen
+referenziert die logische Identität `schema.name`. `fk_conditions` steht nur
+dort, wo der Fremdschlüssel Bedingungen hat: je Bedingung eine Zeile mit der
+Spalte der referenzierten Tabelle, dem Vergleich (`=`, `!=`, `<`, `<=`, `>`,
+`>=`, `in`) und dem Wert als Text; `fk_additional_records` darunter nennt,
+wie viele solche Datensätze ein Lauf in der referenzierten Tabelle zusätzlich
+erzeugt, und fehlt, wo es keine sind. Ebenso stehen
 `hidden = true`, `unique = true` und `null_percent = …` nur dort, wo sie gesetzt sind, und im
 Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
 `bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und

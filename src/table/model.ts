@@ -24,6 +24,52 @@ export const COLUMN_TYPES = [
 	'json',
 ] as const;
 
+/**
+ * Comparisons a condition of a foreign key can make (see FkCondition): equal,
+ * not equal, the four orderings, and `in` — one of several values.
+ */
+export const FK_CONDITION_OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in'] as const;
+
+/**
+ * One condition of a foreign key: only the records of the referenced table
+ * whose `column` compares to `value` this way can be pointed at — "customers
+ * whose status is active". A foreign key may carry several; a record has to
+ * meet all of them (see Runner.fk_condition_mask in python/generate.py).
+ */
+export interface FkCondition {
+	/** Column of the referenced table the condition looks at. */
+	column: string;
+	/** One of FK_CONDITION_OPERATORS; kept as written, so that validation can report an unknown one. */
+	operator: string;
+	/**
+	 * What the column is compared with, as typed — a run reads it as the kind
+	 * of value the column holds (a number, a date, a truth value, otherwise
+	 * text). `in` takes a comma-separated list (see splitList in
+	 * generator/types.ts). Left empty, `=` asks for the records without a value
+	 * and `!=` for those with one.
+	 */
+	value: string;
+}
+
+/** A blank condition (used by the foreign key dialog's "add condition"). */
+export function createFkCondition(column = ''): FkCondition {
+	return { column, operator: '=', value: '' };
+}
+
+/**
+ * `true` for the comparisons that cannot do without a value: an ordering, and
+ * a list. `=` and `!=` take an empty one to mean "has no value" / "has one".
+ */
+export function fkConditionNeedsValue(operator: string): boolean {
+	return operator !== '=' && operator !== '!=';
+}
+
+/** A condition as one short text for display: `status = aktiv`, `land in DE, AT`, `email != ∅`. */
+export function fkConditionText(condition: FkCondition): string {
+	const value = condition.value.trim();
+	return `${condition.column.trim() || '?'} ${condition.operator.trim() || '='} ${value === '' ? '∅' : value}`;
+}
+
 /** A single column of a table definition. */
 export interface Column {
 	name: string;
@@ -34,6 +80,21 @@ export interface Column {
 	fkTable: string;
 	/** Name of the referenced column in that table (only relevant while `fk` is true). */
 	fkColumn: string;
+	/**
+	 * Conditions the referenced record has to meet (only relevant while `fk` is
+	 * true). Absent or empty: every record of the referenced table can be
+	 * pointed at. See fkConditionsOf.
+	 */
+	fkConditions?: FkCondition[];
+	/**
+	 * How many records that meet the conditions a run creates in the
+	 * referenced table IN ADDITION to the ones it has anyway — so that there
+	 * always is something to point at ("25 more customers that are active and
+	 * from Germany"). Kept as typed, so that validation can report what is no
+	 * number; empty or absent: none. Only relevant with conditions and for a
+	 * reference to another table (see fkAdditionalRecordsOf).
+	 */
+	fkAdditionalRecords?: string;
 	description: string;
 	/**
 	 * Hidden column: still visible everywhere in the extension (editor, FK
@@ -635,6 +696,37 @@ export function uniqueColumns(table: Table): { single: Column[]; compositeKey: C
 	const keys = table.columns.filter((column) => column.pk);
 	const single = table.columns.filter((column) => column.unique || (keys.length === 1 && column === keys[0]));
 	return { single, compositeKey: keys.length > 1 ? keys : [] };
+}
+
+/**
+ * The conditions of a column's foreign key — none while the column is no
+ * foreign key (what is left of one that was unticked does not count).
+ */
+export function fkConditionsOf(column: { fk: boolean; fkConditions?: FkCondition[] }): FkCondition[] {
+	return column.fk && Array.isArray(column.fkConditions) ? column.fkConditions : [];
+}
+
+/**
+ * The number of additional matching records a column's foreign key asks for,
+ * as typed — empty where it asks for none: without conditions there is nothing
+ * for such records to match, and a column that is no foreign key has no say.
+ */
+export function fkAdditionalRecordsOf(column: { fk: boolean; fkConditions?: FkCondition[]; fkAdditionalRecords?: string }): string {
+	return fkConditionsOf(column).length > 0 ? (column.fkAdditionalRecords ?? '').trim() : '';
+}
+
+/**
+ * Parses a number of additional records: a whole number from 1 on. `null` for
+ * anything else — also for 0, which would be the option switched on to no
+ * effect, and for a number too large to be exact.
+ */
+export function parseAdditionalRecords(raw: string): number | null {
+	const text = (raw ?? '').trim();
+	if (!/^\d+$/.test(text)) {
+		return null;
+	}
+	const count = Number(text);
+	return Number.isSafeInteger(count) && count >= 1 ? count : null;
 }
 
 /**
