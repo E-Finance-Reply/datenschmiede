@@ -64,7 +64,7 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			fileGenerators: files(snapshot.fileGenerators),
 			chains: files(snapshot.chains),
 			projects: files(snapshot.projects),
-			generatorList: toGeneratorList(snapshot.generators),
+			generatorList: toGeneratorList(snapshot.generators, snapshot.fileGenerators),
 		},
 		projects: files(snapshot.projects),
 		uris,

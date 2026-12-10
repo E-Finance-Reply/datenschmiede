@@ -37,6 +37,10 @@ datetime_format = "%d.%m.%Y %H:%M:%S"
 include_header = true
 encoding = "utf-8"
 
+[output.params]
+kennung = "PARTNER-EXPORT V2"
+kopfzeile = "20"
+
 [[columns]]
 name = "mandant"
 type = "string"

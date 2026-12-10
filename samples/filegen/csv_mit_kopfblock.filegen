@@ -11,11 +11,23 @@ Schreibt die Datensätze als gewöhnliches CSV, stellt ihnen aber einen
   Prozess sie erwartet
 - **ab Zeile 21** — die Datensätze
 
-Die Position der Kopfzeile steht als Konstante `KOPFZEILE` im Code und wird
-nicht von Hand ausgezählt: Der Generator füllt so viele Leerzeilen ein, dass
-sie exakt dort landet. Wächst der Infoblock später, stimmt es weiterhin.
+Die Position der Kopfzeile wird nicht von Hand ausgezählt: Der Generator
+füllt so viele Leerzeilen ein, dass sie exakt dort landet. Wächst der
+Infoblock später, stimmt es weiterhin.
+
+**Parameter**
+
+- `kennung` — der Text der ersten Zeile hinter dem `#`; ohne Angabe
+  `DATENSCHMIEDE-EXPORT V1`
+- `kopfzeile` — die Zeile, auf der die Kopfzeile des CSV steht; ohne Angabe
+  `20`
 
 **Was dieses Beispiel zeigt**
+
+- die Zelle **`parameters()`**: Ein Dateigenerator beschreibt seine
+  Parameter wie ein Spaltengenerator. Die Werte setzt jede Tabelle in ihrer
+  Karte „Dateityp“, und im Code kommen sie als `ctx.params` an — als Text,
+  `""` für einen leer gelassenen
 
 - `ctx.as_csv(df)` liefert die Datensätze fertig gerendert — die
   CSV-Einstellungen der Tabelle (Trennzeichen, Anführungszeichen,
@@ -34,15 +46,31 @@ Verwendet von [`shop.export.partnerexport`](../tables/export/partnerexport.td).
 extension = "csv"
 structure = "none"
 
+[[parameters]]
+name = "kennung"
+type = "string"
+description = "Text der ersten Zeile hinter dem `#`, an dem der Empfänger die Datei erkennt."
+placeholder = "DATENSCHMIEDE-EXPORT V1"
+
+[[parameters]]
+name = "kopfzeile"
+type = "integer"
+description = "Zeile, auf der die Kopfzeile des CSV steht."
+placeholder = "20"
+
 [code]
 write = """
+# Die Werte der Tabelle fuer die Parameter - als Text, "" fuer einen leer
+# gelassenen, der dann seinen Standard bekommt.
+kennung = ctx.params["kennung"] or "DATENSCHMIEDE-EXPORT V1"
+
 # Die Kopfzeile muss auf genau dieser Zeile stehen. Der Leerblock darunter
 # wird daraus berechnet statt abgezaehlt, damit es auch dann noch stimmt,
 # wenn der Infoblock spaeter waechst oder schrumpft.
-KOPFZEILE = 20
+KOPFZEILE = int(ctx.params["kopfzeile"] or 20)
 
 info = [
-    "#DATENSCHMIEDE-EXPORT V1",
+    f"#{kennung}",
     f"#TABELLE={ctx.label}",
     f"#ERZEUGT={ctx.now:%Y-%m-%d %H:%M:%S}",
     f"#DATENSAETZE={ctx.records}",
@@ -63,4 +91,5 @@ scratch = """
 import pandas as pd
 
 df = pd.DataFrame({"partner_nr": ["P-0001", "P-0002"], "name": ["Anna Weber", "Bert Klein"]})
+params = {"kennung": "TEST-EXPORT V1", "kopfzeile": "8"}
 """

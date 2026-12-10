@@ -274,6 +274,19 @@ select.has-chevron:disabled ~ .select-chevron {
 	outline-offset: -1px;
 }
 
+/* Rendered markdown that is read, not edited (the description of a generator,
+   the hint below a parameter): no text cursor, no field look on hover, and
+   no room kept for a line that is not there. */
+.md-preview.md-static {
+	min-height: 0;
+	cursor: default;
+}
+
+.md-preview.md-static:hover {
+	background-color: transparent;
+	border-color: transparent;
+}
+
 .md-preview-empty {
 	color: var(--vscode-input-placeholderForeground);
 }
@@ -1684,6 +1697,11 @@ body.vscode-high-contrast-light .chart-bar {
 	border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-editorWarning-foreground)) !important;
 }
 
+/* A warning written out as a line of text (the file type card). */
+.has-warning-text {
+	color: var(--vscode-editorWarning-foreground);
+}
+
 /* ---------- Table Editor: Parameter-Dialog des Generators ---------- */
 /* Webviews haben keine nativen VS-Code-Dialoge, daher ein eigenes Modal
    über den Widget-Theme-Variablen (siehe openParamDialog in table.js). */
@@ -1944,6 +1962,19 @@ body.vscode-high-contrast-light .chart-bar {
 
 .csv-settings-grid .field {
 	min-width: 0;
+}
+
+/* Parameters of a custom file generator inside the file type card: heading,
+   the fields in the grid of the other settings, and the first warning about
+   their values below. */
+.filegen-params {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.filegen-params > .hint {
+	margin: 0;
 }
 
 .checkbox-field {

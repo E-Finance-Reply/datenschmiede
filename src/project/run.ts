@@ -144,7 +144,7 @@ async function runGeneration(
 	]);
 	const plan = buildPlan(vscode.Uri.joinPath(uri, '..').fsPath, project, {
 		tables: entries,
-		generators: toGeneratorList(generatorEntries),
+		generators: toGeneratorList(generatorEntries, fileGeneratorEntries),
 		lookups: lookupEntries,
 		fileGenerators: fileGeneratorEntries,
 		chains: chainEntries,

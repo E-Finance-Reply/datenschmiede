@@ -12,9 +12,10 @@ import {
 	outgoingFkColumn,
 	parseAdditionalRecords,
 	parseNullPercent,
+	writtenColumnNames,
 } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
-import { GeneratorBase, generatorsById } from '../generator/base';
+import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import {
 	GeneratorContext,
 	GeneratorIssueKind,
@@ -340,7 +341,7 @@ export function validateTable(
 		});
 	}
 
-	issues.push(...validateOutputStructure(table, knownFileGenerators, knownTables));
+	issues.push(...validateOutputStructure(table, knownFileGenerators, knownTables, generators, lookups));
 
 	return issues;
 }
@@ -439,7 +440,13 @@ function validateNullShare(column: Column, columnIndex: number, isDrivingFk: boo
  * Only runs for the file type actually selected; a structure left over from a
  * different file type is not written and therefore not reported.
  */
-function validateOutputStructure(table: Table, knownFileGenerators: string[] = [], knownTables: KnownTableRef[] = []): Issue[] {
+function validateOutputStructure(
+	table: Table,
+	knownFileGenerators: string[] = [],
+	knownTables: KnownTableRef[] = [],
+	generators: GeneratorBase[] = [],
+	lookups: KnownLookupRef[] = [],
+): Issue[] {
 	const rawFormat = (table.output.format || 'csv').trim();
 	const format = rawFormat.toLowerCase();
 	const ownColumns = new Set(table.columns.map((c) => c.name.trim()).filter((c) => c.length > 0));
@@ -447,10 +454,11 @@ function validateOutputStructure(table: Table, knownFileGenerators: string[] = [
 	const ownForeignKeys = ownForeignKeysOf(table.columns);
 
 	if (isCustomFormat(rawFormat)) {
-		// A custom file generator writes the file itself; the only thing to
-		// check here is that it still exists. `knownFileGenerators` empty means
-		// the caller does not know them — then nothing is reported rather than
-		// everything being flagged as missing.
+		// A custom file generator writes the file itself; what is checked here
+		// is that it still exists, and the values the table sets for its
+		// parameters. `knownFileGenerators` empty means the caller does not
+		// know them — then nothing is reported rather than everything being
+		// flagged as missing.
 		const name = customFormatName(rawFormat);
 		if (knownFileGenerators.length > 0 && !knownFileGenerators.includes(name)) {
 			return [
@@ -463,7 +471,30 @@ function validateOutputStructure(table: Table, knownFileGenerators: string[] = [
 				},
 			];
 		}
-		return [];
+		const generator = fileGeneratorsByName(generators).get(name);
+		if (!generator) {
+			return [];
+		}
+		// The same checks a column generator runs on its values (see
+		// GeneratorBase.validate). A column of this table is one of those the
+		// file is written from — a hidden one never reaches the file generator.
+		const ctx: GeneratorContext = {
+			ownColumnName: '',
+			ownColumns: writtenColumnNames(table),
+			fkTable: '',
+			fkColumn: '',
+			ownForeignKeys,
+			tables: knownTables,
+			lookups,
+		};
+		return generator.validate({ id: generator.id, params: table.output.params ?? {} }, ctx).map((issue) => ({
+			columnIndex: OUTPUT_ISSUE_INDEX,
+			columnName: '',
+			kind: issue.kind,
+			detail: issue.detail,
+			paramName: issue.paramName,
+			warning: true,
+		}));
 	}
 
 	if (format === 'fixed') {

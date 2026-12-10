@@ -10,7 +10,13 @@
  * As in generator/model.ts the code lives as a Python method body with a fixed
  * signature, shown in the notebook editor as a read-only header above the
  * editable body.
+ *
+ * A file generator defines parameters exactly as a column generator does (see
+ * generator/parameters.ts): their values are set per table, in the file type
+ * card of the table editor, and reach `write` as `ctx.params`.
  */
+
+import { GeneratorParameter } from '../generator/types';
 
 /**
  * Target structure a file generator needs from the table editor. A generator
@@ -30,11 +36,19 @@ export interface FileGeneratorFile {
 	extension: string;
 	/** Which structure tab tables using this generator get, one of FILEGEN_STRUCTURES. */
 	structure: string;
+	/** The parameters a table sets when it uses this generator (derived from the `parameters()` cell on save). */
+	parameters: GeneratorParameter[];
 	code: FileGeneratorCode;
 }
 
 /** The Python method bodies of the code cells (body only, without the fixed signature). */
 export interface FileGeneratorCode {
+	/**
+	 * Body of the `parameters()` cell, stored verbatim (see
+	 * GeneratorCode.parameters). Empty -> the cell is generated from the
+	 * `[[parameters]]` blocks.
+	 */
+	parameters: string;
 	/**
 	 * Required: builds the file contents (see WRITE_SIGNATURE). Returns either a
 	 * `str` — written with the table's configured encoding — or `bytes`, which
@@ -72,16 +86,20 @@ const DEFAULT_WRITE_BODY = [
 	'#   ctx.file_name                             resolved file name (without extension)',
 	'#   ctx.now                                   run timestamp (datetime)',
 	'#   ctx.columns                               column names being written',
+	'#   ctx.params                                parameter values set at the table (dict of str)',
+	'#   ctx.lookup("list", "column")              values of a lookup list',
+	'#   ctx.table("schema.name", "column")        values of another table (name it in a "table" parameter)',
 	'#   ctx.log("…")                              writes to the run log',
 	'return ctx.as_csv(df)',
 ].join('\n');
 
-/** Default content of the scratch cell — a tiny frame to try `write` against. */
+/** Default content of the scratch cell — a tiny frame and parameter values to try `write` against. */
 const DEFAULT_SCRATCH = [
 	'# Test values for the write cell below — adjust and execute, then run write(df, ctx).',
 	'import pandas as pd',
 	'',
 	'df = pd.DataFrame({"id": [1, 2, 3], "name": ["Anna", "Bert", "Cem"]})',
+	'params = {}  # what ctx.params holds in the test run',
 ].join('\n');
 
 /** Creates a blank file generator prefilled with the default code. */
@@ -91,7 +109,8 @@ export function createEmptyFileGeneratorFile(name = ''): FileGeneratorFile {
 		description: '',
 		extension: 'csv',
 		structure: 'none',
-		code: { write: DEFAULT_WRITE_BODY, scratch: DEFAULT_SCRATCH },
+		parameters: [],
+		code: { parameters: '', write: DEFAULT_WRITE_BODY, scratch: DEFAULT_SCRATCH },
 	};
 }
 

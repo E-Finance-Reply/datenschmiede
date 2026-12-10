@@ -460,6 +460,13 @@ export interface OutputConfig {
 	fileName: string;
 	/** Output file type, one of OUTPUT_FORMATS. */
 	format: string;
+	/**
+	 * The values this table sets for the parameters of its custom file
+	 * generator (`format = "custom:<name>"`, see FileGeneratorFile.parameters),
+	 * by parameter name and as typed — the counterpart of a column's
+	 * `generator_params`. Empty for every other file type.
+	 */
+	params: Record<string, string>;
 	csv: CsvOptions;
 	xlsx: XlsxOptions;
 	json: JsonOptions;
@@ -477,6 +484,7 @@ export function createDefaultOutput(): OutputConfig {
 	return {
 		fileName: '',
 		format: 'csv',
+		params: {},
 		csv: {
 			delimiter: ';',
 			quoteAll: true,
@@ -530,6 +538,16 @@ export function createDefaultFixedOptions(): FixedOptions {
 		encoding: 'utf-8',
 		fields: [],
 	};
+}
+
+/**
+ * Names of the columns that reach the output file, in column order: every
+ * named one that is not hidden. What a custom file generator is handed (see
+ * FileContext.columns in python/generate.py) and so what one of its
+ * `own_column` parameters can name.
+ */
+export function writtenColumnNames(table: { columns: { name: string; hidden?: boolean }[] }): string[] {
+	return table.columns.filter((column) => !column.hidden && column.name.trim() !== '').map((column) => column.name.trim());
 }
 
 /** Width a derived fixed-length field gets — a starting point the user adjusts per field. */

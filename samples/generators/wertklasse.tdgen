@@ -23,9 +23,17 @@ sollen statt unabhängig gewürfelt zu werden.
   Parameterliste erzeugt
 - `ctx.np.searchsorted` als vektorisierte Alternative zu verschachtelten
   `if`-Abfragen
+- `"at_most": "grenze_2"` an `grenze_1`: Die untere Schwelle darf die obere
+  nicht übersteigen — das meldet schon der Table Editor am Feld, ohne dass
+  Code läuft
+- `placeholder` zeigt im leeren Eingabefeld einen Beispielwert
+- `display` (Zelle „Einstellungen“) legt fest, wie eine Konfiguration in der
+  Generator-Zelle des Table Editors steht
 - `validate` prüft die **Beziehung** zweier Parameter zueinander
-  (`grenze_1 < grenze_2`), was eine reine Typprüfung nicht leisten kann
+  (`grenze_1 < grenze_2`) so, wie es nur Code kann: hier dürfen die beiden
+  Schwellen auch nicht gleich sein
 """
+display = "{eigene_spalte} in {bezeichner}, Schwellen {grenze_1} und {grenze_2}"
 
 [[parameters]]
 name = "eigene_spalte"
@@ -38,12 +46,15 @@ name = "grenze_1"
 type = "float"
 description = "Untere Schwelle: alles darunter fällt in die erste Klasse."
 required = true
+placeholder = "5"
+at_most = "grenze_2"
 
 [[parameters]]
 name = "grenze_2"
 type = "float"
 description = "Obere Schwelle: alles ab hier fällt in die dritte Klasse."
 required = true
+placeholder = "20"
 
 [[parameters]]
 name = "bezeichner"
@@ -67,12 +78,15 @@ return [
         "type": "float",
         "description": "Untere Schwelle: alles darunter faellt in die erste Klasse.",
         "required": True,
+        "placeholder": "5",
+        "at_most": "grenze_2",
     },
     {
         "name": "grenze_2",
         "type": "float",
         "description": "Obere Schwelle: alles ab hier faellt in die dritte Klasse.",
         "required": True,
+        "placeholder": "20",
     },
     {
         "name": "bezeichner",

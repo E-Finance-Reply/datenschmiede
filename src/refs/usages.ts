@@ -16,13 +16,13 @@
  * Free of any vscode dependency.
  */
 
-import { generatorsById } from '../generator/base';
+import { fileGeneratorsByName, generatorsById } from '../generator/base';
 import { chainNameOf } from '../chain/model';
 import { findStepLines, parseChainText } from '../chain/toml';
 import { findChainLines, parseProjectText } from '../project/toml';
 import { logicalTableName } from '../table/model';
 import { tomlString } from '../tomlUtil';
-import { findColumnLineInfo, findOutputLine, parseTableText } from '../table/toml';
+import { findColumnLineInfo, findOutputLine, findOutputParamLine, parseTableText } from '../table/toml';
 import { RefFile, RefWorkspace } from './rename';
 import { ChainSite, RefSymbol, SiteField, chainSites, projectChainSites, referenceSites, sameSymbol } from './sites';
 
@@ -72,6 +72,7 @@ function quotedLines(text: string, name: string): number[] {
  */
 export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] {
 	const generators = generatorsById(workspace.generatorList);
+	const fileGenerators = fileGeneratorsByName(workspace.generatorList);
 	const usages: Usage[] = [];
 	for (const file of workspace.tables) {
 		let table;
@@ -83,7 +84,7 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 		const ownLabel = logicalTableName(table) || file.path;
 		const columnLines = findColumnLineInfo(file.text);
 		const outputLine = findOutputLine(file.text);
-		for (const site of referenceSites(table, ownLabel, generators)) {
+		for (const site of referenceSites(table, ownLabel, generators, fileGenerators)) {
 			if (!sameSymbol(site.symbol, symbol)) {
 				continue;
 			}
@@ -94,7 +95,14 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 				column: site.columnIndex >= 0 ? table.columns[site.columnIndex].name.trim() : '',
 				field: site.field,
 				detail: site.detail,
-				line: site.columnIndex >= 0 ? (position?.nameLine ?? position?.columnsLine ?? 0) : site.field === 'driving_lookup' ? 0 : outputLine,
+				line:
+					site.columnIndex >= 0
+						? (position?.nameLine ?? position?.columnsLine ?? 0)
+						: site.field === 'driving_lookup'
+							? 0
+							: site.field === 'output_param'
+								? (findOutputParamLine(file.text, site.detail) ?? outputLine)
+								: outputLine,
 			});
 		}
 	}

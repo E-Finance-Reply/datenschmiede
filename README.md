@@ -800,7 +800,12 @@ persistenten Python-Prozess:
   jede Tabelle, die diesen Generator verwendet, den passenden Struktur-Tab,
   und `ctx.as_json(df)`/`ctx.as_xml(df)` liefern genau diese Struktur fertig
   gerendert
+- **`parameters()`-Zelle**: die Parameter des Dateigenerators, beschrieben
+  wie die eines `.tdgen` (siehe [Parameterdefinition](#parameterdefinition)).
+  Ihre Werte setzt jede Tabelle für sich, im Code kommen sie als
+  `ctx.params` an
 - **Testwerte**: eine freie Zelle, die ein kleines `df` für den Testlauf baut
+  — und, wo der Generator Parameter hat, deren Testwerte als `params = {…}`
 - **write**: die eine Pflichtmethode. Rückgabe `str` (mit dem Encoding der
   Tabelle geschrieben) oder `bytes` (unverändert geschrieben — so kommt z. B.
   eine Excel-Mappe heraus)
@@ -816,15 +821,40 @@ der `write`-Methode enthält Datumswerte bereits als formatierten Text);
 einzelne Einstellungen lassen sich überschreiben, etwa
 `ctx.as_sql(dialect="postgres")`.
 
+`ctx.params` enthält die Werte, die die Tabelle für die Parameter gesetzt
+hat — ein dict mit dem Text je Parametername, `""` für einen leer
+gelassenen. Sie gelten für die ganze Datei; ein `{spalte}` in einem Wert ist
+hier deshalb einfacher Text und kein Verweis auf eine Spalte. Für Parameter,
+die auf etwas verweisen, gibt es `ctx.lookup("liste", "spalte")` (die Werte
+einer Nachschlageliste) und `ctx.table("label", "spalte")` (die erzeugten
+Werte einer anderen Tabelle). Eine Tabelle, die über einen Parameter vom Typ
+`table` genannt ist, gehört damit zum Lauf: Das Projekt nimmt sie
+automatisch auf, und die Datei wird erst geschrieben, wenn es sie gibt —
+gleich, welche der beiden zuerst erzeugt wird.
+
 Im Notebook ruft das Ausführen der `write`-Zelle die Methode mit dem `df` der
 Testwerte-Zelle auf und zeigt das Ergebnis darunter — gerendert wie im
 echten Lauf, mit den Standardeinstellungen einer Tabelle.
 
 In der Karte **„Dateityp“** der Tabelle erscheinen alle Dateigeneratoren des
-Workspace unter **„Eigene Dateigeneratoren“**; die **Datei-Vorschau**
-(Play-Knopf in der Titelleiste) ruft den Generator mit 20
-Vorschau-Datensätzen auf und öffnet die entstehende Datei, ohne etwas zu
-schreiben.
+Workspace unter **„Eigene Dateigeneratoren“**. Hat der gewählte Generator
+Parameter, stehen sie direkt darunter — mit denselben Eingabefeldern wie im
+Parameter-Dialog einer Spalte (Auswahllisten für Tabellen, Nachschlagelisten
+und Spalten, Datumsfelder, feste Wertelisten) und denselben Prüfungen: Ein
+fehlender Pflichtwert, eine Zahl, die keine ist, oder ein Verweis auf etwas,
+das es nicht mehr gibt, steht als Hinweis an der Karte und in der
+Problems-Ansicht. Ein Parameter vom Typ `own_column` bietet die Spalten an,
+die in die Datei geschrieben werden. Die Werte stehen in der `.td`-Datei
+als Block `[output.params]`; Umbenennen und „Verwendungen“ folgen ihnen wie
+den Parametern einer Spalte. Die **Datei-Vorschau** (Play-Knopf in der
+Titelleiste) ruft den Generator mit 20 Vorschau-Datensätzen auf und öffnet
+die entstehende Datei, ohne etwas zu schreiben.
+
+Beispiele unter [`samples/filegen/`](samples/filegen/): `csv_mit_kopfblock`
+(CSV hinter einem Kopfblock; Kennung und Zeile der Kopfzeile sind Parameter,
+die [`partnerexport`](samples/tables/export/partnerexport.td) setzt) und
+`json_umschlag` (JSON-Struktur der Tabelle in einem Umschlag mit
+Metadaten).
 
 ### Validierung (Problems-Ansicht)
 
@@ -1021,10 +1051,13 @@ und Funktionen bleiben zwischen Zell-Ausführungen erhalten, wie in Jupyter.
 Aufbau:
 
 - **Markdown-Kopfzelle**: `# Name` plus Beschreibung
+- **Einstellungen**: `display` — der Anzeige-Text einer Konfiguration in der
+  Generator-Zelle des Table Editors, als Vorlage mit `{parameter}`-Platzhaltern
+  (z. B. `display = "{min} … {max}"`; ein leerer Wert erscheint als `?`).
+  Ohne Vorlage steht dort `Name (parameter: wert, …)`
 - **`parameters()`-Zelle**: gibt die Parameterdefinitionen als
-  Literal-Liste von dicts zurück (`{"name": …, "type": …, "description":
-  …, "choices": […], "required": True}`; Datentypen = Spaltentypen plus
-  `lookup`/`table`/`column`/`own_column`). Beim Speichern leitet der
+  Literal-Liste von dicts zurück (siehe
+  [Parameterdefinition](#parameterdefinition)). Beim Speichern leitet der
   Serializer daraus die `[[parameters]]`-Blöcke der Datei ab — der Code
   selbst bleibt verbatim erhalten
 - **Scratch-Zelle**: Testwerte (`params = {…}`, `n = 10`) und freie
@@ -1061,7 +1094,40 @@ ISO 7064, Bankleitzahl zeilenkonsistent über `ctx.lookup_value`),
 `elternwert` (zeilengenauer Join über eine FK-Kette via `ctx.related`, auch
 mehrstufig), `positionssumme` (Aggregation `SUM(...) GROUP BY`) und
 `wertklasse` (Klassifikation einer eigenen Spalte, mit selbst geschriebener
-`parameters()`-Zelle).
+`parameters()`-Zelle, Anzeige-Vorlage, Beispieltexten und einer Grenze, die
+die andere nicht übersteigen darf).
+
+### Parameterdefinition
+
+Eingebaute Generatoren, benutzerdefinierte Generatoren (`.tdgen`) und
+Dateigeneratoren (`.filegen`) beschreiben ihre Parameter auf dieselbe Weise,
+und der Table Editor baut daraus überall dieselben Eingabefelder und
+Prüfungen — im Parameter-Dialog einer Spalte wie in der Karte „Dateityp“.
+Ein Parameter ist ein dict mit diesen Schlüsseln (in der Datei ein Block
+`[[parameters]]` mit denselben Namen):
+
+| Schlüssel | Bedeutung |
+| --- | --- |
+| `name` | Name, unter dem der Wert im Code ankommt (Pflicht, eindeutig) |
+| `type` | ein Spaltentyp (`string`, `integer`, `float`, `decimal`, `boolean`, `date`, `datetime`, `time`, …) oder ein Verweis: `lookup` (Nachschlageliste), `table` (Tabelle), `column` (Spalte der davor gewählten Tabelle oder Liste), `own_column` (Spalte der eigenen Tabelle). Ohne Angabe `string` |
+| `description` | Erläuterung unter dem Eingabefeld (Markdown) |
+| `choices` | feste Werteliste — aus dem Eingabefeld wird eine Auswahl |
+| `required` | `True` für einen Pflichtparameter |
+| `placeholder` | Beispieltext im leeren Eingabefeld |
+| `at_most` | Name eines anderen Parameters, den dieser nicht übersteigen darf — `min` mit `"at_most": "max"`. Verglichen werden zwei feste Zahlen, Datums- oder Zeitwerte |
+
+```python
+return [
+    {"name": "prefix", "type": "string", "required": True, "placeholder": "K-"},
+    {"name": "stellen", "type": "string", "choices": ["4", "6", "8"]},
+    {"name": "min", "type": "integer", "at_most": "max"},
+    {"name": "max", "type": "integer"},
+]
+```
+
+Ein unbekannter Datentyp, ein doppelter oder fehlender Name und ein
+`at_most`, das keinen anderen Parameter der Datei nennt, erscheinen in der
+Problems-Ansicht an der Generator-Datei.
 
 ## Verknüpfungsketten (`.tdchain`)
 
@@ -1602,7 +1668,9 @@ erzeugt, und fehlt, wo es keine sind. Ebenso stehen
 Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
 `bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und
 Parameter einer Spalte stehen als `generator = "…"` plus
-`[columns.generator_params]` am Ende ihres Blocks. `.tdproject`, `.tdchain`,
+`[columns.generator_params]` am Ende ihres Blocks; die Werte für die
+Parameter eines eigenen Dateigenerators als `[output.params]` am Ende des
+`[output]`-Teils, und nur, wo welche gesetzt sind. `.tdproject`, `.tdchain`,
 `.tdgen` und `.filegen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von
 den Editoren in einem festen, git-diff-freundlichen Layout geschrieben.
 

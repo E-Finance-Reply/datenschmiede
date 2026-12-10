@@ -94,10 +94,10 @@
 	/** @typedef {{includeHeader:boolean,truncate:boolean,lineEnding:string,dateFormat:string,datetimeFormat:string,decimal:string,encoding:string,fields:FixedField[]}} FixedOptions */
 	/** @typedef {{dialect:string,tableName:string,createTable:string,constraints:boolean,batchSize:number,transaction:boolean,lineEnding:string,encoding:string}} SqlOptions */
 	/** @typedef {{compression:string,timestampUnit:string,decimalScale:string}} ParquetOptions */
-	/** @typedef {{fileName:string,format:string,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions,sql:SqlOptions,parquet:ParquetOptions}} OutputConfig */
+	/** @typedef {{fileName:string,format:string,params:Record<string,string>,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions,sql:SqlOptions,parquet:ParquetOptions}} OutputConfig */
 	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig}} Table */
 	/** @typedef {{label:string,columns:string[],drivingLookup?:string}} TableOption */
-	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string}} GeneratorParameter */
+	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string,atMost?:string}} GeneratorParameter */
 	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,orderedPairs?:[string,string][],custom:boolean,fkOnly:boolean}} GeneratorOption */
 	/** @typedef {{name:string,columns:string[]}} LookupOption */
 	/** @typedef {import('../src/table/webviewStrings').WebviewStrings} WebviewStrings */
@@ -119,8 +119,9 @@
 	/**
 	 * Custom file generators (.filegen) in the workspace — they appear in the
 	 * file type picker as `custom:<name>` and bring their own extension and
-	 * (optionally) a structure tab.
-	 * @type {{name:string,description:string,extension:string,structure:string}[]}
+	 * (optionally) a structure tab, and the parameters a table sets in its file
+	 * type card.
+	 * @type {{name:string,description:string,extension:string,structure:string,parameters?:GeneratorParameter[],orderedPairs?:[string,string][],missing?:boolean}[]}
 	 */
 	let fileGeneratorOptions = [];
 	/**
@@ -176,6 +177,7 @@
 		return {
 			fileName: '',
 			format: 'csv',
+			params: {},
 			csv: {
 				delimiter: ';',
 				quoteAll: true,
@@ -313,6 +315,7 @@
 		state.output.fixed = Object.assign(defaults.fixed, state.output.fixed || {});
 		state.output.sql = Object.assign(defaults.sql, state.output.sql || {});
 		state.output.parquet = Object.assign(defaults.parquet, state.output.parquet || {});
+		state.output.params = Object.assign({}, state.output.params || {});
 		if (!Array.isArray(state.output.json.nodes)) {
 			state.output.json.nodes = [];
 		}
@@ -806,6 +809,9 @@
 		formatSelect.value = format;
 		formatSelect.addEventListener('change', () => {
 			state.output.format = formatSelect.value;
+			// The values set for the parameters of a file generator belong to
+			// that one: another file type starts without them.
+			state.output.params = {};
 			postEdit();
 			// The file extension, the settings section and the tab bar (schema
 			// and mapping only exist for JSON/XML) all follow the file type.
@@ -865,11 +871,76 @@
 			return section;
 		}
 		if (generator && generator.description) {
-			section.appendChild(el('p', { className: 'hint', text: generator.description }));
+			// A file generator documents itself in markdown, like a custom
+			// column generator in its parameter dialog.
+			section.appendChild(renderMarkdownText('hint md-preview md-static', generator.description));
+		}
+		if (generator && (generator.parameters || []).length > 0) {
+			section.appendChild(renderFileGeneratorParams(generator));
 		}
 		section.appendChild(el('p', { className: 'hint', text: strings.outputCustomHint }));
 		section.appendChild(renderCsvSettings());
 		return section;
+	}
+
+	/**
+	 * The parameters a file generator declares (its parameters cell), each with
+	 * the control of its type — the same ones a column generator's dialog shows
+	 * (see createParamControls). The values go to `[output.params]` and reach
+	 * the generator's code as `ctx.params`.
+	 * @param {{parameters?: GeneratorParameter[], orderedPairs?: [string,string][]}} generator
+	 */
+	function renderFileGeneratorParams(generator) {
+		const holder = el('div', { className: 'filegen-params' });
+		holder.appendChild(el('h4', { className: 'csv-settings-title', text: strings.outputCustomParamsLabel }));
+		const option = { parameters: generator.parameters || [], orderedPairs: generator.orderedPairs || [] };
+		const warning = el('p', { className: 'hint has-warning-text' });
+		const refreshWarning = () => {
+			const text = fileGeneratorWarning();
+			warning.textContent = text || '';
+			warning.hidden = !text;
+		};
+		const controls = createParamControls({
+			option,
+			params: state.output.params,
+			ownColumns: writtenColumnNames,
+			templates: false,
+			onChanged: refreshWarning,
+		});
+		const grid = el('div', { className: 'csv-settings-grid filegen-params-grid' });
+		for (const parameter of option.parameters) {
+			grid.appendChild(controls.field(parameter));
+		}
+		holder.appendChild(grid);
+		holder.appendChild(warning);
+		refreshWarning();
+		return holder;
+	}
+
+	/**
+	 * Names of the columns that reach the file — every named one that is not
+	 * hidden (counterpart to writtenColumnNames in src/table/model.ts): what an
+	 * `own_column` parameter of a file generator can name.
+	 */
+	function writtenColumnNames() {
+		return state.columns.filter((c) => !c.hidden && (c.name || '').trim() !== '').map((c) => (c.name || '').trim());
+	}
+
+	/**
+	 * First warning about the values set for the file generator's parameters, or
+	 * null — the same rules produce the Problems view entry (see
+	 * validateOutputStructure in src/table/validation.ts).
+	 */
+	function fileGeneratorWarning() {
+		const generator = currentFileGenerator();
+		if (!generator || generator.missing) {
+			return null;
+		}
+		return paramValuesWarning(
+			{ parameters: generator.parameters || [], orderedPairs: generator.orderedPairs || [] },
+			state.output.params || {},
+			{ ownColumnName: '', ownColumns: writtenColumnNames(), templates: false },
+		);
 	}
 
 	/** Frame of a settings section: a title plus the grid its fields go into. */
@@ -2592,8 +2663,33 @@
 			// can only come from hand-edited TOML.
 			return strings.genWarnFkMismatch;
 		}
+		const warning = paramValuesWarning(option, config.params, {
+			ownColumnName: (column.name || '').trim(),
+			ownColumns: state.columns.map((c) => (c.name || '').trim()),
+			templates: true,
+		});
+		if (warning) {
+			return warning;
+		}
+		const rejected = builtinParamProblem(config);
+		return rejected ? strings.genWarnParamInvalid.replace('{0}', rejected) : null;
+	}
+
+	/**
+	 * First warning about the values set for a generator's parameters, or null
+	 * — for the generator of a column and for the file generator of the file
+	 * type card alike (the counterpart to GeneratorBase.validate in
+	 * src/generator/base.ts).
+	 * @param {{parameters: GeneratorParameter[], orderedPairs?: [string,string][]}} option
+	 * @param {Record<string,string>} params
+	 * @param {{ownColumnName: string, ownColumns: string[], templates: boolean}} ctx
+	 *   The column the values belong to ('' for a file generator), the columns of
+	 *   this table a value may name, and whether a `{column}` in a value refers
+	 *   to one — not for a file generator, whose values hold for the whole file.
+	 */
+	function paramValuesWarning(option, params, ctx) {
 		for (const parameter of option.parameters) {
-			const value = (config.params[parameter.name] || '').trim();
+			const value = (params[parameter.name] || '').trim();
 			if (value === '') {
 				if (parameter.required) {
 					return strings.genWarnParamMissing.replace('{0}', parameter.name);
@@ -2605,11 +2701,10 @@
 			// data type applies to the resolved value and is checked during the
 			// run. This also covers the combine generator, whose template is
 			// exactly such a value.
-			if (isTemplatableParamType(parameter.type) && hasParamTemplate(value)) {
-				const ownColumns = state.columns.map((c) => (c.name || '').trim());
+			if (ctx.templates && isTemplatableParamType(parameter.type) && hasParamTemplate(value)) {
 				for (const match of value.matchAll(/\{([^{}]+)\}/g)) {
 					const name = match[1].trim();
-					if (name === (column.name || '').trim() || !ownColumns.includes(name)) {
+					if (name === ctx.ownColumnName || !ctx.ownColumns.includes(name)) {
 						return strings.genWarnRefNotFound.replace('{0}', parameter.name).replace('{1}', name);
 					}
 				}
@@ -2643,7 +2738,7 @@
 					}
 					break;
 				case 'column': {
-					const target = boundReference(option, parameter, config.params);
+					const target = boundReference(option, parameter, params);
 					if (!target) {
 						break;
 					}
@@ -2659,8 +2754,7 @@
 				case 'own_column': {
 					// A column of the own table: must exist and must not be the
 					// generated column itself.
-					const ownColumns = state.columns.map((c) => (c.name || '').trim());
-					if (value === (column.name || '').trim() || !ownColumns.includes(value)) {
+					if (value === ctx.ownColumnName || !ctx.ownColumns.includes(value)) {
 						return strings.genWarnRefNotFound.replace('{0}', parameter.name).replace('{1}', value);
 					}
 					break;
@@ -2675,14 +2769,13 @@
 		// Pairs that have to be in order (min not above max) — declared by the
 		// generator, so this needs no list of generators (see orderedPairs).
 		for (const [first, second] of option.orderedPairs || []) {
-			const a = (config.params[first] || '').trim();
-			const b = (config.params[second] || '').trim();
+			const a = (params[first] || '').trim();
+			const b = (params[second] || '').trim();
 			if (a !== '' && b !== '' && !hasParamTemplate(a) && !hasParamTemplate(b) && !isOrderedPair(a, b)) {
 				return strings.genWarnParamInvalid.replace('{0}', first);
 			}
 		}
-		const rejected = builtinParamProblem(config);
-		return rejected ? strings.genWarnParamInvalid.replace('{0}', rejected) : null;
+		return null;
 	}
 
 	/** Fixed column order of the grid, for buildColGroup (see common.js). */
@@ -3330,16 +3423,18 @@
 			// A custom generator documents itself in markdown (the same text the
 			// picker shows as a tooltip) — rendered, not raw, so its paragraphs
 			// and lists stay readable instead of collapsing into one blob.
-			dialog.appendChild(renderMarkdownText('hint param-dialog-desc md-preview', option.description));
+			dialog.appendChild(renderMarkdownText('hint param-dialog-desc md-preview md-static', option.description));
 		}
 
-		/** Refill callbacks of the `column` parameter selects, invoked when their bound parameter changes. @type {(() => void)[]} */
-		const dependentRefreshers = [];
-		const refreshDependents = () => {
-			for (const refresh of dependentRefreshers) {
-				refresh();
-			}
-		};
+		const controls = createParamControls({
+			option,
+			params,
+			// Columns of the own table — excluding the column being configured;
+			// their values apply to the same records.
+			ownColumns: () => state.columns.map((c) => (c.name || '').trim()).filter((name) => name && name !== (column.name || '').trim()),
+			templates: true,
+			onChanged,
+		});
 
 		if (option.parameters.length === 0) {
 			dialog.appendChild(el('p', { className: 'hint', text: strings.generatorDialogNoParams }));
@@ -3348,186 +3443,7 @@
 		}
 
 		for (const parameter of option.parameters) {
-			const field = el('div', { className: 'field param-field' });
-			const label = el('label', {
-				text: parameter.name + (parameter.required ? strings.generatorRequiredSuffix : ''),
-			});
-			field.appendChild(label);
-			field.appendChild(renderParamControl(parameter));
-			if (parameter.description) {
-				field.appendChild(renderMarkdownText('hint param-hint md-preview', parameter.description));
-			}
-			dialog.appendChild(field);
-		}
-
-		/**
-		 * Input control of a parameter — plus, for parameters whose control is a
-		 * picker (fixed choices, date/time), the toggle that switches it to free
-		 * text: only there can a value reference other columns as `{column}`
-		 * (see isTemplatableParamType).
-		 * @param {GeneratorParameter} parameter
-		 */
-		function renderParamControl(parameter) {
-			if (!isTemplatableParamType(parameter.type)) {
-				return buildParamControl(parameter, false);
-			}
-			const usesPicker =
-				(parameter.choices && parameter.choices.length > 0) || ['date', 'datetime', 'time'].includes(parameter.type);
-			if (!usesPicker) {
-				// A plain text field accepts "{country}" as it is.
-				return buildParamControl(parameter, false);
-			}
-
-			const holder = el('div', { className: 'param-control' });
-			// A picker cannot display "{country}", so a value that already is a
-			// template opens as free text — and so does a date that is no fixed
-			// one ("today-90d"), which a date field would show as empty.
-			const current = (params[parameter.name] || '').trim();
-			const isDateField = ['date', 'datetime', 'time'].includes(parameter.type) && !(parameter.choices && parameter.choices.length > 0);
-			const fixedDate = parameter.type === 'time' ? parseTimeText(current) : parseDateTimeText(current);
-			let asText = hasParamTemplate(current) || (isDateField && current !== '' && fixedDate === null);
-			const toggle = el('button', { className: 'icon-button param-template-toggle' });
-			toggle.type = 'button';
-			toggle.title = strings.generatorTemplateToggleLabel;
-			toggle.setAttribute('aria-label', strings.generatorTemplateToggleLabel);
-			toggle.appendChild(el('i', { className: 'codicon codicon-symbol-variable' }));
-			const build = () => {
-				holder.textContent = '';
-				toggle.classList.toggle('is-active', asText);
-				toggle.setAttribute('aria-pressed', asText ? 'true' : 'false');
-				holder.appendChild(buildParamControl(parameter, asText));
-				holder.appendChild(toggle);
-			};
-			toggle.addEventListener('click', () => {
-				asText = !asText;
-				build();
-				const input = holder.querySelector('input');
-				if (input) {
-					input.focus();
-				}
-			});
-			build();
-			return holder;
-		}
-
-		/**
-		 * The input field matching a parameter's data type.
-		 * @param {GeneratorParameter} parameter
-		 * @param {boolean} asText Forces a free text field (a template with `{column}`) instead of a picker or date field.
-		 */
-		function buildParamControl(parameter, asText) {
-			const commit = (value, immediate) => {
-				if (value.trim() === '') {
-					delete params[parameter.name];
-				} else {
-					params[parameter.name] = value;
-				}
-				if (immediate) {
-					postEdit();
-				} else {
-					postEditDebounced();
-				}
-				onChanged();
-			};
-
-			/** @param {string[]} values @param {boolean} notFoundSuffix */
-			const buildSelect = (values, notFoundSuffix) => {
-				const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
-				populateSelectOptions(
-					select,
-					values,
-					(params[parameter.name] || '').trim(),
-					strings.generatorParamEmptyOption,
-					notFoundSuffix ? strings.generatorNotFoundSuffix : '',
-				);
-				select.addEventListener('change', () => {
-					commit(select.value, true);
-					refreshDependents();
-				});
-				return wrapSelectWithChevron(select);
-			};
-
-			switch (parameter.type) {
-				case 'lookup':
-					return buildSelect(lookupOptions.map((l) => l.name), true);
-				case 'table':
-					return buildSelect(tableOptions.map((t) => t.label), true);
-				case 'own_column': {
-					// Columns of the own table — excluding the column being
-					// configured; their values apply to the same records.
-					const ownColumns = state.columns
-						.map((c) => (c.name || '').trim())
-						.filter((name) => name && name !== (column.name || '').trim());
-					return buildSelect(ownColumns, true);
-				}
-				case 'column': {
-					const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
-					const populate = () => {
-						const target = boundReference(option, parameter, params);
-						const columns = !target
-							? []
-							: target.kind === 'table'
-								? (tableOptions.find((t) => t.label === target.value) || { columns: [] }).columns
-								: (lookupOptions.find((l) => l.name === target.value) || { columns: [] }).columns;
-						populateSelectOptions(
-							select,
-							columns,
-							(params[parameter.name] || '').trim(),
-							strings.generatorParamEmptyOption,
-							strings.generatorNotFoundSuffix,
-						);
-					};
-					populate();
-					dependentRefreshers.push(populate);
-					select.addEventListener('change', () => commit(select.value, true));
-					return wrapSelectWithChevron(select);
-				}
-				case 'boolean': {
-					const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
-					for (const { value, label: optLabel } of [
-						{ value: '', label: strings.generatorParamEmptyOption },
-						{ value: 'true', label: strings.generatorTrueLabel },
-						{ value: 'false', label: strings.generatorFalseLabel },
-					]) {
-						const opt = /** @type {HTMLOptionElement} */ (el('option', { text: optLabel }));
-						opt.value = value;
-						select.appendChild(opt);
-					}
-					select.value = ['true', 'false'].includes((params[parameter.name] || '').trim())
-						? (params[parameter.name] || '').trim()
-						: '';
-					select.addEventListener('change', () => commit(select.value, true));
-					return wrapSelectWithChevron(select);
-				}
-				default: {
-					if (!asText && parameter.choices && parameter.choices.length > 0) {
-						return buildSelect(parameter.choices, false);
-					}
-					const input = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
-					if (asText) {
-						// Template mode: a date/time field would reject "{start}".
-						input.type = 'text';
-					} else if (parameter.type === 'date') {
-						input.type = 'date';
-					} else if (parameter.type === 'datetime') {
-						input.type = 'datetime-local';
-					} else if (parameter.type === 'time') {
-						input.type = 'time';
-					} else {
-						input.type = 'text';
-						if (parameter.type === 'integer') {
-							input.inputMode = 'numeric';
-						} else if (parameter.type === 'float' || parameter.type === 'decimal') {
-							input.inputMode = 'decimal';
-						}
-					}
-					input.placeholder = asText ? strings.generatorTemplatePlaceholder : parameter.placeholder || '';
-					input.value = params[parameter.name] || '';
-					input.addEventListener('input', () => commit(input.value, false));
-					input.addEventListener('blur', () => commit(input.value, true));
-					return input;
-				}
-			}
+			dialog.appendChild(controls.field(parameter));
 		}
 
 		// Footer: Done keeps the values, Cancel restores the state at opening
@@ -3608,6 +3524,216 @@
 		if (firstControl instanceof HTMLElement) {
 			firstControl.focus();
 		}
+	}
+
+	/**
+	 * The input controls of a generator's parameters: predefined value lists,
+	 * reference types (table/lookup/column), date/time fields, number fields,
+	 * otherwise free input. Shared by the parameter dialog of a column and by
+	 * the file type card, which shows the parameters of a file generator. Values
+	 * are written straight into `params`.
+	 * @param {object} setup
+	 * @param {{parameters: GeneratorParameter[]}} setup.option The generator whose parameters these are.
+	 * @param {Record<string,string>} setup.params The values, by parameter name; an emptied one is removed.
+	 * @param {() => string[]} setup.ownColumns The columns of this table an `own_column` parameter offers.
+	 * @param {boolean} setup.templates Whether a value may reference other columns as `{column}` (not for a file generator).
+	 * @param {() => void} setup.onChanged Invoked after every change of a value.
+	 * @returns {{field: (parameter: GeneratorParameter) => HTMLElement}}
+	 */
+	function createParamControls(setup) {
+		const { option, params } = setup;
+		/** Refill callbacks of the `column` parameter selects, invoked when their bound parameter changes. @type {(() => void)[]} */
+		const dependentRefreshers = [];
+		const refreshDependents = () => {
+			for (const refresh of dependentRefreshers) {
+				refresh();
+			}
+		};
+
+		/**
+		 * One parameter as a form field: its name, its control, its description.
+		 * @param {GeneratorParameter} parameter
+		 */
+		function field(parameter) {
+			const holder = el('div', { className: 'field param-field' });
+			holder.appendChild(el('label', { text: parameter.name + (parameter.required ? strings.generatorRequiredSuffix : '') }));
+			holder.appendChild(renderParamControl(parameter));
+			if (parameter.description) {
+				holder.appendChild(renderMarkdownText('hint param-hint md-preview md-static', parameter.description));
+			}
+			return holder;
+		}
+
+		/**
+		 * Input control of a parameter — plus, for parameters whose control is a
+		 * picker (fixed choices, date/time), the toggle that switches it to free
+		 * text: only there can a value reference other columns as `{column}`
+		 * (see isTemplatableParamType).
+		 * @param {GeneratorParameter} parameter
+		 */
+		function renderParamControl(parameter) {
+			if (!isTemplatableParamType(parameter.type)) {
+				return buildParamControl(parameter, false);
+			}
+			const usesPicker =
+				(parameter.choices && parameter.choices.length > 0) || ['date', 'datetime', 'time'].includes(parameter.type);
+			if (!usesPicker) {
+				// A plain text field accepts "{country}" as it is.
+				return buildParamControl(parameter, false);
+			}
+
+			// A picker cannot display "{country}", so a value that already is a
+			// template opens as free text — and so does a date that is no fixed
+			// one ("today-90d"), which a date field would show as empty.
+			const current = (params[parameter.name] || '').trim();
+			const isDateField = ['date', 'datetime', 'time'].includes(parameter.type) && !(parameter.choices && parameter.choices.length > 0);
+			const fixedDate = parameter.type === 'time' ? parseTimeText(current) : parseDateTimeText(current);
+			if (!setup.templates) {
+				// No templates, so no toggle: the picker — or, for a date typed
+				// as something a date field cannot show, the text as it is.
+				return buildParamControl(parameter, isDateField && current !== '' && fixedDate === null);
+			}
+			const holder = el('div', { className: 'param-control' });
+			let asText = hasParamTemplate(current) || (isDateField && current !== '' && fixedDate === null);
+			const toggle = el('button', { className: 'icon-button param-template-toggle' });
+			toggle.type = 'button';
+			toggle.title = strings.generatorTemplateToggleLabel;
+			toggle.setAttribute('aria-label', strings.generatorTemplateToggleLabel);
+			toggle.appendChild(el('i', { className: 'codicon codicon-symbol-variable' }));
+			const build = () => {
+				holder.textContent = '';
+				toggle.classList.toggle('is-active', asText);
+				toggle.setAttribute('aria-pressed', asText ? 'true' : 'false');
+				holder.appendChild(buildParamControl(parameter, asText));
+				holder.appendChild(toggle);
+			};
+			toggle.addEventListener('click', () => {
+				asText = !asText;
+				build();
+				const input = holder.querySelector('input');
+				if (input) {
+					input.focus();
+				}
+			});
+			build();
+			return holder;
+		}
+
+		/**
+		 * The input field matching a parameter's data type.
+		 * @param {GeneratorParameter} parameter
+		 * @param {boolean} asText Forces a free text field (a template with `{column}`) instead of a picker or date field.
+		 */
+		function buildParamControl(parameter, asText) {
+			const commit = (value, immediate) => {
+				if (value.trim() === '') {
+					delete params[parameter.name];
+				} else {
+					params[parameter.name] = value;
+				}
+				if (immediate) {
+					postEdit();
+				} else {
+					postEditDebounced();
+				}
+				setup.onChanged();
+			};
+
+			/** @param {string[]} values @param {boolean} notFoundSuffix */
+			const buildSelect = (values, notFoundSuffix) => {
+				const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+				populateSelectOptions(
+					select,
+					values,
+					(params[parameter.name] || '').trim(),
+					strings.generatorParamEmptyOption,
+					notFoundSuffix ? strings.generatorNotFoundSuffix : '',
+				);
+				select.addEventListener('change', () => {
+					commit(select.value, true);
+					refreshDependents();
+				});
+				return wrapSelectWithChevron(select);
+			};
+
+			switch (parameter.type) {
+				case 'lookup':
+					return buildSelect(lookupOptions.map((l) => l.name), true);
+				case 'table':
+					return buildSelect(tableOptions.map((t) => t.label), true);
+				case 'own_column':
+					return buildSelect(setup.ownColumns(), true);
+				case 'column': {
+					const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+					const populate = () => {
+						const target = boundReference(option, parameter, params);
+						const columns = !target
+							? []
+							: target.kind === 'table'
+								? (tableOptions.find((t) => t.label === target.value) || { columns: [] }).columns
+								: (lookupOptions.find((l) => l.name === target.value) || { columns: [] }).columns;
+						populateSelectOptions(
+							select,
+							columns,
+							(params[parameter.name] || '').trim(),
+							strings.generatorParamEmptyOption,
+							strings.generatorNotFoundSuffix,
+						);
+					};
+					populate();
+					dependentRefreshers.push(populate);
+					select.addEventListener('change', () => commit(select.value, true));
+					return wrapSelectWithChevron(select);
+				}
+				case 'boolean': {
+					const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+					for (const { value, label: optLabel } of [
+						{ value: '', label: strings.generatorParamEmptyOption },
+						{ value: 'true', label: strings.generatorTrueLabel },
+						{ value: 'false', label: strings.generatorFalseLabel },
+					]) {
+						const opt = /** @type {HTMLOptionElement} */ (el('option', { text: optLabel }));
+						opt.value = value;
+						select.appendChild(opt);
+					}
+					select.value = ['true', 'false'].includes((params[parameter.name] || '').trim())
+						? (params[parameter.name] || '').trim()
+						: '';
+					select.addEventListener('change', () => commit(select.value, true));
+					return wrapSelectWithChevron(select);
+				}
+				default: {
+					if (!asText && parameter.choices && parameter.choices.length > 0) {
+						return buildSelect(parameter.choices, false);
+					}
+					const input = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+					if (asText) {
+						// Template mode: a date/time field would reject "{start}".
+						input.type = 'text';
+					} else if (parameter.type === 'date') {
+						input.type = 'date';
+					} else if (parameter.type === 'datetime') {
+						input.type = 'datetime-local';
+					} else if (parameter.type === 'time') {
+						input.type = 'time';
+					} else {
+						input.type = 'text';
+						if (parameter.type === 'integer') {
+							input.inputMode = 'numeric';
+						} else if (parameter.type === 'float' || parameter.type === 'decimal') {
+							input.inputMode = 'decimal';
+						}
+					}
+					input.placeholder = asText && setup.templates ? strings.generatorTemplatePlaceholder : parameter.placeholder || '';
+					input.value = params[parameter.name] || '';
+					input.addEventListener('input', () => commit(input.value, false));
+					input.addEventListener('blur', () => commit(input.value, true));
+					return input;
+				}
+			}
+		}
+
+		return { field };
 	}
 
 	/**

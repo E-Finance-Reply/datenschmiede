@@ -192,6 +192,42 @@ function formatOutputIssueMessage(issue: Issue): string {
 				'This table is written by file generator "{0}", which was not found. Its .filegen file may have been deleted, or the generator was renamed.',
 				issue.detail ?? '',
 			);
+		// The values a table sets for the parameters of its file generator are
+		// checked like those of a column generator, hence the same kinds.
+		case 'gen-param-missing':
+			return l10n.t('File generator parameter "{0}" has no value.', issue.paramName ?? '');
+		case 'gen-param-invalid':
+			return l10n.t('File generator parameter "{0}" has an invalid value ("{1}").', issue.paramName ?? '', issue.detail ?? '');
+		case 'gen-table-not-found':
+			return l10n.t(
+				'File generator parameter "{0}" references table "{1}", which was not found. It may have been deleted, renamed, or moved.',
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-column-not-found':
+			return l10n.t(
+				'File generator parameter "{0}" references column "{1}", which was not found in the referenced table.',
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-lookup-not-found':
+			return l10n.t(
+				'File generator parameter "{0}" references lookup list "{1}", which was not found. It may have been deleted or renamed.',
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-lookup-column-not-found':
+			return l10n.t(
+				'File generator parameter "{0}" references column "{1}", which was not found in the lookup list.',
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
+		case 'gen-own-column-not-found':
+			return l10n.t(
+				'File generator parameter "{0}" references column "{1}" of this table, which does not exist or is not written to the file.',
+				issue.paramName ?? '',
+				issue.detail ?? '',
+			);
 		case 'output-format-unknown':
 			return l10n.t('Unknown file type "{0}" — a run cannot write this table.', issue.detail ?? '');
 		case 'output-parquet-scale':

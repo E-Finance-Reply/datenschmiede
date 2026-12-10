@@ -25,7 +25,13 @@ import { COLUMN_TYPES, FkCondition, fkAdditionalRecordsOf, fkConditionsOf, fkDef
  */
 export const PARAMETER_TYPES = [...COLUMN_TYPES, 'lookup', 'table', 'column', 'own_column'] as const;
 
-/** One parameter of a generator (name, data type, description — its value is set per column in the table editor). */
+/**
+ * One parameter of a generator (name, data type, description — its value is
+ * set per column in the table editor, or per table for a file generator). The
+ * one definition every kind of generator uses: the built-in ones declare it
+ * directly, a `.tdgen`/`.filegen` in its `parameters()` cell (see
+ * generator/parameters.ts).
+ */
 export interface GeneratorParameter {
 	name: string;
 	type: string;
@@ -40,6 +46,13 @@ export interface GeneratorParameter {
 	required?: boolean;
 	/** Placeholder/example text for the input field in the table editor. */
 	placeholder?: string;
+	/**
+	 * Name of another parameter this one must not be greater than — on `min`,
+	 * `atMost: 'max'` says "min is at most max". Checked once both hold a
+	 * fixed value of the same kind: two numbers, two dates or two times (see
+	 * isOrderedPair in generator/base.ts).
+	 */
+	atMost?: string;
 }
 
 /**

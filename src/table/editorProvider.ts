@@ -45,9 +45,13 @@ export interface GeneratorOption {
 	fkOnly: boolean;
 }
 
-/** Maps generator instances to their serializable webview description. */
+/**
+ * Maps the generators a column can select to their serializable webview
+ * description. The file generators among them are handed over on their own
+ * (see toFileGeneratorOptions): they belong to the file type card.
+ */
 function toGeneratorOptions(generators: GeneratorBase[]): GeneratorOption[] {
-	return generators.map((generator) => ({
+	return generators.filter((generator) => generator.scope === 'column').map((generator) => ({
 		id: generator.id,
 		label: generator.name,
 		description: generator.description,
@@ -249,7 +253,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 	private async refreshOptionsCache(): Promise<void> {
 		const snapshot = await this.index.snapshot();
 		this.cachedTableOptions = toTableOptions(snapshot.tables);
-		this.cachedGenerators = toGeneratorList(snapshot.generators);
+		this.cachedGenerators = toGeneratorList(snapshot.generators, snapshot.fileGenerators);
 		this.cachedLookups = toLookupRefs(snapshot.lookups);
 		this.cachedFileGenerators = toFileGeneratorOptions(snapshot.fileGenerators);
 	}

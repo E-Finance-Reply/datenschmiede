@@ -149,6 +149,7 @@ function toOutput(raw: unknown): OutputConfig {
 	const o = subTable(raw);
 	output.fileName = toStr(o.file_name);
 	output.format = toStr(o.format) || 'csv';
+	output.params = toOutputParams(subTable(o.params));
 	output.csv = toCsv(subTable(o.csv), output.csv);
 	output.xlsx = toXlsx(subTable(o.xlsx));
 	output.json = toJson(subTable(o.json));
@@ -157,6 +158,24 @@ function toOutput(raw: unknown): OutputConfig {
 	output.sql = toSql(subTable(o.sql));
 	output.parquet = toParquet(subTable(o.parquet));
 	return output;
+}
+
+/**
+ * Reads `[output.params]`: the values for the parameters of the table's file
+ * generator, each as the text it was typed as (a number or boolean written
+ * bare by hand included). Which parameters there are is known to the file
+ * generator alone, so every key is kept.
+ */
+function toOutputParams(raw: Record<string, unknown>): Record<string, string> {
+	const params: Record<string, string> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		if (typeof value === 'string') {
+			params[key] = value;
+		} else if (typeof value === 'number' || typeof value === 'boolean') {
+			params[key] = String(value);
+		}
+	}
+	return params;
 }
 
 /** One of the given values as the file names it (case-insensitive); anything else is the fallback. */
@@ -533,7 +552,26 @@ function serializeOutput(output: OutputConfig): string[] {
 	if (format === 'parquet' || !isDefaultOptions(parquet, createDefaultParquetOptions())) {
 		lines.push(...serializeParquet(parquet));
 	}
+	lines.push(...serializeOutputParams(output.params ?? {}));
 	return lines;
+}
+
+/**
+ * Writes the `[output.params]` block — the values set for the parameters of
+ * the table's file generator, in the order they are held; nothing while none
+ * holds a value.
+ */
+function serializeOutputParams(params: Record<string, string>): string[] {
+	const entries = Object.entries(params).filter(([key, value]) => key.trim() !== '' && (value ?? '').trim() !== '');
+	if (entries.length === 0) {
+		return [];
+	}
+	return ['', '[output.params]', ...entries.map(([key, value]) => `${tomlKey(key)} = ${tomlString(value)}`)];
+}
+
+/** A TOML key: bare where its characters allow, quoted otherwise. */
+function tomlKey(key: string): string {
+	return /^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key);
 }
 
 /** Writes the `[output.sql]` block. */
@@ -692,6 +730,30 @@ export function findOutputLine(text: string): number {
 	const lines = text.split('\n');
 	const index = lines.findIndex((line) => /^\s*\[output\]/.test(line));
 	return index >= 0 ? index : 0;
+}
+
+/**
+ * 0-based line of one value in the `[output.params]` block — where the
+ * diagnostics place a problem with that parameter of the file generator.
+ * `null` while the block does not set it (a mandatory parameter without a
+ * value, say).
+ */
+export function findOutputParamLine(text: string, paramName: string): number | null {
+	const lines = text.split('\n');
+	const start = lines.findIndex((line) => /^\s*\[output\.params\]/.test(line));
+	if (start < 0) {
+		return null;
+	}
+	for (let i = start + 1; i < lines.length; i++) {
+		if (/^\s*\[/.test(lines[i])) {
+			break;
+		}
+		const key = /^\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\s*=/.exec(lines[i]);
+		if (key && (key[2] ?? key[1]) === paramName) {
+			return i;
+		}
+	}
+	return null;
 }
 
 /**

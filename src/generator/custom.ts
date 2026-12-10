@@ -11,8 +11,8 @@ import { CUSTOM_GENERATOR_PREFIX } from './types';
  * deleted, validation in the table editor reports the reference as not found.
  *
  * Display, TOML part, validation and required references all come from the base
- * class's generic implementations — driven by the parameter list declared in
- * the .tdgen file. The file's Python code never runs in the extension host: a
+ * class's generic implementations — driven by the parameter list and the
+ * display template declared in the .tdgen file. The file's Python code never runs in the extension host: a
  * generator run executes it (see python/generate.py), the notebook its cells,
  * and the background validation the `validate` cell (see src/diagnostics.ts).
  */
@@ -25,6 +25,7 @@ export class CustomGenerator extends GeneratorBase {
 			name: file.name,
 			description: file.description,
 			parameters: file.parameters,
+			displayTemplate: file.display.trim() || undefined,
 		});
 		this.file = file;
 	}

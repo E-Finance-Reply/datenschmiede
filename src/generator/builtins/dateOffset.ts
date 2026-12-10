@@ -28,6 +28,7 @@ export const dateOffsetGenerator = new GeneratorBase({
 			description: 'Smallest distance; negative for "before".',
 			required: true,
 			placeholder: '1',
+			atMost: 'max',
 		},
 		{ name: 'max', type: 'integer', description: 'Largest distance.', required: true, placeholder: '5' },
 		{
@@ -37,5 +38,4 @@ export const dateOffsetGenerator = new GeneratorBase({
 			choices: ['days', 'hours', 'minutes'],
 		},
 	],
-	orderedPairs: [['min', 'max']],
 });

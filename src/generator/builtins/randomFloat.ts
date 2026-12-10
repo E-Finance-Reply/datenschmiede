@@ -11,7 +11,7 @@ export const randomFloatGenerator = new GeneratorBase({
 	description: 'Uniformly distributed floating point numbers between min and max, rounded to a number of decimals.',
 	displayTemplate: '{min} … {max} ({decimals})',
 	parameters: [
-		{ name: 'min', type: 'float', description: 'Smallest possible value.', required: true, placeholder: '0' },
+		{ name: 'min', type: 'float', description: 'Smallest possible value.', required: true, placeholder: '0', atMost: 'max' },
 		{ name: 'max', type: 'float', description: 'Largest possible value.', required: true, placeholder: '1000' },
 		{
 			name: 'decimals',
@@ -20,5 +20,4 @@ export const randomFloatGenerator = new GeneratorBase({
 			placeholder: '2',
 		},
 	],
-	orderedPairs: [['min', 'max']],
 });

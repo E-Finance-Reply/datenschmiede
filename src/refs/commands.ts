@@ -259,6 +259,8 @@ function placeText(usage: Usage): string {
 			return vscode.l10n.t('driving lookup list');
 		case 'format':
 			return vscode.l10n.t('file type');
+		case 'output_param':
+			return vscode.l10n.t('file generator parameter "{0}"', usage.detail);
 		case 'file_name':
 			return vscode.l10n.t('file name');
 		case 'sheet_name':

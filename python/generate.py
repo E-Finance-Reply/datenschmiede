@@ -637,9 +637,13 @@ class FileContext:
     header block in front of a CSV, say — does not have to re-implement them.
     """
 
-    def __init__(self, runner, table, records, file_name, typed=None):
+    def __init__(self, runner, table, records, file_name, typed=None, params=None):
         self._runner = runner
         self._table = table
+        # The values the table sets for the parameters of the file generator
+        # (its parameters cell), by name and as text — "" for one the table
+        # leaves empty (see Runner.file_generator_params).
+        self.params = dict(params or {})
         # The written columns with the types they were generated in — what
         # as_sql and as_parquet work on. The frame handed to write() holds
         # dates as formatted text, which is right for a text file and wrong
@@ -662,6 +666,27 @@ class FileContext:
     def log(self, *args):
         """Writes a message to the run log (the "Datenschmiede" output channel)."""
         emit("log", table=self._table["label"], message=" ".join(str(a) for a in args))
+
+    def lookup(self, name, column):
+        """All (raw) values of a column of a lookup list (.lkp), as a list."""
+        values, _weights = self._runner.lookup_column(name, column)
+        # A copy: the original list lives in the runner's cache.
+        return list(values)
+
+    def table(self, label, column):
+        """
+        The generated values of a column of another table of the run, as a
+        pandas Series. The table has to be named by a parameter of type
+        "table": the file is then written once that table exists, whichever of
+        the two is generated first.
+        """
+        values = self._runner.values(label, column)
+        if values is None:
+            raise RuntimeError(
+                f'ctx.table("{label}", "{column}"): values are not available — name the table in a parameter '
+                f'of type "table", so that the file is written once it exists'
+            )
+        return values
 
     def as_csv(self, df, **overrides):
         """
@@ -3442,6 +3467,15 @@ class Runner:
             defn["function"] = namespace["write"]
         return defn["function"]
 
+    def file_generator_params(self, table, defn):
+        """
+        The values a table hands its file generator as ctx.params: every
+        parameter the generator declares by name — "" where the table sets
+        none — plus whatever else the table holds.
+        """
+        values = {str(key): str(value) for key, value in (table["output"].get("params") or {}).items()}
+        return {**{str(p["name"]): "" for p in defn.get("parameters") or [] if p.get("name")}, **values}
+
     def write_custom(self, table, df, n, name):
         """
         Hands the finished records to a custom file generator and writes what it
@@ -3463,7 +3497,10 @@ class Runner:
         path = self.output_path(table, n, out, extension)
 
         # ctx.file_name: the resolved name without its extension.
-        ctx = FileContext(self, table, n, os.path.splitext(os.path.basename(path))[0], typed=self.visible_frame(table, df))
+        ctx = FileContext(
+            self, table, n, os.path.splitext(os.path.basename(path))[0],
+            typed=self.visible_frame(table, df), params=self.file_generator_params(table, defn),
+        )
         result = write(out, ctx)
         if isinstance(result, (bytes, bytearray)):
             with open(path, "wb") as handle:
@@ -3507,6 +3544,17 @@ class Runner:
                 "".join(pad_fixed(fixed_text(row.get(str(f.get("column") or "")), decimal), f, truncate) for f in fields)
             )
         return "".join(line + newline for line in lines)
+
+    def file_tables(self, table):
+        """
+        Labels of the tables that have to exist when this table's file is
+        written: the ones it nests (see embedded_tables) and the ones its file
+        generator reads through its parameters (`table_refs` of the output).
+        They play no part in the order of generation — the file waits for them.
+        """
+        refs = set(table["output"].get("table_refs") or [])
+        refs.discard(table["label"])
+        return self.embedded_tables(table) | refs
 
     def embedded_tables(self, table):
         """
@@ -3694,7 +3742,10 @@ class Runner:
             if name not in self.file_generators:
                 return None
             out = self.visible_frame(table, self.format_dataframe(table, df, table["output"].get("csv", {})))
-            ctx = FileContext(self, table, len(out), "preview", typed=self.visible_frame(table, df))
+            ctx = FileContext(
+                self, table, len(out), "preview",
+                typed=self.visible_frame(table, df), params=self.file_generator_params(table, self.file_generators[name]),
+            )
             result = self.custom_writer(name)(out, ctx)
             if isinstance(result, (bytes, bytearray)):
                 # A binary format has nothing readable to show — report its size
@@ -3747,8 +3798,9 @@ class Runner:
         files = []
         # A table whose file nests the records of other tables (see
         # embedded_tables) cannot be written when it is generated: its children
-        # point at it, so they come later. It waits here until they exist.
-        embeds = {t["label"]: self.embedded_tables(t) & set(self.tables) for t in ordered}
+        # point at it, so they come later. It waits here until they exist — and
+        # so does one whose file generator reads another table (see file_tables).
+        embeds = {t["label"]: self.file_tables(t) & set(self.tables) for t in ordered}
         generated = set()
         waiting = []
         preview_frame = None

@@ -26,7 +26,7 @@ class NormalGenerator extends GeneratorBase {
 					required: true,
 					placeholder: '15',
 				},
-				{ name: 'min', type: 'float', description: 'Smallest value allowed (optional).' },
+				{ name: 'min', type: 'float', description: 'Smallest value allowed (optional).', atMost: 'max' },
 				{ name: 'max', type: 'float', description: 'Largest value allowed (optional).' },
 				{
 					name: 'decimals',
@@ -35,7 +35,6 @@ class NormalGenerator extends GeneratorBase {
 					placeholder: '2',
 				},
 			],
-			orderedPairs: [['min', 'max']],
 		});
 	}
 

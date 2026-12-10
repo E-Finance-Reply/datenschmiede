@@ -85,7 +85,7 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 	const projectDir = path.dirname(projectFile);
 	const built = buildPlan(projectDir, project, {
 		tables: items.tables,
-		generators: toGeneratorList(items.generators),
+		generators: toGeneratorList(items.generators, items.fileGenerators),
 		lookups: items.lookups,
 		fileGenerators: items.fileGenerators,
 		chains: items.chains,

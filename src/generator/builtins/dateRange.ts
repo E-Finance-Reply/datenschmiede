@@ -40,7 +40,7 @@ class RangeGenerator extends GeneratorBase {
 		private readonly kind: RangeKind,
 		spec: GeneratorSpec,
 	) {
-		super({ ...spec, displayTemplate: '{min} … {max}', orderedPairs: [['min', 'max']] });
+		super({ ...spec, displayTemplate: '{min} … {max}' });
 	}
 
 	public override validate(config: GeneratorConfig, ctx: GeneratorContext): GeneratorIssue[] {
@@ -64,7 +64,7 @@ export const dateRangeGenerator = new RangeGenerator('date', {
 	description:
 		'Uniformly distributed dates between min and max (both inclusive). A bound may be relative to today (or to the reference date of the project), e.g. "today-90d".',
 	parameters: [
-		{ name: 'min', type: 'date', description: `Earliest date.${RELATIVE_HINT}`, required: true, placeholder: 'today-1y' },
+		{ name: 'min', type: 'date', description: `Earliest date.${RELATIVE_HINT}`, required: true, placeholder: 'today-1y', atMost: 'max' },
 		{ name: 'max', type: 'date', description: `Latest date.${RELATIVE_HINT}`, required: true, placeholder: 'today' },
 		{ name: 'business_days', type: 'boolean', description: 'Only Monday to Friday.' },
 	],
@@ -76,7 +76,7 @@ export const datetimeRangeGenerator = new RangeGenerator('datetime', {
 	description:
 		'Uniformly distributed timestamps (to the second) between min and max. A bound may be relative to now (or to the reference date of the project), e.g. "now-12h".',
 	parameters: [
-		{ name: 'min', type: 'datetime', description: `Earliest moment.${RELATIVE_HINT}`, required: true, placeholder: 'now-30d' },
+		{ name: 'min', type: 'datetime', description: `Earliest moment.${RELATIVE_HINT}`, required: true, placeholder: 'now-30d', atMost: 'max' },
 		{ name: 'max', type: 'datetime', description: `Latest moment.${RELATIVE_HINT}`, required: true, placeholder: 'now' },
 	],
 });
@@ -86,7 +86,7 @@ export const timeRangeGenerator = new RangeGenerator('time', {
 	name: 'Time Range',
 	description: 'Uniformly distributed times of day (to the second) between min and max, e.g. office hours from 08:00 to 17:00.',
 	parameters: [
-		{ name: 'min', type: 'time', description: 'Earliest time of day, e.g. "08:00".', required: true, placeholder: '08:00' },
+		{ name: 'min', type: 'time', description: 'Earliest time of day, e.g. "08:00".', required: true, placeholder: '08:00', atMost: 'max' },
 		{ name: 'max', type: 'time', description: 'Latest time of day, e.g. "17:00".', required: true, placeholder: '17:00' },
 	],
 });

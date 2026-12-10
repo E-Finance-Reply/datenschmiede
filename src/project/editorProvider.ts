@@ -710,7 +710,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 	private async refreshEntriesCache(): Promise<TableEntry[]> {
 		const snapshot = await this.index.snapshot();
 		this.cachedEntries = snapshot.tables;
-		this.cachedGenerators = toGeneratorList(snapshot.generators);
+		this.cachedGenerators = toGeneratorList(snapshot.generators, snapshot.fileGenerators);
 		this.cachedLookups = snapshot.lookups;
 		this.cachedFileGenerators = snapshot.fileGenerators;
 		this.cachedChains = snapshot.chains;

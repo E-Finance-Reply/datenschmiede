@@ -15,6 +15,7 @@
  */
 
 import { parseDateTimeText, parseTimeText } from '../dateText';
+import { orderedPairsOf } from './parameters';
 import {
 	GeneratorConfig,
 	GeneratorContext,
@@ -42,13 +43,18 @@ export interface GeneratorSpec {
 	 */
 	displayTemplate?: string;
 	/**
-	 * Pairs of parameters of which the first must not be greater than the
-	 * second — `[['min', 'max']]`. Checked by validate once both hold a fixed
-	 * value (see isOrderedPair); stated declaratively so that the webview can
-	 * apply the same rule without knowing the generator (see media/table.js).
+	 * What the generator produces: the values of a column (the default), or the
+	 * file of a table (a file generator, see filegen/generator.ts). The values
+	 * of a file generator's parameters hold for the whole file, so a `{…}` in
+	 * one is plain text instead of a per-record reference to another column
+	 * (see paramTemplateColumns) — and no column can select it (see
+	 * generatorsById).
 	 */
-	orderedPairs?: [string, string][];
+	scope?: GeneratorScope;
 }
+
+/** What a generator produces (see GeneratorSpec.scope). */
+export type GeneratorScope = 'column' | 'file';
 
 /**
  * `false` if two parameter values are both fixed, of the same kind, and the
@@ -84,7 +90,18 @@ export class GeneratorBase {
 	public readonly description: string;
 	public readonly parameters: GeneratorParameter[];
 	public readonly displayTemplate: string | undefined;
+	/**
+	 * Pairs of parameters of which the first must not be greater than the
+	 * second — `[['min', 'max']]`, read off the `atMost` of the parameters
+	 * (see orderedPairsOf). Checked by validate once both hold a fixed value
+	 * (see isOrderedPair); the webview applies the same rule without knowing
+	 * the generator (see media/table.js).
+	 */
 	public readonly orderedPairs: [string, string][];
+	/** What the generator produces (see GeneratorSpec.scope). */
+	public readonly scope: GeneratorScope;
+	/** Whether a `{column}` in a parameter value is a per-record reference (see GeneratorSpec.scope). */
+	public readonly templates: boolean;
 
 	constructor(spec: GeneratorSpec) {
 		this.id = spec.id;
@@ -92,7 +109,9 @@ export class GeneratorBase {
 		this.description = spec.description;
 		this.parameters = spec.parameters;
 		this.displayTemplate = spec.displayTemplate;
-		this.orderedPairs = spec.orderedPairs ?? [];
+		this.orderedPairs = orderedPairsOf(spec.parameters);
+		this.scope = spec.scope ?? 'column';
+		this.templates = this.scope === 'column';
 	}
 
 	/**
@@ -194,7 +213,7 @@ export class GeneratorBase {
 		// be checked here — the data type applies to the resolved value, which
 		// exists first during the run, so e.g. `{limit}` in an integer parameter
 		// must not be reported as "not a number".
-		if (isTemplatableParameterType(parameter.type) && hasParamTemplate(value)) {
+		if (this.templates && isTemplatableParameterType(parameter.type) && hasParamTemplate(value)) {
 			return paramTemplateColumns(value)
 				.filter((column) => column === ctx.ownColumnName || !ctx.ownColumns.includes(column))
 				.map((column) => ({ kind: 'gen-own-column-not-found', paramName: parameter.name, detail: column }));
@@ -327,7 +346,7 @@ export class GeneratorBase {
 				}
 			} else if (parameter.type === 'own_column') {
 				slots.push({ param: parameter.name, kind: 'ownColumn', value });
-			} else if (isTemplatableParameterType(parameter.type)) {
+			} else if (this.templates && isTemplatableParameterType(parameter.type)) {
 				for (const column of paramTemplateColumns(value)) {
 					slots.push({ param: parameter.name, kind: 'placeholder', value: column });
 				}
@@ -364,7 +383,27 @@ export class GeneratorBase {
 	}
 }
 
-/** Generators keyed by their `id`, so resolving a column's generator needs no search per column. */
+/**
+ * The generators a column can select, keyed by their `id`, so resolving a
+ * column's generator needs no search per column. File generators are left out:
+ * a column naming one has no generator.
+ */
 export function generatorsById(generators: readonly GeneratorBase[]): Map<string, GeneratorBase> {
-	return new Map(generators.map((generator) => [generator.id, generator] as const));
+	return new Map(generators.filter((generator) => generator.scope === 'column').map((generator) => [generator.id, generator] as const));
+}
+
+/**
+ * The file generators among the generators, keyed by their logical name — the
+ * `<name>` of a table's `format = "custom:<name>"`. The first one of a name
+ * wins, like in every other lookup by logical name.
+ */
+export function fileGeneratorsByName(generators: readonly GeneratorBase[]): Map<string, GeneratorBase> {
+	const byName = new Map<string, GeneratorBase>();
+	for (const generator of generators) {
+		const name = generator.name.trim();
+		if (generator.scope === 'file' && name && !byName.has(name)) {
+			byName.set(name, generator);
+		}
+	}
+	return byName;
 }

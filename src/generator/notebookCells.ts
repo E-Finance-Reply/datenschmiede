@@ -4,15 +4,18 @@
  * conversion into actual vscode.NotebookCellData happens in
  * generator/notebook.ts.
  *
- * Notebook layout:
+ * Notebook layout (the first four cells are the same as in the file generator
+ * notebook, see filegen/notebookCells.ts):
  *   1. markdown cell: `# <name>` + description
- *   2. parameters() cell (Python): returns the parameter definitions as a
+ *   2. settings cell (Python): `display`, the display template, as a plain
+ *      assignment, read back on save
+ *   3. parameters() cell (Python): returns the parameter definitions as a
  *      literal list of dicts — on save the serializer derives the
- *      `[[parameters]]` blocks from it (pyliteral.ts); the code itself is
- *      stored verbatim in `[code] parameters`
- *   3. scratch cell (Python): test values (`params = {...}`, `n = 10`) and free
+ *      `[[parameters]]` blocks from it (see generator/parameters.ts); the code
+ *      itself is stored verbatim in `[code] parameters`
+ *   4. scratch cell (Python): test values (`params = {...}`, `n = 10`) and free
  *      experiments — persisted in `[code] scratch`
- *   4. the four method cells (generate/parse_params/display_value/validate),
+ *   5. the four method cells (generate/parse_params/display_value/validate),
  *      each as a complete function (signature + body)
  *
  * Cell roles live in the cell metadata, not in the position — reordering is
@@ -20,29 +23,26 @@
  * save instead of being lost.
  */
 
+import { DISPLAY_VALUE_SIGNATURE, GENERATE_SIGNATURE, GeneratorFile, PARSE_PARAMS_SIGNATURE, VALIDATE_SIGNATURE } from './model';
+import { PARAMETER_FIELDS_DOC, parametersBodyFromList, parametersFromBody } from './parameters';
+import { GeneratorParameter } from './types';
 import {
-	DISPLAY_VALUE_SIGNATURE,
-	GENERATE_SIGNATURE,
-	GeneratorFile,
 	PARAMETERS_SIGNATURE,
-	PARSE_PARAMS_SIGNATURE,
-	VALIDATE_SIGNATURE,
-} from './model';
-import { GeneratorParameter, PARAMETER_TYPES } from './types';
-import { parseReturnLiteral } from './pyliteral';
-import {
 	extraCellText,
 	extractMethodBody,
 	headerCellText,
 	indentBody,
 	readHeaderCell,
+	readSettingLines,
 	scratchWithExtras,
+	settingLine,
 } from '../notebookCells';
 
 /** What a notebook cell means to the serializer; stored in the cell metadata. */
 export type CellRole =
 	| 'header'
 	| 'doc'
+	| 'settings'
 	| 'parameters'
 	| 'scratch'
 	| 'generate'
@@ -65,9 +65,13 @@ export interface CellSpec {
  * save (not persisted) — edits to them deliberately do not reach the file.
  */
 const CELL_DOCS: Record<string, { en: string; de: string }> = {
+	settings: {
+		de: '*__Einstellungen.__ `display` ist die Anzeigevorlage: der Text, mit dem der Table Editor eine Konfiguration in der Zeile der Spalte zeigt — `{parameter}` steht für den Wert dieses Parameters, etwa `"{min} … {max}"`. Leer zeigt er `name (parameter: wert, …)`.*',
+		en: '*__Settings.__ `display` is the display template: the text the table editor shows for a configuration in the column’s row — `{parameter}` stands for that parameter’s value, e.g. `"{min} … {max}"`. Left empty, it shows `name (parameter: value, …)`.*',
+	},
 	parameters: {
-		de: '*__parameters() — Pflicht.__ Definiert die Parameter dieses Generators als Literal-Liste von dicts (`name`, `type` — Spaltentypen plus `lookup`/`table`/`column`/`own_column` —, optional `description`, `choices`, `required`). Beim Speichern wird daraus die Parameterliste der Datei abgeleitet; die Werte je Spalte setzt später der Table Editor.*',
-		en: '*__parameters() — required.__ Defines this generator’s parameters as a literal list of dicts (`name`, `type` — column types plus `lookup`/`table`/`column`/`own_column` —, optional `description`, `choices`, `required`). Saving derives the file’s parameter list from it; the per-column values are set later in the table editor.*',
+		de: `*__parameters() — Pflicht.__ Definiert die Parameter dieses Generators als Literal-Liste von dicts. ${PARAMETER_FIELDS_DOC.de} Beim Speichern wird daraus die Parameterliste der Datei abgeleitet; die Werte je Spalte setzt später der Table Editor.*`,
+		en: `*__parameters() — required.__ Defines this generator’s parameters as a literal list of dicts. ${PARAMETER_FIELDS_DOC.en} Saving derives the file’s parameter list from it; the per-column values are set later in the table editor.*`,
 	},
 	scratch: {
 		de: '*__Testwerte.__ Diese freie Zelle setzt `params` und `n` für die Testläufe der Methoden-Zellen unten — anpassen und ausführen. Der Generator-Lauf ignoriert sie; zusätzliche eigene Zellen wandern beim Speichern hierher.*',
@@ -90,6 +94,11 @@ const CELL_DOCS: Record<string, { en: string; de: string }> = {
 		en: '*__validate — optional.__ Returns warning texts for the (raw) parameter values — they appear at the configured columns in the Problems view.*',
 	},
 };
+
+/** The settings cell as Python assignments. */
+function settingsCellText(file: GeneratorFile): string {
+	return settingLine('display', file.display);
+}
 
 /** Fixed first line of each method cell, keyed by cell role. */
 const METHOD_SIGNATURES: Record<string, string> = {
@@ -118,77 +127,6 @@ function pyString(value: string): string {
 	return JSON.stringify(value ?? '');
 }
 
-/** Builds the canonical parameters() body from the declarative `[[parameters]]` blocks. */
-function parametersBodyFromList(parameters: GeneratorParameter[]): string {
-	if (parameters.length === 0) {
-		return [
-			'# One dict per parameter: name, type (a column type or lookup / table / column / own_column),',
-			'# optional description, choices, required.',
-			'# Example:',
-			'#   return [',
-			'#       {"name": "prefix", "type": "string", "required": True},',
-			'#       {"name": "digits", "type": "string", "choices": ["4", "6", "8"]},',
-			'#   ]',
-			'return []',
-		].join('\n');
-	}
-	const lines: string[] = ['return ['];
-	for (const parameter of parameters) {
-		const parts = [`"name": ${pyString(parameter.name)}`, `"type": ${pyString(parameter.type)}`];
-		if (parameter.description) {
-			parts.push(`"description": ${pyString(parameter.description)}`);
-		}
-		if (parameter.choices && parameter.choices.length > 0) {
-			parts.push(`"choices": [${parameter.choices.map((c) => pyString(c)).join(', ')}]`);
-		}
-		if (parameter.required) {
-			parts.push('"required": True');
-		}
-		lines.push(`    {${parts.join(', ')}},`);
-	}
-	lines.push(']');
-	return lines.join('\n');
-}
-
-/**
- * Reads the parameter definitions from the parameters() body (literal
- * evaluation of the `return [...]`). `null` if the return value is not a
- * literal or not a list of dicts — the caller then keeps the previous list and
- * the background validation reports it.
- */
-export function parametersFromBody(body: string): GeneratorParameter[] | null {
-	const value = parseReturnLiteral(body);
-	if (!Array.isArray(value)) {
-		return null;
-	}
-	const result: GeneratorParameter[] = [];
-	for (const entry of value) {
-		if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-			return null;
-		}
-		const record = entry as { [key: string]: unknown };
-		const parameter: GeneratorParameter = {
-			name: typeof record.name === 'string' ? record.name : '',
-			type:
-				typeof record.type === 'string' && record.type
-					? record.type
-					: (PARAMETER_TYPES[0] as string),
-			description: typeof record.description === 'string' ? record.description : '',
-		};
-		if (Array.isArray(record.choices)) {
-			const choices = record.choices.filter((c): c is string => typeof c === 'string');
-			if (choices.length > 0) {
-				parameter.choices = choices;
-			}
-		}
-		if (record.required === true) {
-			parameter.required = true;
-		}
-		result.push(parameter);
-	}
-	return result;
-}
-
 /** Default content of the scratch cell: test values for every declared parameter. */
 function defaultScratch(parameters: GeneratorParameter[]): string {
 	const entries = parameters
@@ -211,6 +149,9 @@ export function fileToCells(file: GeneratorFile, locale: 'de' | 'en' = 'en'): Ce
 		cells.push({ kind: 'markdown', language: 'markdown', value: `<small>${CELL_DOCS[key][locale]}</small>`, role: 'doc' });
 
 	cells.push({ kind: 'markdown', language: 'markdown', value: headerCellText(file.name, file.description), role: 'header' });
+
+	doc('settings');
+	cells.push({ kind: 'code', language: 'python', value: settingsCellText(file), role: 'settings' });
 
 	doc('parameters');
 	const parametersBody = file.code.parameters.trim()
@@ -240,6 +181,7 @@ export function cellsToFile(cells: CellSpec[], previous: GeneratorFile): Generat
 	const file: GeneratorFile = {
 		name: previous.name,
 		description: previous.description,
+		display: previous.display ?? '',
 		parameters: previous.parameters,
 		code: { ...previous.code },
 	};
@@ -260,6 +202,10 @@ export function cellsToFile(cells: CellSpec[], previous: GeneratorFile): Generat
 				file.description = header.description;
 				break;
 			}
+			case 'settings':
+				// A line that is no string assignment keeps the previous template.
+				file.display = readSettingLines(cell.value, ['display']).get('display') ?? file.display;
+				break;
 			case 'parameters': {
 				file.code.parameters = extractMethodBody('parameters', cell.value);
 				const parsed = parametersFromBody(file.code.parameters);

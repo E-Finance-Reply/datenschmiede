@@ -17,7 +17,7 @@
  */
 
 import { serializeFileGenerator, parseFileGeneratorText } from '../filegen/toml';
-import { GeneratorBase, generatorsById } from '../generator/base';
+import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import { parseGeneratorText, serializeGenerator } from '../generator/toml';
 import { parseLookupText, serializeLookup } from '../lookup/csv';
 import { Table, logicalTableName } from '../table/model';
@@ -160,6 +160,7 @@ export function planRename(workspace: RefWorkspace, rename: Rename, includeDefin
 	const symbol = renamedSymbol(rename);
 	const reference = newReference(rename);
 	const generators = generatorsById(workspace.generatorList);
+	const fileGenerators = fileGeneratorsByName(workspace.generatorList);
 	const take = (file: RefFile, result: ReturnType<typeof rewrite>) => {
 		if (result === 'unreadable' || result === 'hand-written') {
 			plan.skipped.push({ path: file.path, reason: result });
@@ -173,7 +174,7 @@ export function planRename(workspace: RefWorkspace, rename: Rename, includeDefin
 			file,
 			rewrite(file, rename, parseTableText, serializeTable, (table) => {
 				const ownLabel = logicalTableName(table) || file.path;
-				const sites = referenceSites(table, ownLabel, generators).filter((site) => sameSymbol(site.symbol, symbol));
+				const sites = referenceSites(table, ownLabel, generators, fileGenerators).filter((site) => sameSymbol(site.symbol, symbol));
 				for (const site of sites) {
 					site.rename(reference);
 				}

@@ -10,8 +10,8 @@ import { validateChain } from '../chain/validation';
 import { l10n } from '../l10n';
 import { validateFileGenerator } from '../filegen/validation';
 import { GeneratorBase } from '../generator/base';
-import { parametersFromBody } from '../generator/notebookCells';
-import { findParameterLineInfo, isKnownParameterType } from '../generator/toml';
+import { checkParameterDefinitions, findParameterLineInfo, parametersFromBody } from '../generator/parameters';
+import { GeneratorParameter } from '../generator/types';
 import { KnownLookupRef, KnownTableRef } from '../generator/types';
 import { findLookupLineInfo } from '../lookup/csv';
 import { parseWeight } from '../lookup/model';
@@ -21,7 +21,7 @@ import { findChainLines, findProjectKeyLine, findTableLineInfo } from '../projec
 import { buildTableRows, validateProjectRecords, validateProjectSettings, validateRequiredTables } from '../project/validation';
 import { logicalTableName } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
-import { findColumnLineInfo, findOutputLine, findTableNameLine } from '../table/toml';
+import { findColumnLineInfo, findOutputLine, findOutputParamLine, findTableNameLine } from '../table/toml';
 import { OUTPUT_ISSUE_INDEX, findColumnCycle, findTableCycle, validateTable } from '../table/validation';
 import { Finding, WorkspaceFindings, lineFinding, parseErrorFindings } from './findings';
 import {
@@ -49,7 +49,7 @@ import {
  * generators' own `validate` — is prepared in codeChecks.ts.
  */
 export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
-	const generators = toGeneratorList(items.generators);
+	const generators = toGeneratorList(items.generators, items.fileGenerators);
 	const context: TableContext = {
 		tableOptions: toTableOptions(items.tables),
 		generators,
@@ -176,7 +176,8 @@ function checkTable(entry: TableItem, ctx: TableContext): Finding[] {
 		let line: number;
 		if (issue.columnIndex === OUTPUT_ISSUE_INDEX) {
 			outputLine ??= findOutputLine(entry.text);
-			line = outputLine;
+			// A problem with one value of the file generator sits on that value, where the file holds it.
+			line = (issue.paramName ? findOutputParamLine(entry.text, issue.paramName) : null) ?? outputLine;
 		} else {
 			const info = columnLines[issue.columnIndex];
 			line = info ? info.nameLine ?? info.columnsLine : 0;
@@ -305,7 +306,7 @@ function checkDuplicateNames<T extends WorkspaceItem>(
 	}
 }
 
-/** Validates one file generator: name, settings and that its write method has code. */
+/** Validates one file generator: name, settings, parameter list and that its write method has code. */
 function checkFileGenerator(entry: FileGeneratorItem): Finding[] {
 	const lines = entry.text.split('\n');
 	if (entry.error) {
@@ -314,12 +315,14 @@ function checkFileGenerator(entry: FileGeneratorItem): Finding[] {
 	if (!entry.file) {
 		return [];
 	}
-	return validateFileGenerator(entry.file, entry.text).map((issue) => {
+	const findings = validateFileGenerator(entry.file, entry.text).map((issue) => {
 		// On the line of the setting concerned; the name and the settings
 		// stand before the first section, the code inside `[code]`.
 		const line = lines.findIndex((text) => new RegExp(`^\\s*${issue.key}\\s*=`).test(text));
 		return lineFinding(lines, Math.max(0, line), formatFileGeneratorIssueMessage(issue), issue.kind, !!issue.warning);
 	});
+	findings.push(...parameterDefinitionFindings(entry.text, lines, entry.file.parameters, entry.file.code.parameters));
+	return findings;
 }
 
 /**
@@ -450,34 +453,6 @@ function checkGenerator(entry: GeneratorItem): Finding[] {
 		);
 	}
 
-	const parameterLines = findParameterLineInfo(entry.text);
-	const seen = new Set<string>();
-	generator.parameters.forEach((parameter, index) => {
-		const info = parameterLines[index];
-		const line = info ? info.nameLine ?? info.parametersLine : 0;
-		const name = parameter.name.trim();
-		const label = name || l10n.t('parameter {0}', index + 1);
-		if (!name) {
-			findings.push(lineFinding(lines, line, l10n.t('Parameter {0} has no name.', index + 1), 'gen-file-param-unnamed', true));
-		} else if (seen.has(name)) {
-			findings.push(
-				lineFinding(lines, line, l10n.t('Parameter name "{0}" is used more than once.', name), 'gen-file-param-duplicate', true),
-			);
-		}
-		seen.add(name);
-		if (!isKnownParameterType(parameter.type)) {
-			findings.push(
-				lineFinding(
-					lines,
-					line,
-					l10n.t('Parameter "{0}" has an unknown data type "{1}".', label, parameter.type),
-					'gen-file-param-type',
-					true,
-				),
-			);
-		}
-	});
-
 	if (!generator.code.generate.trim()) {
 		findings.push(
 			lineFinding(
@@ -490,11 +465,56 @@ function checkGenerator(entry: GeneratorItem): Finding[] {
 		);
 	}
 
+	findings.push(...parameterDefinitionFindings(entry.text, lines, generator.parameters, generator.code.parameters));
+	return findings;
+}
+
+/**
+ * The problems of the parameter definitions of a file — the same for a
+ * generator (`.tdgen`) and a file generator (`.filegen`), which define their
+ * parameters the same way. A problem of a parameter sits on the line of its
+ * name, the one of the `parameters()` code on the line it is stored at.
+ */
+function parameterDefinitionFindings(text: string, lines: string[], parameters: GeneratorParameter[], parametersBody: string): Finding[] {
+	const findings: Finding[] = [];
+	const parameterLines = findParameterLineInfo(text);
+	for (const issue of checkParameterDefinitions(parameters)) {
+		const info = parameterLines[issue.index];
+		const line = info ? (info.nameLine ?? info.parametersLine) : 0;
+		const label = parameters[issue.index].name.trim() || l10n.t('parameter {0}', issue.index + 1);
+		switch (issue.kind) {
+			case 'unnamed':
+				findings.push(lineFinding(lines, line, l10n.t('Parameter {0} has no name.', issue.index + 1), 'gen-file-param-unnamed', true));
+				break;
+			case 'duplicate':
+				findings.push(
+					lineFinding(lines, line, l10n.t('Parameter name "{0}" is used more than once.', issue.detail), 'gen-file-param-duplicate', true),
+				);
+				break;
+			case 'type':
+				findings.push(
+					lineFinding(lines, line, l10n.t('Parameter "{0}" has an unknown data type "{1}".', label, issue.detail), 'gen-file-param-type', true),
+				);
+				break;
+			case 'at-most':
+				findings.push(
+					lineFinding(
+						lines,
+						line,
+						l10n.t('Parameter "{0}": at_most names "{1}", which is no other parameter of this file.', label, issue.detail),
+						'gen-file-param-at-most',
+						true,
+					),
+				);
+				break;
+		}
+	}
+
 	// The parameters() cell must return a *literal* so the notebook
 	// serializer can derive the [[parameters]] blocks from it (see
-	// generator/notebookCells.ts) — otherwise the derived list stays at its
+	// generator/parameters.ts) — otherwise the derived list stays at its
 	// last valid state.
-	if (generator.code.parameters.trim() && parametersFromBody(generator.code.parameters) === null) {
+	if (parametersBody.trim() && parametersFromBody(parametersBody) === null) {
 		const keyLine = lines.findIndex((line) => /^\s*parameters\s*=/.test(line));
 		findings.push(
 			lineFinding(

@@ -2,8 +2,42 @@
  * What the two notebook mappings share (generator/notebookCells.ts for `.tdgen`,
  * filegen/notebookCells.ts for `.filegen`): how a method body sits beneath its
  * fixed signature in a cell, how the heading cell carries name and description,
- * and where cells end up that the user added. Deliberately vscode-free.
+ * how the settings cell holds a file's plain settings, and where cells end up
+ * that the user added. Deliberately vscode-free.
  */
+
+import { parseReturnLiteral } from './generator/pyliteral';
+
+/**
+ * Fixed first line of the `parameters()` cell — the same in every notebook
+ * that defines parameters (see generator/parameters.ts for what it returns).
+ */
+export const PARAMETERS_SIGNATURE = 'def parameters() -> "list[dict]":';
+
+/** One line of a settings cell: a setting as a Python assignment of a string. */
+export function settingLine(name: string, value: string): string {
+	return `${name} = ${JSON.stringify(value ?? '')}`;
+}
+
+/**
+ * Reads the settings of a settings cell back: every `name = "text"` line whose
+ * name is one of `names`. A line that assigns something else than a string
+ * literal is ignored — the caller keeps the value it had.
+ */
+export function readSettingLines(cellText: string, names: readonly string[]): Map<string, string> {
+	const settings = new Map<string, string>();
+	for (const line of cellText.split('\n')) {
+		const match = /^\s*([A-Za-z_]\w*)\s*=(?!=)(.*)$/.exec(line);
+		if (!match || !names.includes(match[1])) {
+			continue;
+		}
+		const value = parseReturnLiteral(`return ${match[2]}`);
+		if (typeof value === 'string') {
+			settings.set(match[1], value);
+		}
+	}
+	return settings;
+}
 
 /** Indents a method body for display beneath its signature in the cell. */
 export function indentBody(body: string): string {

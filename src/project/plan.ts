@@ -17,10 +17,11 @@ import {
 	parseNullPercent,
 } from '../table/model';
 import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
-import { GeneratorBase, generatorsById } from '../generator/base';
+import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import { CustomGenerator } from '../generator/custom';
 import { LookupList } from '../lookup/model';
 import { FileGeneratorFile } from '../filegen/model';
+import { outputGeneratorConfig, outputParamTableLabels } from '../table/references';
 import { tableLabel } from '../workspace/items';
 
 /**
@@ -135,6 +136,14 @@ export interface PlanStructureNode {
 export interface PlanOutput {
 	file_name: string;
 	format: string;
+	/** The values set for the parameters of the table's file generator (see OutputConfig.params), by name; only the ones that hold a value. */
+	params: Record<string, string>;
+	/**
+	 * Labels of the tables the file generator reads through those values: they
+	 * have to exist when the file is written (see Runner.file_tables in
+	 * python/generate.py), not when the table is generated.
+	 */
+	table_refs: string[];
 	csv: {
 		delimiter: string;
 		quote_all: boolean;
@@ -227,7 +236,7 @@ export interface Plan {
 		validate: string;
 	}[];
 	/** Custom file generators (.filegen) used by the plan's tables. */
-	file_generators: { name: string; extension: string; structure: string; write: string }[];
+	file_generators: { name: string; extension: string; structure: string; parameters: { name: string; type: string }[]; write: string }[];
 	/** Preview mode (see table/preview.ts): write nothing, report this table's rows back instead. */
 	preview?: { table: string; limit: number };
 	/**
@@ -267,8 +276,16 @@ export interface PlanSources {
 	chains: ChainSource[];
 }
 
-/** Builds a table's output configuration in plan format (counterpart to Table.output). */
-export function toPlanOutput(table: Table): PlanOutput {
+/**
+ * Builds a table's output configuration in plan format (counterpart to Table.output).
+ *
+ * @param ownLabel The table's label in the plan (see tableLabel).
+ * @param generators The generators of the workspace (see toGeneratorList): the
+ * file generator among them says which of the values it is handed name tables.
+ */
+export function toPlanOutput(table: Table, ownLabel = '', generators: readonly GeneratorBase[] = []): PlanOutput {
+	const fileGenerators = fileGeneratorsByName(generators);
+	const fileGenerator = outputGeneratorConfig(table, fileGenerators);
 	const { csv, xlsx, json, xml, fixed } = table.output;
 	// A table handed over by a form that predates these two blocks has none.
 	const sql = { ...createDefaultSqlOptions(), ...(table.output.sql ?? {}) };
@@ -277,6 +294,8 @@ export function toPlanOutput(table: Table): PlanOutput {
 	return {
 		file_name: table.output.fileName,
 		format: table.output.format || 'csv',
+		params: fileGenerator ? fileGenerator.generator.encodeParams(fileGenerator.config.params) : {},
+		table_refs: outputParamTableLabels(table, ownLabel, fileGenerators),
 		csv: {
 			delimiter: csv.delimiter,
 			quote_all: csv.quoteAll,
@@ -496,6 +515,7 @@ export function toPlanFileGenerators(entries: PlanFileGeneratorSource[]): Plan['
 			name,
 			extension: (file.extension || 'txt').trim().replace(/^\./, '') || 'txt',
 			structure: file.structure || 'none',
+			parameters: (file.parameters ?? []).map((p) => ({ name: p.name, type: p.type })),
 			write: file.code.write,
 		});
 	}
@@ -650,7 +670,7 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 			driving_lookup: drivingLookup || null,
 			additional_records: [],
 			columns,
-			output: toPlanOutput(table),
+			output: toPlanOutput(table, label, generators),
 		});
 	}
 	attachAdditionalRecords(tables, errors);

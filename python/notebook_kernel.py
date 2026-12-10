@@ -164,11 +164,26 @@ def file_context(frame):
         ],
         "output": {"file_name": "", "format": "csv"},
     }
-    plan = {"project_dir": ".", "output_path": "", "project_name": "", "tables": [table], "lookups": [],
+    # The lookup lists of the workspace, so ctx.lookup(...) reads them as in a run.
+    plan = {"project_dir": ".", "output_path": "", "project_name": "", "tables": [table], "lookups": list(LOOKUPS.values()),
             "custom_generators": [], "file_generators": []}
-    context = generate.FileContext(generate.Runner(plan, store=generate.MemoryStore()), table, len(frame), "test", typed=frame)
+    # ctx.params: the test values, with "" for every declared parameter they
+    # leave out — what a run hands over for a table that sets none.
+    declared = {}
+    parameters = NAMESPACE.get("parameters")
+    if callable(parameters):
+        try:
+            declared = {str(p["name"]): "" for p in parameters() or [] if isinstance(p, dict) and p.get("name")}
+        except Exception:
+            declared = {}
+    params = {**declared, **dict(NAMESPACE.get("params") or {})}
+    context = generate.FileContext(
+        generate.Runner(plan, store=generate.MemoryStore()), table, len(frame), "test", typed=frame, params=params,
+    )
     # Log lines belong under the cell, not into the run's event protocol.
     context.log = CTX.log
+    # No other table exists in a notebook.
+    context.table = CTX.table
     return context
 
 

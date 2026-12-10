@@ -22,6 +22,7 @@ import { customFormatName, isCustomFormat } from '../filegen/model';
 import { Chain } from '../chain/model';
 import { Project, chainsOf } from '../project/model';
 import { StructureNode, Table, fkConditionsOf } from '../table/model';
+import { outputGeneratorConfig } from '../table/references';
 
 /** Something that has a name others refer to. */
 export type RefSymbol =
@@ -49,6 +50,8 @@ export type SiteField =
 	| 'placeholder'
 	| 'driving_lookup'
 	| 'format'
+	/** A value the table sets for a parameter of its file generator. */
+	| 'output_param'
 	| 'file_name'
 	| 'sheet_name'
 	| 'sql_table_name'
@@ -169,8 +172,14 @@ function structureSites(ownLabel: string, nodes: StructureNode[], path: string[]
  *
  * @param ownLabel Logical name of the table — what its own columns belong to.
  * @param generators Every generator a column may use, by id (built-in ones and the custom ones of the workspace).
+ * @param fileGenerators The file generators of the workspace, by name (see fileGeneratorsByName) — what the values a table sets for its own one refer to.
  */
-export function referenceSites(table: Table, ownLabel: string, generators: Map<string, GeneratorBase>): ReferenceSite[] {
+export function referenceSites(
+	table: Table,
+	ownLabel: string,
+	generators: Map<string, GeneratorBase>,
+	fileGenerators: ReadonlyMap<string, GeneratorBase> = new Map(),
+): ReferenceSite[] {
 	const sites: ReferenceSite[] = [];
 	const ownColumns = table.columns.map((column) => column.name.trim()).filter((name) => name !== '');
 	const ownForeignKeys = ownForeignKeysOf(table.columns);
@@ -294,6 +303,34 @@ export function referenceSites(table: Table, ownLabel: string, generators: Map<s
 				output.format = `${CUSTOM_GENERATOR_PREFIX}${value}`;
 			},
 		});
+	}
+	// The values set for the file generator name things the way those of a
+	// column generator do — without placeholders, which a file has none of.
+	const fileGenerator = outputGeneratorConfig(table, fileGenerators);
+	for (const slot of fileGenerator ? fileGenerator.generator.referenceSlots(fileGenerator.config, fileGenerator.ctx) : []) {
+		const symbol: RefSymbol | null =
+			slot.kind === 'table'
+				? { kind: 'table', label: slot.value }
+				: slot.kind === 'lookup'
+					? { kind: 'lookup', name: slot.value }
+					: slot.kind === 'column'
+						? { kind: 'column', table: slot.owner, column: slot.value }
+						: slot.kind === 'lookupColumn'
+							? { kind: 'lookupColumn', lookup: slot.owner, column: slot.value }
+							: slot.kind === 'ownColumn'
+								? { kind: 'column', table: ownLabel, column: slot.value }
+								: null;
+		if (symbol) {
+			sites.push({
+				symbol,
+				columnIndex: -1,
+				field: 'output_param',
+				detail: slot.param,
+				rename: (value) => {
+					output.params[slot.param] = value;
+				},
+			});
+		}
 	}
 	sites.push(
 		...variableSites(ownLabel, 'file_name', () => output.fileName, (text) => {

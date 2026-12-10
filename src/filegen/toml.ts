@@ -1,4 +1,5 @@
 import { FILEGEN_STRUCTURES, FileGeneratorFile, FileGeneratorStructure, createEmptyFileGeneratorFile } from './model';
+import { parameterBlockLines, toParameters } from '../generator/parameters';
 import { ensureMultiline, parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .filegen file into our file generator model. */
@@ -17,7 +18,9 @@ export function parseFileGeneratorText(text: string): FileGeneratorFile {
 		// Written without the dot; a leading one is tolerated and stripped.
 		extension: toStr(data.extension).replace(/^\./, '').trim(),
 		structure: FILEGEN_STRUCTURES.includes(structure) ? structure : 'none',
+		parameters: toParameters(data.parameters),
 		code: {
+			parameters: toStr(code.parameters),
 			write: toStr(code.write),
 			scratch: toStr(code.scratch),
 		},
@@ -26,7 +29,8 @@ export function parseFileGeneratorText(text: string): FileGeneratorFile {
 
 /**
  * Writes our file generator model as TOML text — like generator/toml.ts a lean,
- * fixed format with the Python body as a multi-line TOML string under `[code]`.
+ * fixed format with the Python bodies as multi-line TOML strings under
+ * `[code]` and the same `[[parameters]]` blocks.
  */
 export function serializeFileGenerator(file: FileGeneratorFile): string {
 	const lines: string[] = [];
@@ -36,8 +40,15 @@ export function serializeFileGenerator(file: FileGeneratorFile): string {
 	lines.push(`extension = ${tomlString(file.extension || 'txt')}`);
 	lines.push(`structure = ${tomlString(file.structure || 'none')}`);
 
+	lines.push(...parameterBlockLines(file.parameters));
+
 	lines.push('');
 	lines.push('[code]');
+	if (file.code.parameters.trim()) {
+		// The verbatim body of the parameters() cell (the [[parameters]] blocks
+		// above are the form derived from it).
+		lines.push(`parameters = ${tomlString(ensureMultiline(file.code.parameters))}`);
+	}
 	lines.push(`write = ${tomlString(ensureMultiline(file.code.write))}`);
 	if (file.code.scratch.trim()) {
 		lines.push(`scratch = ${tomlString(ensureMultiline(file.code.scratch))}`);

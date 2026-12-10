@@ -78,7 +78,7 @@ export async function runTablePreview(
 		listLookups(),
 		listFileGenerators(),
 	]);
-	const generators = toGeneratorList(generatorEntries);
+	const generators = toGeneratorList(generatorEntries, fileGeneratorEntries);
 
 	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
 	const targetPath = vscode.workspace.asRelativePath(document.uri, false);
@@ -116,7 +116,7 @@ export async function runTablePreview(
 			driving_lookup: table.drivingLookup.trim() || null,
 			additional_records: [],
 			columns: buildPlanColumns(table, label, generators, errors, usedCustomGenerators),
-			output: toPlanOutput(table),
+			output: toPlanOutput(table, label, generators),
 		});
 	}
 	// The records a foreign key adds to the table it points at are part of the

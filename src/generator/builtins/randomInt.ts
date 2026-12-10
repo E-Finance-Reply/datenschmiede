@@ -10,8 +10,7 @@ export const randomIntGenerator = new GeneratorBase({
 	description: 'Uniformly distributed integers between min and max (both inclusive).',
 	displayTemplate: '{min} … {max}',
 	parameters: [
-		{ name: 'min', type: 'integer', description: 'Smallest possible value.', required: true, placeholder: '1' },
+		{ name: 'min', type: 'integer', description: 'Smallest possible value.', required: true, placeholder: '1', atMost: 'max' },
 		{ name: 'max', type: 'integer', description: 'Largest possible value.', required: true, placeholder: '100' },
 	],
-	orderedPairs: [['min', 'max']],
 });

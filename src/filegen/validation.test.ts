@@ -40,7 +40,7 @@ for (const [name, replace, expected] of CASES) {
 }
 
 test('a write method without code is reported', () => {
-	const file = { ...createEmptyFileGeneratorFile('report'), code: { write: '  \n', scratch: '' } };
+	const file = { ...createEmptyFileGeneratorFile('report'), code: { parameters: '', write: '  \n', scratch: '' } };
 	assert.deepEqual(
 		validateFileGenerator(file, serializeFileGenerator(file)).map((issue) => issue.kind),
 		['filegen-empty-write'],

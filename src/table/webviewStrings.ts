@@ -17,6 +17,8 @@ export interface WebviewStrings {
 	/** Custom file generators (.filegen) in the file type picker. */
 	outputCustomGroupLabel: string;
 	outputCustomSectionLabel: string;
+	/** Heading above the parameters of the file generator in the file type card. */
+	outputCustomParamsLabel: string;
 	outputCustomHint: string;
 	outputCustomMissingHint: string;
 	outputTempHint: string;
@@ -369,6 +371,7 @@ const en: WebviewStrings = {
 	tabFixedLayout: 'Record Layout',
 	outputCustomGroupLabel: 'Custom file generators',
 	outputCustomSectionLabel: 'Custom file generator',
+	outputCustomParamsLabel: 'Parameters',
 	outputCustomHint:
 		'This generator writes the file itself. The CSV settings below stay available to it through ctx.as_csv(…); everything else is up to its code.',
 	outputCustomMissingHint:
@@ -688,6 +691,7 @@ const de: WebviewStrings = {
 	tabFixedLayout: 'Satzaufbau',
 	outputCustomGroupLabel: 'Eigene Dateigeneratoren',
 	outputCustomSectionLabel: 'Eigener Dateigenerator',
+	outputCustomParamsLabel: 'Parameter',
 	outputCustomHint:
 		'Dieser Generator schreibt die Datei selbst. Die CSV-Einstellungen unten bleiben ihm über ctx.as_csv(…) zugänglich; alles Weitere bestimmt sein Code.',
 	outputCustomMissingHint:

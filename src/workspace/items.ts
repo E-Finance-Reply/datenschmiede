@@ -6,9 +6,10 @@ import { BUILTIN_GENERATORS } from '../generator/builtins';
 import { CustomGenerator } from '../generator/custom';
 import { GeneratorFile } from '../generator/model';
 import { parseGeneratorText } from '../generator/toml';
-import { KnownLookupRef, KnownTableRef, ownForeignKeysOf } from '../generator/types';
+import { GeneratorParameter, KnownLookupRef, KnownTableRef, ownForeignKeysOf } from '../generator/types';
 import { LookupList } from '../lookup/model';
 import { parseLookupText } from '../lookup/csv';
+import { FileGenerator } from '../filegen/generator';
 import { FileGeneratorFile } from '../filegen/model';
 import { parseFileGeneratorText } from '../filegen/toml';
 import { Project } from '../project/model';
@@ -231,8 +232,13 @@ export function toTableOptions(entries: TableItem[]): KnownTableRef[] {
  * first, then the custom ones sorted by name; duplicates — two files with the
  * same name — collapse to the first match). Basis for the generator picker and
  * validation in the table editor as well as for building the plan of a run.
+ *
+ * The file generators come last, under ids of their own (see fileGeneratorId):
+ * whatever asks a generator about its parameter values — what they reference,
+ * whether they are valid — finds the one writing a table's file the same way
+ * as the one producing a column's values. No column can select them.
  */
-export function toGeneratorList(entries: GeneratorItem[]): GeneratorBase[] {
+export function toGeneratorList(entries: GeneratorItem[], fileGeneratorEntries: FileGeneratorItem[] = []): GeneratorBase[] {
 	const customs = new Map<string, CustomGenerator>();
 	for (const entry of entries) {
 		if (entry.generator && !customs.has(entry.generator.id)) {
@@ -240,7 +246,23 @@ export function toGeneratorList(entries: GeneratorItem[]): GeneratorBase[] {
 		}
 	}
 	const sorted = [...customs.values()].sort((a, b) => a.name.localeCompare(b.name));
-	return [...BUILTIN_GENERATORS, ...sorted];
+	return [...BUILTIN_GENERATORS, ...sorted, ...toFileGenerators(fileGeneratorEntries)];
+}
+
+/**
+ * The readable `.filegen` files as generators (see FileGenerator), one per
+ * name — "first match wins" on the stable path order, like every other lookup
+ * by logical name.
+ */
+export function toFileGenerators(entries: FileGeneratorItem[]): FileGenerator[] {
+	const byName = new Map<string, FileGenerator>();
+	for (const entry of entries) {
+		const name = entry.file?.name.trim();
+		if (entry.file && name && !byName.has(name)) {
+			byName.set(name, new FileGenerator(entry.file));
+		}
+	}
+	return [...byName.values()];
 }
 
 /**
@@ -272,6 +294,10 @@ export interface FileGeneratorOption {
 	extension: string;
 	/** Which structure tab tables using it get: "none" | "json" | "xml". */
 	structure: string;
+	/** The parameters a table sets in its file type card (see FileGeneratorFile.parameters). */
+	parameters: GeneratorParameter[];
+	/** Pairs of parameters of which the first must not be greater than the second (see GeneratorBase.orderedPairs). */
+	orderedPairs: [string, string][];
 }
 
 /**
@@ -280,22 +306,14 @@ export interface FileGeneratorOption {
  * the other logical-name lookups use.
  */
 export function toFileGeneratorOptions(entries: FileGeneratorItem[]): FileGeneratorOption[] {
-	const options: FileGeneratorOption[] = [];
-	const seen = new Set<string>();
-	for (const entry of entries) {
-		const name = entry.file?.name.trim();
-		if (!name || seen.has(name)) {
-			continue;
-		}
-		seen.add(name);
-		options.push({
-			name,
-			description: entry.file?.description ?? '',
-			extension: (entry.file?.extension || 'txt').trim() || 'txt',
-			structure: entry.file?.structure || 'none',
-		});
-	}
-	return options;
+	return toFileGenerators(entries).map((generator) => ({
+		name: generator.name.trim(),
+		description: generator.file.description ?? '',
+		extension: (generator.file.extension || 'txt').trim() || 'txt',
+		structure: generator.file.structure || 'none',
+		parameters: generator.parameters,
+		orderedPairs: generator.orderedPairs,
+	}));
 }
 
 /** Sorts raw files into a {@link WorkspaceItems}, each kind in path order. */

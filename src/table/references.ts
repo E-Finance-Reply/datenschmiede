@@ -5,10 +5,10 @@
  * in a project and of the preview's table set. Deliberately vscode-free.
  */
 
-import { Column, Table, embeddedTables, fkConditionsOf, fkDeferredOf, logicalTableName } from './model';
-import { isCustomFormat } from '../filegen/model';
-import { GeneratorBase, generatorsById } from '../generator/base';
-import { ownForeignKeysOf, referenceContext } from '../generator/types';
+import { Column, Table, embeddedTables, fkConditionsOf, fkDeferredOf, logicalTableName, writtenColumnNames } from './model';
+import { customFormatName, isCustomFormat } from '../filegen/model';
+import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
+import { GeneratorConfig, GeneratorContext, ownForeignKeysOf, referenceContext } from '../generator/types';
 
 /** Structural subset of a TableEntry (see table/repository.ts) — without its vscode dependency. */
 interface TableSource {
@@ -128,6 +128,56 @@ export function nestedTableLabels(table: Table): string[] {
 }
 
 /**
+ * A table's file generator, asked the way every generator is asked about its
+ * parameter values: the generator, the values the table sets for it
+ * (`[output.params]`) and the context they are read in. `null` for a table
+ * that is written by a built-in file type, or by a file generator that is not
+ * among `fileGenerators` (see fileGeneratorsByName).
+ *
+ * A column of the own table is one of those written to the file (see
+ * writtenColumnNames); the lists of the workspace are left empty, as in
+ * referenceContext — a caller that checks the values adds them.
+ */
+export function outputGeneratorConfig(
+	table: Table,
+	fileGenerators: ReadonlyMap<string, GeneratorBase>,
+): { generator: GeneratorBase; config: GeneratorConfig; ctx: GeneratorContext } | null {
+	const format = (table.output.format || '').trim();
+	const generator = isCustomFormat(format) ? fileGenerators.get(customFormatName(format)) : undefined;
+	if (!generator) {
+		return null;
+	}
+	return {
+		generator,
+		config: { id: generator.id, params: table.output.params ?? {} },
+		ctx: {
+			ownColumnName: '',
+			ownColumns: writtenColumnNames(table),
+			fkTable: '',
+			fkColumn: '',
+			ownForeignKeys: ownForeignKeysOf(table.columns),
+			tables: [],
+			lookups: [],
+		},
+	};
+}
+
+/**
+ * The tables a table's file generator reads through its parameters (the table
+ * itself excluded). Like the tables a file nests (see nestedTableLabels) they
+ * have to be there when the file is written, not when the table is generated:
+ * part of a run, but none of the order of generation or of the cycle check.
+ */
+export function outputParamTableLabels(table: Table, ownLabel: string, fileGenerators: ReadonlyMap<string, GeneratorBase>): string[] {
+	const output = outputGeneratorConfig(table, fileGenerators);
+	if (!output) {
+		return [];
+	}
+	const labels = output.generator.requiredRefs(output.config, output.ctx).tables.map((label) => label.trim());
+	return [...new Set(labels.filter((label) => label !== '' && label !== ownLabel))];
+}
+
+/**
  * Reference edges between the workspace's tables (logical identity →
  * referenced identities), derived from FK columns and the `table` references of
  * the configured generators. Self-references are skipped (FK validation already
@@ -162,6 +212,7 @@ export function buildTableRefEdges(entries: TableSource[], generators: Generator
  */
 export function buildRequiredEdges(entries: TableSource[], generators: GeneratorBase[]): Map<string, string[]> {
 	const byId = generatorsById(generators);
+	const fileGenerators = fileGeneratorsByName(generators);
 	const byLabel = new Map<string, TableSource>();
 	for (const entry of entries) {
 		if (entry.table && !byLabel.has(entry.label)) {
@@ -176,9 +227,15 @@ export function buildRequiredEdges(entries: TableSource[], generators: Generator
 		}
 		const ownLabel = (logicalTableName(entry.table) || entry.relativePath);
 		const targets: string[] = [];
-		// What the table reads, and what its file nests: both have to be part
-		// of a run, though only the first decides the order of generation.
-		for (const label of new Set([...collectRefLabels(entry.table, ownLabel, byId), ...nestedTableLabels(entry.table)])) {
+		// What the table reads, and what its file nests or its file generator
+		// reads: all of it has to be part of a run, though only the first
+		// decides the order of generation.
+		const needed = [
+			...collectRefLabels(entry.table, ownLabel, byId),
+			...nestedTableLabels(entry.table),
+			...outputParamTableLabels(entry.table, ownLabel, fileGenerators),
+		];
+		for (const label of new Set(needed)) {
 			const target = byLabel.get(label);
 			if (target && target.relativePath !== entry.relativePath) {
 				targets.push(target.relativePath);

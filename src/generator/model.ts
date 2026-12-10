@@ -16,6 +16,13 @@ import { GeneratorParameter } from './types';
 export interface GeneratorFile {
 	name: string;
 	description: string;
+	/**
+	 * Display template: the text the table editor shows for a configuration in
+	 * the column's row, with `{parameter}` standing for that parameter's value
+	 * — `"{min} … {max}"`. Empty -> the generic `name (parameter: value, …)`.
+	 * The built-in generators have the same (see GeneratorSpec.displayTemplate).
+	 */
+	display: string;
 	parameters: GeneratorParameter[];
 	code: GeneratorCode;
 }
@@ -24,7 +31,7 @@ export interface GeneratorFile {
 export interface GeneratorCode {
 	/**
 	 * Body of the `parameters()` cell: returns the parameter definitions as a
-	 * literal list of dicts (see PARAMETERS_SIGNATURE). The code is stored
+	 * literal list of dicts (see generator/parameters.ts). The code is stored
 	 * verbatim; when the notebook is saved the serializer derives the
 	 * declarative `[[parameters]]` blocks from it, which the table editor,
 	 * validation and plan work with (see generator/pyliteral.ts). Empty -> the
@@ -53,8 +60,7 @@ export interface GeneratorCode {
 	scratch: string;
 }
 
-/** Fixed Python signatures of the code cells (the first line of the respective notebook cell). */
-export const PARAMETERS_SIGNATURE = 'def parameters() -> "list[dict]":';
+/** Fixed Python signatures of the code cells (the first line of the respective notebook cell); the one of `parameters()` is shared (see PARAMETERS_SIGNATURE in notebookCells.ts). */
 export const GENERATE_SIGNATURE = 'def generate(params: dict, n: int, ctx) -> "pandas.Series":';
 export const PARSE_PARAMS_SIGNATURE = 'def parse_params(params: dict[str, str]) -> dict:';
 export const DISPLAY_VALUE_SIGNATURE = 'def display_value(params: dict) -> str:';
@@ -85,7 +91,7 @@ const DEFAULT_PARSE_PARAMS_BODY = [
 ].join('\n');
 
 const DEFAULT_DISPLAY_VALUE_BODY = [
-	'# One-line summary of a configuration for the table editor, run log and preview.',
+	'# One-line summary of a configuration, shown here when the cell is executed.',
 	'# Example:',
 	'#   return f"{params.get(\'prefix\', \'?\')}-000001…"',
 	'return ", ".join(f"{k}: {v}" for k, v in params.items() if v)',
@@ -104,6 +110,7 @@ export function createEmptyGeneratorFile(name = ''): GeneratorFile {
 	return {
 		name,
 		description: '',
+		display: '',
 		parameters: [],
 		code: {
 			parameters: '',
