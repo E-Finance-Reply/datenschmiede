@@ -308,6 +308,24 @@ select.has-chevron:disabled ~ .select-chevron {
 	border-radius: var(--radius-sm);
 }
 
+/* Fenced code block in a description (see renderMarkdownCode in common.js):
+   the code keeps its line breaks and indentation, and a long line scrolls
+   inside the block instead of widening the description. The single-line
+   descriptions of table cells (.cell-input) keep it in their one line. */
+.md-preview:not(.cell-input) .md-code {
+	margin: 0 0 0.75em;
+	padding: 8px 10px;
+	background-color: var(--vscode-textCodeBlock-background);
+	border-radius: var(--radius-sm);
+	overflow-x: auto;
+}
+
+.md-preview:not(.cell-input) .md-code code {
+	padding: 0;
+	background-color: transparent;
+	border-radius: 0;
+}
+
 .md-preview a {
 	color: var(--vscode-textLink-foreground);
 }

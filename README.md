@@ -299,8 +299,9 @@ mit (siehe [Zielstruktur](#zielstruktur-json--xml) und
 
 **Übersicht**: **Schema**, **Name** und **Beschreibung** — Beschreibungen
 unterstützen überall in der Extension Markdown (fett, kursiv, Code, Links,
-Listen, Tabellen), werden standardmäßig gerendert angezeigt und per Klick als
-Rohtext bearbeitet. Ein Link mit relativem Ziel
+Listen, Tabellen, Codeblöcke zwischen zwei Zeilen aus drei Backticks), werden
+standardmäßig gerendert angezeigt und per Klick als Rohtext bearbeitet. Ein
+Link mit relativem Ziel
 (`[laender](../../lookups/laender.lkp)`) öffnet die Datei in ihrem Editor: das
 Ziel wird relativ zur Datei mit der Beschreibung aufgelöst und muss im
 Workspace liegen. Dazu die Karten **„Dateiname“** und **„Dateityp“**:

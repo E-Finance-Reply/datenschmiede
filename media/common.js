@@ -319,8 +319,8 @@
 	// Markdown: a very small, deliberately restricted renderer for the
 	// description fields. It first escapes every piece of HTML in the raw text
 	// consistently and only then applies a small, safe subset of markdown
-	// syntax (bold, italic, code, links, lists, paragraphs) — raw HTML is never
-	// let through.
+	// syntax (bold, italic, code, links, lists, tables, code blocks,
+	// paragraphs) — raw HTML is never let through.
 
 	/**
 	 * Escapes every HTML-significant character; applied before any markdown.
@@ -331,7 +331,13 @@
 	}
 
 	/**
-	 * Inline markdown of one line: code, bold, italic and links.
+	 * Inline markdown of a piece of text: code, bold, italic and links.
+	 *
+	 * An asterisk only opens an italic span when text follows it directly and
+	 * only closes one when text precedes it directly (as in CommonMark), so a
+	 * free-standing asterisk — `2 * 3` — stays what it is. Code is delimited by
+	 * single backticks; the three of a code fence do not pair up with each
+	 * other across the lines in between.
 	 *
 	 * Two kinds of link are rendered: an external one (http(s)/mailto) opens in
 	 * the browser as usual, while every other target counts as a workspace file
@@ -343,10 +349,10 @@
 	 */
 	function renderMarkdownInline(line) {
 		let html = escapeHtml(line);
-		html = html.replace(/`([^`]+)`/g, (_m, code) => `<code>${code}</code>`);
+		html = html.replace(/(?<!`)`([^`]+)`(?!`)/g, (_m, code) => `<code>${code}</code>`);
 		html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 		html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-		html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+		html = html.replace(/\*(?!\s)([^*]+)(?<!\s)\*/g, '<em>$1</em>');
 		html = html.replace(/(^|[^\w])_([^_]+)_(?!\w)/g, '$1<em>$2</em>');
 		html = html.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (_m, text, target) =>
 			/^(?:https?:\/\/|mailto:)/.test(target)
@@ -354,6 +360,17 @@
 				: `<a href="#" class="md-file-link" data-open="${target}">${text}</a>`,
 		);
 		return html;
+	}
+
+	/**
+	 * Inline markdown of the source lines of one paragraph or list item. The
+	 * lines are rendered as one text, so a span may run across a line break of
+	 * the source — the wrapped descriptions of the samples do that —, and each
+	 * break is kept as a line break.
+	 * @param {string[]} lines
+	 */
+	function renderMarkdownLines(lines) {
+		return renderMarkdownInline(lines.join('\n')).replace(/\n/g, '<br>');
 	}
 
 	/**
@@ -398,7 +415,7 @@
 		plain = plain.replace(/`([^`]+)`/g, '$1');
 		plain = plain.replace(/\*\*([^*]+)\*\*/g, '$1');
 		plain = plain.replace(/__([^_]+)__/g, '$1');
-		plain = plain.replace(/\*([^*]+)\*/g, '$1');
+		plain = plain.replace(/\*(?!\s)([^*]+)(?<!\s)\*/g, '$1');
 		plain = plain.replace(/(^|[^\w])_([^_]+)_(?!\w)/g, '$1$2');
 		// Links: the text says what it is, the URL only clutters a tooltip.
 		plain = plain.replace(/\[([^\]]+)\]\([^\s)]+\)/g, '$1');
@@ -464,7 +481,7 @@
 					items[items.length - 1].push(line);
 				}
 			}
-			return `<${tag}>${items.map((item) => `<li>${item.map((line) => renderMarkdownInline(line)).join('<br>')}</li>`).join('')}</${tag}>`;
+			return `<${tag}>${items.map((item) => `<li>${renderMarkdownLines(item)}</li>`).join('')}</${tag}>`;
 		}
 
 		return renderMarkdownParagraph(lines);
@@ -480,7 +497,7 @@
 	 * @param {string[]} lines
 	 */
 	function renderMarkdownParagraph(lines) {
-		return `<p>${lines.map((line) => renderMarkdownInline(line)).join('<br>')}</p>`;
+		return `<p>${renderMarkdownLines(lines)}</p>`;
 	}
 
 	/**
@@ -523,19 +540,79 @@
 		return `<table class="md-table">${head}<tbody>${body}</tbody></table>`;
 	}
 
+	/** Opening line of a fenced code block: three backticks and, optionally, a language. */
+	const FENCE_OPEN = /^( {0,3})```[^`]*$/;
+	/** Its closing line: the three backticks alone. */
+	const FENCE_CLOSE = /^ {0,3}```\s*$/;
+
 	/**
-	 * Renders the supported markdown subset to HTML (blocks separated by blank lines).
+	 * A fenced code block: its lines as they are — line breaks and indentation
+	 * kept, nothing in them read as markdown.
+	 * @param {string[]} lines
+	 */
+	function renderMarkdownCode(lines) {
+		return `<pre class="md-code"><code>${escapeHtml(lines.join('\n'))}</code></pre>`;
+	}
+
+	/**
+	 * Renders the supported markdown subset to HTML: blocks separated by blank
+	 * lines, and fenced code blocks. The code blocks are taken out first — a
+	 * blank line inside one does not end it —, and one that is never closed
+	 * runs to the end of the text.
 	 * @param {string} source
 	 */
 	function renderMarkdown(source) {
-		const normalized = (source || '').replace(/\r\n?/g, '\n').trim();
+		// Blank lines around the text go, but not the indentation of its first
+		// line — a fence there keeps it.
+		const normalized = (source || '')
+			.replace(/\r\n?/g, '\n')
+			.replace(/^(?:[ \t]*\n)+/, '')
+			.trimEnd();
 		if (!normalized) {
 			return '';
 		}
-		return normalized
-			.split(/\n{2,}/)
-			.map((block) => renderMarkdownBlock(block))
-			.join('');
+		/** @type {string[]} */
+		const html = [];
+		/** @type {string[]} */
+		let text = [];
+		/** @type {string[] | undefined} */
+		let code;
+		// A fence may be indented by up to three spaces; its lines lose as many.
+		let indent = 0;
+		const flushText = () => {
+			html.push(
+				...text
+					.join('\n')
+					.split(/\n{2,}/)
+					.map((block) => renderMarkdownBlock(block)),
+			);
+			text = [];
+		};
+		for (const line of normalized.split('\n')) {
+			if (code) {
+				if (FENCE_CLOSE.test(line)) {
+					html.push(renderMarkdownCode(code));
+					code = undefined;
+				} else {
+					code.push(line.replace(new RegExp(`^ {0,${indent}}`), ''));
+				}
+				continue;
+			}
+			const open = FENCE_OPEN.exec(line);
+			if (open) {
+				flushText();
+				code = [];
+				indent = open[1].length;
+			} else {
+				text.push(line);
+			}
+		}
+		if (code) {
+			html.push(renderMarkdownCode(code));
+		} else {
+			flushText();
+		}
+		return html.join('');
 	}
 
 	/**
