@@ -1,6 +1,7 @@
 // @ts-check
-// ER diagram of the project editor (the "ER Diagram" tab): draws the project's
-// selected tables with their columns and FK edges as a read-only SVG — the
+// ER diagram of the project editor (the "ER Diagram" tab) and of the chain
+// editor (the "Diagram" tab, where a box is a step of the chain): draws the
+// tables with their columns and FK edges as a read-only SVG — the
 // boxes cannot be edited or rearranged, the view onto them can be moved and
 // zoomed. The layout is fully automatic (a Sugiyama approach, like the lineage
 // diagram of the MLA project): longest-path layering (referenced tables on the
@@ -9,20 +10,27 @@
 // neighbours. All colours come exclusively from VS Code theme variables (see
 // .er-* in main.css), so light, dark and high-contrast themes all work; the
 // SVG export writes the colours of the moment into the file. Loaded before
-// project.js (see getHtml in project/editorProvider.ts).
+// project.js and chain.js (see getHtml in project/editorProvider.ts and
+// chain/editorProvider.ts).
 (function () {
 	'use strict';
 
-	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,key:boolean,hidden:boolean}} DiagramColumn */
-	/** @typedef {{path:string,label:string,schema:string,name:string,columns:DiagramColumn[],records?:string,estimatedMin?:number,estimatedMax?:number,secondary:boolean,referencedTable?:string,lastRunRecords?:number}} DiagramTable */
+	// A box is told apart by `id` where it has one, by its `label` otherwise —
+	// the edges name their ends the same way. A chain needs the `id`: the same
+	// table can be the table of two steps. `badge` is a counter-like label of the
+	// box that is not a record count (the number of a step), `note` what a row
+	// says in place of the column's type (the conditions of a step), and with
+	// `sequence` the boxes stand left to right in the order they are given.
+	/** @typedef {{name:string,type:string,pk:boolean,fk:boolean,key:boolean,hidden:boolean,note?:string}} DiagramColumn */
+	/** @typedef {{id?:string,path:string,label:string,schema:string,name:string,columns:DiagramColumn[],records?:string,estimatedMin?:number,estimatedMax?:number,secondary:boolean,referencedTable?:string,lastRunRecords?:number,badge?:string,badgeTitle?:string}} DiagramTable */
 	/** @typedef {{fromTable:string,fromColumn:string,toTable:string,toColumn:string,cardinality?:string,conditions?:string[],additional?:number,deferred?:boolean}} DiagramEdge */
-	/** @typedef {{tables:DiagramTable[],edges:DiagramEdge[],lastRunAt?:number}} ProjectDiagram */
+	/** @typedef {{tables:DiagramTable[],edges:DiagramEdge[],lastRunAt?:number,sequence?:boolean}} ProjectDiagram */
 	/**
 	 * @typedef {Object} DiagramOptions
 	 * @property {any} strings Translated texts (see project/webviewStrings.ts).
 	 * @property {(n: number) => string} formatNumber Number with the webview language's thousands separator.
 	 * @property {(v: number|undefined) => string} formatDateTime Time as `yyyy-MM-dd HH:mm:ss` (see common.js).
-	 * @property {(path: string) => void} onOpenTable Opens the `.td` file of a box.
+	 * @property {(path: string) => void} onOpenTable Opens the `.td` file of a box; not called for a box without a file.
 	 * @property {(svg: string) => void} onExport Takes the diagram as the text of an SVG file, to be saved.
 	 * @property {DiagramView} [view] Where the view stands; changed in place, kept by the caller across re-renders.
 	 */
@@ -56,6 +64,9 @@
 	const ICON_SIZE = 12;
 	/** Non-key columns a box lists at most when it shows all columns; the rest becomes one "+n more" row. */
 	const MAX_EXTRA_COLUMNS = 30;
+	/** Widest a column's type is written at the right of its row, and widest a note in its place. */
+	const MAX_TYPE_W = 80;
+	const MAX_NOTE_W = 170;
 
 	// The view: zoom range, the factor of one zoom step, how much of the
 	// drawing stays in the window however far it is moved, and the pointer
@@ -82,6 +93,7 @@
 			col: `12px ${family}`,
 			colPk: `600 12px ${family}`,
 			type: `11px ${family}`,
+			note: `600 11px ${family}`,
 			pill: `600 11px ${family}`,
 		};
 	}
@@ -487,13 +499,35 @@
 		const { strings, formatNumber, formatDateTime, onOpenTable } = options;
 		const fonts = fontSet();
 
+		/** What tells a box apart, and what the edges name. @param {DiagramTable} table */
+		const idOf = (table) => table.id || table.label;
+		/** @type {Map<string, DiagramTable>} */
+		const tableById = new Map();
+		for (const table of diagram.tables) {
+			tableById.set(idOf(table), table);
+		}
+		/** The name of the table an edge ends at, for the tooltips. @param {string} id */
+		const labelOf = (id) => {
+			const table = tableById.get(id);
+			return table ? table.label : id;
+		};
+
 		/** @type {Map<string, {columns: DiagramColumn[], more: number}>} */
 		const shown = new Map();
 		for (const table of diagram.tables) {
-			shown.set(table.label, shownColumns(table, allColumns));
+			shown.set(idOf(table), shownColumns(table, allColumns));
 		}
 		/** @param {DiagramTable} table */
-		const columnsOf = (table) => /** @type {{columns: DiagramColumn[], more: number}} */ (shown.get(table.label));
+		const columnsOf = (table) => /** @type {{columns: DiagramColumn[], more: number}} */ (shown.get(idOf(table)));
+		/**
+		 * What a row says at its right: the note of the column where it has one,
+		 * its type otherwise — with the font and the room each of them gets.
+		 * @param {DiagramColumn} column
+		 */
+		const sideOf = (column) =>
+			column.note
+				? { text: column.note, font: fonts.note, max: MAX_NOTE_W, note: true }
+				: { text: column.type, font: fonts.type, max: MAX_TYPE_W, note: false };
 		/** @param {number} count */
 		const moreText = (count) => strings.diagramMoreColumns.replace('{0}', formatNumber(count));
 
@@ -527,6 +561,9 @@
 		function recordPills(table) {
 			/** @type {{text:string,kind:'last'|'estimate',title:string}[]} */
 			const pills = [];
+			if (table.badge) {
+				pills.push({ text: table.badge, kind: 'estimate', title: table.badgeTitle || table.badge });
+			}
 			// The configured value as text: for referenced tables including
 			// "per record of ...", otherwise the fixed count.
 			const configured = table.records
@@ -579,24 +616,29 @@
 				needed = Math.max(needed, 12 + measure(table.schema.toUpperCase(), fonts.schema) + table.schema.length * 0.6 + 8 + pillW + 12);
 			}
 			for (const column of columnsOf(table).columns) {
-				const typeW = Math.min(measure(column.type, fonts.type), 80);
-				needed = Math.max(needed, COL_TEXT_X + measure(column.name, column.pk ? fonts.colPk : fonts.col) + 10 + typeW + 12);
+				const side = sideOf(column);
+				const sideW = Math.min(measure(side.text, side.font), side.max);
+				needed = Math.max(needed, COL_TEXT_X + measure(column.name, column.pk ? fonts.colPk : fonts.col) + 10 + sideW + 12);
 			}
 		}
 		const boxW = Math.min(MAX_BOX_W, Math.ceil(needed));
 
 		// --- Layout: edges used for layering point parent -> child ---
-		const labels = diagram.tables.map((table) => table.label);
+		const labels = diagram.tables.map(idOf);
 		// A foreign key that is filled in afterwards points back at a table that
 		// is generated later; it takes no part in the layering, so two tables
 		// that reference each other still stand side by side in generation order.
-		const layoutEdges = diagram.edges.filter((edge) => !edge.deferred).map((edge) => ({ src: edge.toTable, tgt: edge.fromTable }));
+		// A sequence is laid out as given, whichever way its foreign keys point:
+		// each box stands right of the one before it.
+		const layoutEdges = diagram.sequence
+			? labels.slice(1).map((id, index) => ({ src: labels[index], tgt: id }))
+			: diagram.edges.filter((edge) => !edge.deferred).map((edge) => ({ src: edge.toTable, tgt: edge.fromTable }));
 		/** @type {Map<string, number>} */
 		const heights = new Map();
 		for (const table of diagram.tables) {
 			const { columns, more } = columnsOf(table);
 			const rows = columns.length + (more > 0 ? 1 : 0);
-			heights.set(table.label, HEAD_H + rows * ROW_H + (rows > 0 ? 6 : 0));
+			heights.set(idOf(table), HEAD_H + rows * ROW_H + (rows > 0 ? 6 : 0));
 		}
 		const placed = layout(layoutEdges, labels, heights, boxW);
 		const { pos, height } = placed;
@@ -605,10 +647,10 @@
 		const width = placed.width + (diagram.edges.some((edge) => edge.fromTable === edge.toTable) ? LOOP_ROOM : 0);
 
 		// --- Row anchors of the columns (for column-precise edges) ---
-		/** @type {Map<string, number>} `label|column` -> row index */
+		/** @type {Map<string, number>} `id|column` -> row index */
 		const rowIndex = new Map();
 		for (const table of diagram.tables) {
-			columnsOf(table).columns.forEach((column, index) => rowIndex.set(`${table.label}|${column.name}`, index));
+			columnsOf(table).columns.forEach((column, index) => rowIndex.set(`${idOf(table)}|${column.name}`, index));
 		}
 		/**
 		 * Y anchor of a column (row centre) — the header centre if the column was not found.
@@ -669,13 +711,14 @@
 			const path = svgEl('path', { class: 'er-edge' + (edge.deferred ? ' er-edge-deferred' : ''), d, 'marker-end': 'url(#er-arrow)' });
 			group.appendChild(path);
 
-			const target = edge.toColumn ? `${edge.toTable}.${edge.toColumn}` : edge.toTable;
-			let tooltip = `${edge.fromTable}.${edge.fromColumn} ${edge.deferred ? '⇢' : '→'} ${target}`;
+			const toLabel = labelOf(edge.toTable);
+			const target = edge.toColumn ? `${toLabel}.${edge.toColumn}` : toLabel;
+			let tooltip = `${labelOf(edge.fromTable)}.${edge.fromColumn} ${edge.deferred ? '⇢' : '→'} ${target}`;
 			if (edge.deferred) {
 				tooltip += `\n${strings.diagramEdgeDeferred}`;
 			}
 			if (edge.cardinality) {
-				tooltip += `\n${edge.cardinality} ${strings.outputFilesPerRecordSuffix.replace('{0}', edge.toTable)}`;
+				tooltip += `\n${edge.cardinality} ${strings.outputFilesPerRecordSuffix.replace('{0}', toLabel)}`;
 				const mid = edgeMidpoint(x1, y1, dir1, x2, y2, dir2);
 				const label = svgEl('text', { class: 'er-edge-label', x: mid.x, y: mid.y - 6, 'text-anchor': 'middle' });
 				label.textContent = edge.cardinality;
@@ -686,7 +729,7 @@
 				tooltip += `\n${strings.diagramEdgeConditions.replace('{0}', edge.conditions.join(', '))}`;
 				// …and how many such records the foreign key adds to the referenced table.
 				if (edge.additional) {
-					tooltip += `\n${strings.diagramEdgeAdditional.replace('{0}', formatNumber(edge.additional)).replace('{1}', edge.toTable)}`;
+					tooltip += `\n${strings.diagramEdgeAdditional.replace('{0}', formatNumber(edge.additional)).replace('{1}', toLabel)}`;
 				}
 			}
 			appendTitle(group, tooltip);
@@ -698,7 +741,7 @@
 		// --- Highlighting: hovering a box reveals its edges and dims the rest ---
 		/** @type {Map<string, SVGElement>} */
 		const tableGroups = new Map();
-		/** Highlights one table and its edges; `null` resets the highlight. @param {string | null} label */
+		/** Highlights one box and its edges; `null` resets the highlight. @param {string | null} label The id of the box. */
 		function highlight(label) {
 			/** @type {Set<string>} */
 			const connected = new Set();
@@ -725,10 +768,11 @@
 		const boxes = new Map();
 		const accentByPrefix = new Map();
 		for (const table of diagram.tables) {
-			const position = /** @type {{x:number,y:number}} */ (pos.get(table.label));
-			const boxH = /** @type {number} */ (heights.get(table.label));
+			const id = idOf(table);
+			const position = /** @type {{x:number,y:number}} */ (pos.get(id));
+			const boxH = /** @type {number} */ (heights.get(id));
 			const { columns, more } = columnsOf(table);
-			boxes.set(table.label, { x: position.x, y: position.y, width: boxW, height: boxH });
+			boxes.set(id, { x: position.x, y: position.y, width: boxW, height: boxH });
 
 			// Accent colour per top-level schema segment (stable across boxes).
 			const prefix = table.schema ? table.schema.split('.')[0] : '';
@@ -737,14 +781,16 @@
 			}
 			const accent = accentByPrefix.get(prefix);
 
+			// A box without a file (a step whose table is not there) opens nothing.
 			const group = svgEl('g', {
-				class: 'er-table',
+				class: 'er-table' + (table.path ? '' : ' er-table-missing'),
 				transform: `translate(${position.x}, ${position.y})`,
 				tabindex: 0,
-				role: 'button',
+				...(table.path ? { role: 'button' } : {}),
 			});
-			group.setAttribute('aria-label', table.label);
-			appendTitle(group, `${table.label}\n${table.path}\n${strings.diagramOpenHint}`);
+			const caption = table.badge ? `${table.badge}: ${table.label}` : table.label;
+			group.setAttribute('aria-label', caption);
+			appendTitle(group, table.path ? `${caption}\n${table.path}\n${strings.diagramOpenHint}` : caption);
 
 			group.appendChild(svgEl('rect', { class: 'er-box', width: boxW, height: boxH, rx: 8 }));
 			// The header is ONE shape on purpose: its fill is a translucent tint
@@ -808,16 +854,20 @@
 				}
 				const row = svgEl('g', { class: 'er-col' + (column.hidden ? ' er-col-hidden' : '') });
 
-				// Tooltip of the row: name (type) plus the PK/FK explanation.
+				// Tooltip of the row: name (type), its note, plus the PK/FK explanation.
 				const lines = [`${column.name}${column.type ? ` (${column.type})` : ''}`];
+				if (column.note) {
+					lines.push(column.note);
+				}
 				if (column.pk) {
 					lines.push(strings.diagramLegendPk);
 				}
 				if (column.fk) {
-					const outgoing = diagram.edges.find((edge) => edge.fromTable === table.label && edge.fromColumn === column.name);
+					const outgoing = diagram.edges.find((edge) => edge.fromTable === id && edge.fromColumn === column.name);
+					const outgoingLabel = outgoing ? labelOf(outgoing.toTable) : '';
 					lines.push(
 						outgoing
-							? `${strings.diagramLegendFk} ${outgoing.deferred ? '⇢' : '→'} ${outgoing.toColumn ? `${outgoing.toTable}.${outgoing.toColumn}` : outgoing.toTable}`
+							? `${strings.diagramLegendFk} ${outgoing.deferred ? '⇢' : '→'} ${outgoing.toColumn ? `${outgoingLabel}.${outgoing.toColumn}` : outgoingLabel}`
 							: strings.diagramLegendFk,
 					);
 				}
@@ -831,8 +881,9 @@
 					row.appendChild(icon);
 				}
 
-				const typeText = truncate(column.type, fonts.type, 80);
-				const typeW = column.type ? measure(typeText, fonts.type) : 0;
+				const side = sideOf(column);
+				const typeText = truncate(side.text, side.font, side.max);
+				const typeW = side.text ? measure(typeText, side.font) : 0;
 				const nameEl = svgEl('text', {
 					class: 'er-col-name' + (column.pk ? ' er-col-pk' : ''),
 					x: COL_TEXT_X,
@@ -841,8 +892,13 @@
 				nameEl.textContent = truncate(column.name, column.pk ? fonts.colPk : fonts.col, boxW - COL_TEXT_X - 12 - typeW - 10);
 				row.appendChild(nameEl);
 
-				if (column.type) {
-					const typeEl = svgEl('text', { class: 'er-col-type', x: boxW - 12, y: rowY + 15, 'text-anchor': 'end' });
+				if (side.text) {
+					const typeEl = svgEl('text', {
+						class: side.note ? 'er-col-type er-col-note' : 'er-col-type',
+						x: boxW - 12,
+						y: rowY + 15,
+						'text-anchor': 'end',
+					});
 					typeEl.textContent = typeText;
 					row.appendChild(typeEl);
 				}
@@ -855,17 +911,19 @@
 				group.appendChild(rest);
 			}
 
-			group.addEventListener('click', () => onOpenTable(table.path));
-			group.addEventListener('keydown', (event) => {
-				if (event.key === 'Enter' || event.key === ' ') {
-					event.preventDefault();
-					onOpenTable(table.path);
-				}
-			});
-			group.addEventListener('mouseenter', () => highlight(table.label));
+			if (table.path) {
+				group.addEventListener('click', () => onOpenTable(table.path));
+				group.addEventListener('keydown', (event) => {
+					if (event.key === 'Enter' || event.key === ' ') {
+						event.preventDefault();
+						onOpenTable(table.path);
+					}
+				});
+			}
+			group.addEventListener('mouseenter', () => highlight(id));
 			group.addEventListener('mouseleave', () => highlight(null));
 
-			tableGroups.set(table.label, group);
+			tableGroups.set(id, group);
 			content.appendChild(group);
 		}
 
@@ -1289,7 +1347,7 @@
 			apply();
 		}
 
-		/** Moves the view just far enough for a box to be inside it. @param {string} label */
+		/** Moves the view just far enough for a box to be inside it. @param {string} label The id of the box. */
 		function reveal(label) {
 			const box = scene.boxes.get(label);
 			if (!box) {
@@ -1440,6 +1498,6 @@
 		return wrap;
 	}
 
-	// @ts-ignore — deliberately exposed as a global module for project.js (webviews are unbundled).
+	// @ts-ignore — deliberately exposed as a global module for project.js and chain.js (webviews are unbundled).
 	window.DatenschmiedeDiagram = { renderErDiagram };
 })();

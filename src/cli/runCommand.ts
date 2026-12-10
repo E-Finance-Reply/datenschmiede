@@ -88,6 +88,7 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 		generators: toGeneratorList(items.generators),
 		lookups: items.lookups,
 		fileGenerators: items.fileGenerators,
+		chains: items.chains,
 	});
 	if ('errors' in built) {
 		err(strings.cannotGenerate);

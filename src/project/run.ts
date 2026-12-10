@@ -8,6 +8,7 @@ import { listTables, readFileText } from '../table/repository';
 import { listGenerators } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
 import { listFileGenerators } from '../filegen/repository';
+import { listChains } from '../chain/repository';
 import { toGeneratorList } from '../workspace/items';
 import { checkRequirements, reportRequirements } from './requirements';
 import { runPlanProcess, writePlanFile } from './planRunner';
@@ -134,17 +135,19 @@ async function runGeneration(
 	project: Project,
 	pythonPath: string,
 ): Promise<void> {
-	const [entries, generatorEntries, lookupEntries, fileGeneratorEntries] = await Promise.all([
+	const [entries, generatorEntries, lookupEntries, fileGeneratorEntries, chainEntries] = await Promise.all([
 		listTables(),
 		listGenerators(),
 		listLookups(),
 		listFileGenerators(),
+		listChains(),
 	]);
 	const plan = buildPlan(vscode.Uri.joinPath(uri, '..').fsPath, project, {
 		tables: entries,
 		generators: toGeneratorList(generatorEntries),
 		lookups: lookupEntries,
 		fileGenerators: fileGeneratorEntries,
+		chains: chainEntries,
 	});
 	if ('errors' in plan) {
 		void vscode.window.showErrorMessage(

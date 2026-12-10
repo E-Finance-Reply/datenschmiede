@@ -7,6 +7,7 @@ import { parseProjectText, serializeProject } from './project/toml';
 import { parseLookupText, serializeLookup } from './lookup/csv';
 import { parseGeneratorText, serializeGenerator } from './generator/toml';
 import { parseFileGeneratorText, serializeFileGenerator } from './filegen/toml';
+import { parseChainText, serializeChain } from './chain/toml';
 
 // Every sample file must survive parse -> serialize byte for byte: the editors
 // rewrite the whole document on each change, so a serializer that reorders,
@@ -20,6 +21,7 @@ const ROUND_TRIPS: Record<string, (text: string) => string> = {
 	'.lkp': (text) => serializeLookup(parseLookupText(text)),
 	'.tdgen': (text) => serializeGenerator(parseGeneratorText(text)),
 	'.filegen': (text) => serializeFileGenerator(parseFileGeneratorText(text)),
+	'.tdchain': (text) => serializeChain(parseChainText(text)),
 };
 
 /** All sample files with a Datenschmiede extension, relative to the workspace root (generated output excluded). */
@@ -38,7 +40,7 @@ function extensionOf(file: string): string {
 		.find((extension) => file.endsWith(extension)) as string;
 }
 
-test('the samples folder holds files of all five types', () => {
+test('the samples folder holds files of all six types', () => {
 	const found = new Set(sampleFiles().map(extensionOf));
 	assert.deepEqual([...found].sort(), Object.keys(ROUND_TRIPS).sort());
 });

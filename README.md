@@ -23,11 +23,12 @@ Generatoren als Python.
 | `.lkp` | Eine Nachschlageliste (gewichtete Wertezeilen) | **Datenschmiede: Neue Nachschlageliste erstellen…** |
 | `.tdgen` | Ein benutzerdefinierter Generator (Python, als Notebook) | **Datenschmiede: Neuen Generator erstellen…** |
 | `.filegen` | Ein eigener Dateigenerator (Python, als Notebook) | **Datenschmiede: Neuen Dateigenerator erstellen…** |
-| `.tdproject` | Ein Testdatenprojekt (Tabellenauswahl, Anzahlen, Interpreter, Ausgabeordner) | **Datenschmiede: Neues Testdatenprojekt erstellen…** |
+| `.tdchain` | Eine Verknüpfungskette (zusammengehörige Datensätze über mehrere Tabellen) | **Datenschmiede: Neue Verknüpfungskette erstellen…** |
+| `.tdproject` | Ein Testdatenprojekt (Tabellenauswahl, Anzahlen, Ketten, Interpreter, Ausgabeordner) | **Datenschmiede: Neues Testdatenprojekt erstellen…** |
 
 **Referenzen über logische Namen**: Tabellen werden als `schema.name`
-referenziert, Nachschlagelisten über ihren Namen, Generatoren als
-`custom:<name>` — nie über Dateipfade. Dateien dürfen also umbenannt und
+referenziert, Nachschlagelisten und Verknüpfungsketten über ihren Namen,
+Generatoren als `custom:<name>` — nie über Dateipfade. Dateien dürfen also umbenannt und
 verschoben werden, ohne Referenzen zu brechen; wird ein *Name* geändert,
 lassen sich die Verweise darauf nachziehen (siehe
 [Umbenennen und Verwendungen](#umbenennen-und-verwendungen)), und was sich
@@ -41,11 +42,11 @@ zuerst die vor, in denen schon Dateien dieser Art liegen (gibt es nur einen
 Ort, entfällt die Frage).
 
 Die eigene **Seitenleiste** (Symbol „Datenschmiede“ in der Aktivitätsleiste)
-zeigt alle Dateien des Workspace in vier Ansichten — **Projekte**, **Schema**
+zeigt alle Dateien des Workspace in fünf Ansichten — **Projekte**, **Schema**
 (die Tabellen als Baum ihrer Namensräume, über **„Schema filtern…“**
 eingrenzbar, mit **„Schema-Filter aufheben“** wieder vollständig und mit
-**„Alle aufklappen“** ganz geöffnet), **Nachschlagelisten** und **Generatoren** (Spalten- und
-Dateigeneratoren) —, jeweils unter dem Namen aus der Datei: der Tooltip zeigt
+**„Alle aufklappen“** ganz geöffnet), **Ketten**, **Nachschlagelisten** und
+**Generatoren** (Spalten- und Dateigeneratoren) —, jeweils unter dem Namen aus der Datei: der Tooltip zeigt
 die Beschreibung, ein Klick öffnet den Editor. Ein Projekt lässt sich direkt
 aus seiner Zeile **erzeugen**, eine Tabelle als **Vorschau** öffnen (Symbol in
 der Zeile oder Kontextmenü); das Kontextmenü jeder Datei bietet außerdem
@@ -87,8 +88,9 @@ npm run vsix
 
 Unter [`samples/`](samples/) liegen **zwei Beispielprojekte**, die zusammen
 jede Funktion der Erweiterung zeigen — 16 Tabellen, 5 Nachschlagelisten, 7
-eigene Generatoren und 2 eigene Dateigeneratoren, jede Datei mit einer
-ausführlichen Markdown-Beschreibung, welche Funktion sie demonstriert.
+eigene Generatoren, 2 eigene Dateigeneratoren und eine Verknüpfungskette,
+jede Datei mit einer ausführlichen Markdown-Beschreibung, welche Funktion sie
+demonstriert.
 
 [`samples/webshop.tdproject`](samples/webshop.tdproject) — **die
 Beziehungen**: sieben Tabellen in zwei Namensräumen (`shop.core` und
@@ -96,9 +98,12 @@ Beziehungen**: sieben Tabellen in zwei Namensräumen (`shop.core` und
 Nachschlageliste, temporäre Tabelle als Wertevorrat, eine **Hierarchie**
 (Kunden werben Kunden: `geworben_von` verweist auf die eigene Tabelle), ein
 **Fremdschlüssel mit Bedingung** (eine Lieferung gibt es nur zu versandten
-und gelieferten Bestellungen) und Bestellungen als **JSON mit
+und gelieferten Bestellungen), Bestellungen als **JSON mit
 verschachtelten Kind-Datensätzen** (jede Bestellung enthält ihre Positionen
-und ihre Lieferung). **Seed** und
+und ihre Lieferung) und eine **Verknüpfungskette**
+([`lieferung_schweiz.tdchain`](samples/chains/lieferung_schweiz.tdchain):
+ein Schweizer Kunde, eine seiner gelieferten Bestellungen und deren
+zugestellte Lieferung, 25-mal). **Seed** und
 **Stichtag** sind gesetzt, jeder Lauf erzeugt also dieselben Datensätze.
 
 [`samples/exporte.tdproject`](samples/exporte.tdproject) — **die
@@ -570,8 +575,8 @@ vorangeht.
   Fremdschlüssel werden dort ohnehin erst nach allen Daten angelegt
 
 Der Verweis sagt *irgendein* Konto — nicht eines des Kunden selbst. Wo es
-auf bestimmte, zueinander passende Datensätze ankommt, legt das Projekt sie
-als [Verknüpfungskette](#verknüpfungsketten) fest.
+auf bestimmte, zueinander passende Datensätze ankommt, legt eine
+[Verknüpfungskette](#verknüpfungsketten-tdchain) sie fest.
 
 Es gibt zwei Vorschauen, beide über denselben Python-Läufer wie der echte
 Lauf und beide mit 20 Datensätzen inklusive aller referenzierten Tabellen:
@@ -831,14 +836,15 @@ Tabelle eines Projekts braucht, die aber nicht zum Projekt gehören, fehlende/un
 Generator-Parameter, Referenzen auf umbenannte oder gelöschte
 Tabellen/Spalten/Nachschlagelisten/Generatoren, zyklische Referenzen
 (sofern nicht einer der beteiligten Fremdschlüssel nachträglich gefüllt
-wird), Ketten eines Projekts, die nicht aufgehen, fehlende Gewichte, unbenannte oder nicht zugeordnete Knoten der
-JSON-/XML-Zielstruktur, Python-Syntaxfehler in den Code-Zellen von `.tdgen`
+wird), Verknüpfungsketten, die nicht aufgehen, und Projekte, die eine Kette
+auswählen, die es nicht (mehr) gibt, fehlende Gewichte, unbenannte oder nicht
+zugeordnete Knoten der JSON-/XML-Zielstruktur, Python-Syntaxfehler in den Code-Zellen von `.tdgen`
 und `.filegen`, ein Dateigenerator ohne Namen, mit unbekannter Struktur oder
 leerer `write`-Methode sowie kaputtes TOML/CSV mit genauer Zeile/Spalte.
 
 Auch **doppelte Namen** werden gemeldet, in jeder beteiligten Datei: zwei
-Tabellen mit demselben `schema.name`, zwei Generatoren, Dateigeneratoren
-oder Nachschlagelisten gleichen Namens. Verweise laufen über den Namen und
+Tabellen mit demselben `schema.name`, zwei Generatoren, Dateigeneratoren,
+Nachschlagelisten oder Verknüpfungsketten gleichen Namens. Verweise laufen über den Namen und
 können die Dateien nicht auseinanderhalten; bis das behoben ist, gilt überall
 — in den Editoren wie im Lauf — die Datei, deren Pfad alphabetisch zuerst
 kommt.
@@ -1056,6 +1062,136 @@ mehrstufig), `positionssumme` (Aggregation `SUM(...) GROUP BY`) und
 `wertklasse` (Klassifikation einer eigenen Spalte, mit selbst geschriebener
 `parameters()`-Zelle).
 
+## Verknüpfungsketten (`.tdchain`)
+
+Zufällig erzeugte Daten enthalten selten genau die Konstellation, die ein
+Test braucht: einen VIP-Kunden mit einem Depotkonto, das zugleich das
+Hauptkonto eines Firmenkunden ist, der wiederum ein Kreditkonto hat. Eine
+**Verknüpfungskette** beschreibt eine solche Folge Schritt für Schritt — in
+einer eigenen Datei mit eigenem Editor. Ein
+[Testdatenprojekt](#testdatenprojekte-tdproject) wählt sie im Tab
+**„Ketten“** aus und legt fest, wie oft sie entsteht; sein Lauf erzeugt sie
+dann **zusätzlich** zu den Datensätzen, die die Tabellen ohnehin bekommen.
+
+Der Editor hat zwei Tabs. **Kette** enthält den **Namen**, eine Beschreibung
+(Markdown) und die **Schritte**. Unter dem Namen wählen Projekte die Kette
+aus; bleibt das Feld leer, gilt der Dateiname ohne Endung.
+
+- Ein Schritt nennt eine **Tabelle** des Workspace und beliebig viele
+  **Bedingungen** über deren Spalten — dieselben Vergleiche und Werte wie
+  bei den [Bedingungen eines Fremdschlüssels](#bedingungen-nur-bestimmte-datensätze-referenzieren)
+- Ab dem zweiten Schritt steht darüber **„verknüpft über“**: der
+  Fremdschlüssel, der den Schritt mit dem davor verbindet. Zur Auswahl
+  stehen die Fremdschlüssel zwischen den beiden Tabellen, in beiden
+  Richtungen; gibt es genau einen, ist er schon gewählt
+- Dieselbe Tabelle darf **mehrfach** vorkommen — Kunde → Konto → Kunde →
+  Konto. Dafür müssen die beiden Tabellen aufeinander zeigen, einer der
+  beiden Fremdschlüssel also
+  [nachträglich gefüllt](#gegenseitige-referenzen-nachträglich-füllen) werden
+
+**Diagramm** zeigt die Kette als Bild, gezeichnet wie das ER-Diagramm eines
+Projekts: je Schritt ein Kasten, in der Reihenfolge der Schritte und mit
+„Schritt n“ überschrieben — eine Tabelle, die zweimal vorkommt, steht also
+zweimal da. Die Kanten sind die Fremdschlüssel der Verknüpfungen; die Kästen
+zeigen die Schlüsselspalten und die Spalten, auf die eine Bedingung schaut,
+mit der Bedingung daneben (`= VIP`). Ein Klick auf einen Kasten öffnet die
+`.td`-Datei seiner Tabelle; Verschieben, Zoomen, **„Alle Spalten“** und
+**SVG** arbeiten wie [dort](#testdatenprojekte-tdproject).
+
+Ein Lauf erzeugt je Kette und Schritt **einen Datensatz**: Er erfüllt die
+Bedingungen des Schritts, und der Fremdschlüssel der Verknüpfung zeigt genau
+auf den Datensatz des Nachbarschritts derselben Kette. Aus `Anzahl = 5` im
+Projekt und vier Schritten werden also fünf Ketten mit je vier Datensätzen.
+
+- Die Spalten, auf die die Bedingungen schauen, werden **passend gemacht**
+  wie bei den [zusätzlichen Datensätzen](#zusätzliche-datensätze-passende-elternsätze-erzeugen)
+  eines Fremdschlüssels: gesetzt, neu gezogen oder als passende Zeile einer
+  Nachschlageliste gewählt. Hat der Fremdschlüssel der Verknüpfung selbst
+  Bedingungen, gelten sie für den Datensatz, auf den er zeigt, zusätzlich
+- Die Datensätze eines Schritts stehen **am Ende** seiner Tabelle. Hängt die
+  Tabelle über den Fremdschlüssel der Verknüpfung an der des Nachbarschritts
+  (er bestimmt ihre Datensatzanzahl), ist der Datensatz stattdessen **einer
+  der Kind-Datensätze**, die dessen Datensatz ohnehin bekommt — die
+  Kardinalität im Projekt bleibt gewahrt. Braucht eine Kette mehr Kinder
+  eines Datensatzes, als die Kardinalität erlaubt, bricht der Lauf mit einer
+  Meldung ab
+- Alle **übrigen** Spalten und Fremdschlüssel der Datensätze werden wie
+  sonst erzeugt; ein **Leer-Anteil** spart die Verknüpfungen und die
+  Bedingungsspalten aus, und ein **eindeutiger** Fremdschlüssel behält die
+  Verknüpfungen der Ketten und verteilt die übrigen Datensätze um sie herum
+- Am Ende **prüft** der Lauf jede Kette: Erfüllt ein Datensatz seine
+  Bedingungen nicht oder zeigt eine Verknüpfung woandershin, bricht er ab,
+  statt Daten zu liefern, die nur angeblich passen
+- Die Datensätze zählen in der Übersicht **Generierte Dateien** und im
+  ER-Diagramm des Projekts mit, das Protokoll des Laufs nennt sie je Kette
+  und Schritt, und `--scale` der Kommandozeile skaliert die Anzahl wie eine
+  feste Datensatzanzahl. Die Vorschau einer Tabelle kennt kein Projekt und
+  damit keine Ketten
+- **Nicht möglich** ist eine Verknüpfung über einen Verweis auf die eigene
+  Tabelle (Hierarchie), ein Schritt in einer Tabelle mit **führender
+  Nachschlageliste** und derselbe Fremdschlüssel für **beide** Nachbarn
+  eines Schritts — er hat nur einen Wert. Das und alles, was nicht (mehr)
+  zusammenpasst — eine Tabelle, die es nicht mehr gibt, eine umbenannte
+  Spalte —, zeigt der Editor am Feld und die Problems-Ansicht an der Zeile
+  des Schritts in der Kettendatei; ein Projekt, das eine solche Kette
+  auswählt, meldet das an seinem Eintrag und läuft nicht
+
+In der Datei stehen Tabellen und Spalten über ihre **Namen** (`schema.name`),
+nicht über den Pfad; `link` nennt die Tabelle, die den Fremdschlüssel trägt,
+und seine Spalte:
+
+```toml
+# Datenschmiede Verknüpfungskette
+name = "VIP mit Depot und Firmenkredit"
+description = ""
+
+[[steps]]
+table = "bank.kunden"
+conditions = [
+	{ column = "segment", operator = "=", value = "VIP" },
+]
+
+[[steps]]
+table = "bank.konten"
+link = { table = "bank.konten", column = "inhaber" }
+conditions = [
+	{ column = "art", operator = "=", value = "DEPOT" },
+]
+
+[[steps]]
+table = "bank.kunden"
+link = { table = "bank.kunden", column = "hauptkonto" }
+conditions = [
+	{ column = "segment", operator = "=", value = "FIRMA" },
+]
+
+[[steps]]
+table = "bank.konten"
+link = { table = "bank.konten", column = "inhaber" }
+conditions = [
+	{ column = "art", operator = "=", value = "KREDIT" },
+]
+```
+
+Gelesen: ein VIP-Kunde; ein Depotkonto, dessen Inhaber er ist; ein
+Firmenkunde, dessen Hauptkonto dieses Depot ist; ein Kreditkonto dieses
+Firmenkunden.
+
+Das Projekt nennt die Kette hinter seinen Tabellen nur noch beim Namen, mit
+der Anzahl:
+
+```toml
+[[chains]]
+name = "VIP mit Depot und Firmenkredit"
+records = 5
+```
+
+Projekte aus der Zeit, als die Schritte noch in der Projektdatei standen
+(`[[chains.steps]]`), bleiben lesbar: Der Projekt-Editor bietet beim Öffnen
+und im Tab **„Ketten“** an, solche Ketten in eigene `.tdchain`-Dateien neben
+dem Projekt zu verschieben. Bis dahin meldet die Problems-Ansicht sie, und
+ein Lauf startet nicht.
+
 ## Testdatenprojekte (`.tdproject`)
 
 Ein Testdatenprojekt bündelt eine Auswahl von Tabellen mit Datensatzanzahl
@@ -1133,9 +1269,26 @@ und „Alle auf-/zuklappen“ für seinen Teilbaum. Jede Tabellenzeile hat:
   (`5`) oder Bereich (`1..3`)
 - einen Knopf zum direkten **Öffnen** der `.td`-Datei
 
-**Ketten**: Verknüpfungsketten — festgelegte Folgen zusammengehöriger
-Datensätze über mehrere Tabellen, siehe
-[Verknüpfungsketten](#verknüpfungsketten).
+**Ketten**: die [Verknüpfungsketten](#verknüpfungsketten-tdchain) des
+Workspace zum Auswählen — festgelegte Folgen zusammengehöriger Datensätze
+über mehrere Tabellen, jede eine eigene `.tdchain`-Datei. Jede Zeile zeigt
+den Namen der Kette, ihre Schritte auf einen Blick (`bank.kunden →
+bank.konten → bank.kunden`) und ihren Pfad:
+
+- ein **Haken** nimmt die Kette ins Projekt auf. Die Tabellen ihrer Schritte
+  kommen dabei mit, soweit sie noch fehlen — samt allem, was sie über
+  Fremdschlüssel und Generatoren brauchen; ihre Datensatzanzahl ist danach
+  im Tab **Tabellen** einzutragen. Wird der Haken entfernt, bleiben die
+  Tabellen im Projekt
+- das Feld **Anzahl** daneben sagt, wie oft ein Lauf die Kette erzeugt
+  (zunächst `1`); dieselbe Kette kann in mehreren Projekten stehen, je mit
+  eigener Anzahl
+- der Knopf der Zeile öffnet die Kette in ihrem Editor, **„Neue Kette…“**
+  legt eine an
+- was nicht passt — eine Kette, die es nicht mehr gibt, eine fehlende
+  Anzahl, eine Tabelle der Kette, die nicht zum Projekt gehört, eine Kette
+  mit eigenen Problemen —, steht an der Zeile und in der Problems-Ansicht
+  und hält den Lauf an
 
 **ER-Diagramm**: die ausgewählten Tabellen als Kästen mit ihren
 Schlüsselspalten (Primär- und Fremdschlüssel) und den
@@ -1162,110 +1315,6 @@ zusammen). **SVG** speichert das Diagramm in natürlicher Größe als
 eigenständige SVG-Datei — mit den Farben des gerade eingestellten Themes fest
 in der Datei, sodass sie in Browser, Wiki, Inkscape oder einer Präsentation
 genauso aussieht wie im Editor.
-
-### Verknüpfungsketten
-
-Zufällig erzeugte Daten enthalten selten genau die Konstellation, die ein
-Test braucht: einen VIP-Kunden mit einem Depotkonto, das zugleich das
-Hauptkonto eines Firmenkunden ist, der wiederum ein Kreditkonto hat. Eine
-**Verknüpfungskette** beschreibt eine solche Folge Schritt für Schritt, und
-ein Lauf erzeugt sie — so oft wie angegeben, **zusätzlich** zu den
-Datensätzen, die die Tabellen ohnehin bekommen.
-
-Im Tab **„Ketten“** hat jede Kette einen **Namen**, eine **Anzahl** und ihre
-**Schritte**:
-
-- Ein Schritt nennt eine **Tabelle** des Projekts und beliebig viele
-  **Bedingungen** über deren Spalten — dieselben Vergleiche und Werte wie
-  bei den [Bedingungen eines Fremdschlüssels](#bedingungen-nur-bestimmte-datensätze-referenzieren)
-- Ab dem zweiten Schritt steht darüber **„verknüpft über“**: der
-  Fremdschlüssel, der den Schritt mit dem davor verbindet. Zur Auswahl
-  stehen die Fremdschlüssel zwischen den beiden Tabellen, in beiden
-  Richtungen; gibt es genau einen, ist er schon gewählt
-- Dieselbe Tabelle darf **mehrfach** vorkommen — Kunde → Konto → Kunde →
-  Konto. Dafür müssen die beiden Tabellen aufeinander zeigen, einer der
-  beiden Fremdschlüssel also
-  [nachträglich gefüllt](#gegenseitige-referenzen-nachträglich-füllen) werden
-
-Ein Lauf erzeugt je Kette und Schritt **einen Datensatz**: Er erfüllt die
-Bedingungen des Schritts, und der Fremdschlüssel der Verknüpfung zeigt genau
-auf den Datensatz des Nachbarschritts derselben Kette. Aus `Anzahl = 5` und
-vier Schritten werden also fünf Ketten mit je vier Datensätzen.
-
-- Die Spalten, auf die die Bedingungen schauen, werden **passend gemacht**
-  wie bei den [zusätzlichen Datensätzen](#zusätzliche-datensätze-passende-elternsätze-erzeugen)
-  eines Fremdschlüssels: gesetzt, neu gezogen oder als passende Zeile einer
-  Nachschlageliste gewählt. Hat der Fremdschlüssel der Verknüpfung selbst
-  Bedingungen, gelten sie für den Datensatz, auf den er zeigt, zusätzlich
-- Die Datensätze eines Schritts stehen **am Ende** seiner Tabelle. Hängt die
-  Tabelle über den Fremdschlüssel der Verknüpfung an der des Nachbarschritts
-  (er bestimmt ihre Datensatzanzahl), ist der Datensatz stattdessen **einer
-  der Kind-Datensätze**, die dessen Datensatz ohnehin bekommt — die
-  Kardinalität im Projekt bleibt gewahrt. Braucht eine Kette mehr Kinder
-  eines Datensatzes, als die Kardinalität erlaubt, bricht der Lauf mit einer
-  Meldung ab
-- Alle **übrigen** Spalten und Fremdschlüssel der Datensätze werden wie
-  sonst erzeugt; ein **Leer-Anteil** spart die Verknüpfungen und die
-  Bedingungsspalten aus, und ein **eindeutiger** Fremdschlüssel behält die
-  Verknüpfungen der Ketten und verteilt die übrigen Datensätze um sie herum
-- Am Ende **prüft** der Lauf jede Kette: Erfüllt ein Datensatz seine
-  Bedingungen nicht oder zeigt eine Verknüpfung woandershin, bricht er ab,
-  statt Daten zu liefern, die nur angeblich passen
-- Die Datensätze zählen in der Übersicht **Generierte Dateien** und im
-  ER-Diagramm mit, das Protokoll des Laufs nennt sie je Kette und Schritt,
-  und `--scale` der Kommandozeile skaliert die Anzahl wie eine feste
-  Datensatzanzahl. Die Vorschau einer Tabelle kennt kein Projekt und damit
-  keine Ketten
-- **Nicht möglich** ist eine Verknüpfung über einen Verweis auf die eigene
-  Tabelle (Hierarchie), ein Schritt in einer Tabelle mit **führender
-  Nachschlageliste** und derselbe Fremdschlüssel für **beide** Nachbarn
-  eines Schritts — er hat nur einen Wert. Das und alles, was nicht (mehr)
-  zusammenpasst — eine Tabelle, die nicht zum Projekt gehört, eine
-  umbenannte Spalte, eine fehlende Anzahl —, zeigt der Tab am Feld und die
-  Problems-Ansicht an der Zeile der Projektdatei; eine Kette mit einem
-  solchen Problem hält den Lauf an
-
-In der Projektdatei steht eine Kette hinter den Tabellen. Tabellen und
-Spalten sind hier über ihre **Namen** genannt (`schema.name`), nicht über
-den Pfad; `link` nennt die Tabelle, die den Fremdschlüssel trägt, und seine
-Spalte:
-
-```toml
-[[chains]]
-name = "VIP mit Depot und Firmenkredit"
-records = 5
-
-[[chains.steps]]
-table = "bank.kunden"
-conditions = [
-	{ column = "segment", operator = "=", value = "VIP" },
-]
-
-[[chains.steps]]
-table = "bank.konten"
-link = { table = "bank.konten", column = "inhaber" }
-conditions = [
-	{ column = "art", operator = "=", value = "DEPOT" },
-]
-
-[[chains.steps]]
-table = "bank.kunden"
-link = { table = "bank.kunden", column = "hauptkonto" }
-conditions = [
-	{ column = "segment", operator = "=", value = "FIRMA" },
-]
-
-[[chains.steps]]
-table = "bank.konten"
-link = { table = "bank.konten", column = "inhaber" }
-conditions = [
-	{ column = "art", operator = "=", value = "KREDIT" },
-]
-```
-
-Gelesen: ein VIP-Kunde; ein Depotkonto, dessen Inhaber er ist; ein
-Firmenkunde, dessen Hauptkonto dieses Depot ist; ein Kreditkonto dieses
-Firmenkunden.
 
 ### Python-Interpreter
 
@@ -1297,14 +1346,15 @@ diese Stellen und folgt dem neuen Namen dorthin.
 
 | Was | Wo der Name verwendet wird |
 | :--- | :--- |
-| **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle, die Schritte und Verknüpfungen der Ketten eines Projekts |
-| **Spalte** | Fremdschlüssel, die auf sie zeigen, und deren Bedingungen; Verknüpfungen und Bedingungen der Ketten eines Projekts; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
+| **Tabelle** (`schema.name`) | Fremdschlüssel anderer Tabellen, Generator-Parameter vom Typ Tabelle, die Schritte und Verknüpfungen der Verknüpfungsketten |
+| **Spalte** | Fremdschlüssel, die auf sie zeigen, und deren Bedingungen; Verknüpfungen und Bedingungen der Verknüpfungsketten; in der eigenen Tabelle: Parameter vom Typ „eigene Spalte“, `{spalte}`-Platzhalter, `{column:spalte}` in Datei-, Blatt- und Tabellennamen, Zielstruktur (JSON/XML), Satzaufbau |
 | **Nachschlageliste** | Generator-Parameter vom Typ Liste (auch die eigener Generatoren), führende Nachschlageliste |
 | **Spalte einer Liste** | die Spaltenauswahl der Generatoren, die aus der Liste lesen |
 | **Generator / Dateigenerator** | `custom:<name>` als Generator einer Spalte bzw. als Dateityp einer Tabelle |
+| **Verknüpfungskette** | die Projekte, die sie auswählen |
 
 - **Im Editor umbenannt**: wird der Name einer Tabelle, einer Spalte, einer
-  Liste oder einer Listenspalte geändert und das Feld verlassen, bietet eine
+  Liste, einer Listenspalte oder einer Kette geändert und das Feld verlassen, bietet eine
   Meldung an, die Verweise nachzuziehen („… heißt jetzt …, N Stellen in M
   Dateien“). Dasselbe geschieht, wenn ein Generator in seinem Notebook einen
   neuen Namen bekommt und gespeichert wird. Die Einstellung
@@ -1312,8 +1362,8 @@ diese Stellen und folgt dem neuen Namen dorthin.
   (`prompt`, Standard), immer (`always`) oder nie (`never`) nachgezogen wird.
 - **„Umbenennen…“** (Kontextmenü der Seitenleiste, Explorer →
   Datenschmiede, Befehlspalette für den Editor im Vordergrund) benennt
-  ausdrücklich um: die Tabelle bzw. Liste selbst oder eine ihrer Spalten,
-  samt aller Verweise in einem Schritt, den ein **Rückgängig** vollständig
+  ausdrücklich um: die Tabelle, Liste oder Kette selbst oder eine Spalte der
+  Tabelle bzw. Liste, samt aller Verweise in einem Schritt, den ein **Rückgängig** vollständig
   zurücknimmt. Ein Name, den es schon gibt, wird abgelehnt.
 - **„Verwendungen anzeigen“** listet die Stellen auf; `Enter` öffnet die
   Datei im Editor, der Knopf der Zeile ihren Text an der Stelle. Namen, die
@@ -1321,7 +1371,7 @@ diese Stellen und folgt dem neuen Namen dorthin.
   getrennt als *im Code genannt* — sie werden angezeigt, aber nie geändert.
 - **„Löschen…“** in der Seitenleiste verschiebt eine Datei in den Papierkorb
   und sagt vorher, was sie noch verwendet — auch die Projekte, die eine
-  Tabelle auflisten.
+  Tabelle auflisten oder eine Kette auswählen.
 - **Dateien verschieben**: Projekte führen ihre Tabellen über den Pfad. Wird
   eine `.td`-Datei (oder ein Ordner darüber) im Explorer umbenannt oder
   verschoben, werden die Pfade in den `.tdproject`-Dateien mitgeführt; VS
@@ -1551,8 +1601,8 @@ erzeugt, und fehlt, wo es keine sind. Ebenso stehen
 Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
 `bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und
 Parameter einer Spalte stehen als `generator = "…"` plus
-`[columns.generator_params]` am Ende ihres Blocks. `.tdproject`, `.tdgen`
-und `.filegen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von
+`[columns.generator_params]` am Ende ihres Blocks. `.tdproject`, `.tdchain`,
+`.tdgen` und `.filegen` sind ebenfalls TOML, `.lkp` ist CSV — alle Formate werden von
 den Editoren in einem festen, git-diff-freundlichen Layout geschrieben.
 
 Die Einstellungen eines Dateityps stehen in einem eigenen Block

@@ -1,7 +1,7 @@
 /**
  * Renaming something others refer to by name — a table, a column, a lookup
- * list, a column of a list, a custom generator, a file generator — and
- * following the new name into every file that uses the old one.
+ * list, a column of a list, a custom generator, a file generator, a chain —
+ * and following the new name into every file that uses the old one.
  *
  * The files are changed through their models, not by searching their text:
  * each one is parsed, the references in it are renamed where refs/sites.ts
@@ -23,7 +23,9 @@ import { parseLookupText, serializeLookup } from '../lookup/csv';
 import { Table, logicalTableName } from '../table/model';
 import { parseTableText, serializeTable } from '../table/toml';
 import { parseProjectText, serializeProject } from '../project/toml';
-import { RefSymbol, chainSites, referenceSites, sameSymbol } from './sites';
+import { chainNameOf } from '../chain/model';
+import { parseChainText, serializeChain } from '../chain/toml';
+import { RefSymbol, chainSites, projectChainSites, referenceSites, sameSymbol } from './sites';
 
 /** What is renamed, and to what. */
 export type Rename =
@@ -33,7 +35,8 @@ export type Rename =
 	| { kind: 'lookup'; from: string; to: string }
 	| { kind: 'lookupColumn'; lookup: string; from: string; to: string }
 	| { kind: 'generator'; from: string; to: string }
-	| { kind: 'fileGenerator'; from: string; to: string };
+	| { kind: 'fileGenerator'; from: string; to: string }
+	| { kind: 'chain'; from: string; to: string };
 
 /** A file of the workspace as the rename sees it: where it is and what is in it. */
 export interface RefFile {
@@ -47,7 +50,9 @@ export interface RefWorkspace {
 	lookups: RefFile[];
 	generators: RefFile[];
 	fileGenerators: RefFile[];
-	/** The projects: their chains name tables and columns (see chainSites in refs/sites.ts). Absent where a caller has none to give. */
+	/** The chains: their steps name tables and columns (see chainSites in refs/sites.ts). Absent where a caller has none to give. */
+	chains?: RefFile[];
+	/** The projects: they name the chains they select (see projectChainSites in refs/sites.ts). Absent where a caller has none to give. */
 	projects?: RefFile[];
 	/** Every generator a column may use (built-in ones and the custom ones of the workspace) — they know where their parameters name things. */
 	generatorList: readonly GeneratorBase[];
@@ -91,6 +96,8 @@ export function renamedSymbol(rename: Rename): RefSymbol {
 			return { kind: 'generator', name: rename.from };
 		case 'fileGenerator':
 			return { kind: 'fileGenerator', name: rename.from };
+		case 'chain':
+			return { kind: 'chain', name: rename.from };
 	}
 }
 
@@ -189,19 +196,50 @@ export function planRename(workspace: RefWorkspace, rename: Rename, includeDefin
 		);
 	}
 
-	// The chains of the projects name tables and columns, too.
+	// The steps of the chains name tables and columns, too.
 	if (rename.kind === 'table' || rename.kind === 'column') {
-		for (const file of workspace.projects ?? []) {
+		for (const file of workspace.chains ?? []) {
 			take(
 				file,
-				rewrite(file, rename, parseProjectText, serializeProject, (project) => {
-					const sites = chainSites(project).filter((site) => sameSymbol(site.symbol, symbol));
+				rewrite(file, rename, parseChainText, serializeChain, (chain) => {
+					const sites = chainSites(chain).filter((site) => sameSymbol(site.symbol, symbol));
 					for (const site of sites) {
 						site.rename(reference);
 					}
 					return sites.length;
 				}),
 			);
+		}
+	}
+
+	// A chain is named by the projects that select it — and by itself.
+	if (rename.kind === 'chain') {
+		for (const file of workspace.projects ?? []) {
+			take(
+				file,
+				rewrite(file, rename, parseProjectText, serializeProject, (project) => {
+					const sites = projectChainSites(project).filter((site) => sameSymbol(site.symbol, symbol));
+					for (const site of sites) {
+						site.rename(reference);
+					}
+					return sites.length;
+				}),
+			);
+		}
+		if (includeDefinition) {
+			for (const file of workspace.chains ?? []) {
+				take(
+					file,
+					rewrite(file, rename, parseChainText, serializeChain, (chain) => {
+						// Also a chain that is called by its file name gets its name here.
+						if (chainNameOf(chain, file.path) !== rename.from) {
+							return 0;
+						}
+						chain.name = rename.to;
+						return 1;
+					}),
+				);
+			}
 		}
 	}
 
@@ -288,6 +326,8 @@ export interface ExistingNames {
 	lookupColumns: Record<string, string[]>;
 	generators: string[];
 	fileGenerators: string[];
+	/** Absent where a caller knows of no chains. */
+	chains?: string[];
 }
 
 /** Checks a rename before it is planned; `null` if nothing speaks against it. */
@@ -324,6 +364,8 @@ export function checkRename(rename: Rename, existing: ExistingNames): RenameProb
 			return taken(existing.generators) ? 'taken' : null;
 		case 'fileGenerator':
 			return taken(existing.fileGenerators) ? 'taken' : null;
+		case 'chain':
+			return taken(existing.chains) ? 'taken' : null;
 	}
 }
 

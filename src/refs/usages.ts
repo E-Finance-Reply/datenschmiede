@@ -1,7 +1,8 @@
 /**
  * Where something is used: the places in the workspace that name a table, a
- * column, a lookup list, a column of a list, a custom generator or a file
- * generator — for "Show Usages" and for the warning before a file is deleted.
+ * column, a lookup list, a column of a list, a custom generator, a file
+ * generator or a chain — for "Show Usages" and for the warning before a file
+ * is deleted.
  *
  * Two kinds of place are told apart:
  *
@@ -16,25 +17,25 @@
  */
 
 import { generatorsById } from '../generator/base';
-import { chainTitle } from '../project/chains';
-import { chainsOf } from '../project/model';
-import { findChainLineInfo, parseProjectText } from '../project/toml';
+import { chainNameOf } from '../chain/model';
+import { findStepLines, parseChainText } from '../chain/toml';
+import { findChainLines, parseProjectText } from '../project/toml';
 import { logicalTableName } from '../table/model';
 import { tomlString } from '../tomlUtil';
 import { findColumnLineInfo, findOutputLine, parseTableText } from '../table/toml';
 import { RefFile, RefWorkspace } from './rename';
-import { ChainSite, RefSymbol, SiteField, chainSites, referenceSites, sameSymbol } from './sites';
+import { ChainSite, RefSymbol, SiteField, chainSites, projectChainSites, referenceSites, sameSymbol } from './sites';
 
 export interface Usage {
 	/** File the usage is in. */
 	path: string;
-	/** What the file defines: the logical name of a table, or the file itself for code. */
+	/** What the file defines: the logical name of a table, the name of a chain or a project, or the file itself for code. */
 	owner: string;
 	/** Column of the table the usage belongs to; empty for the table itself and for code. */
 	column: string;
-	/** What kind of place it is: a field of refs/sites.ts, a line of code, an entry of a project, or a place in one of its chains. */
-	field: SiteField | 'mention' | 'project' | ChainSite['field'];
-	/** What tells places of one kind apart: a parameter name, the path of a structure node. */
+	/** What kind of place it is: a field of refs/sites.ts, a line of code, a table or a chain a project lists, or a place in a chain. */
+	field: SiteField | 'mention' | 'project' | 'project_chain' | ChainSite['field'];
+	/** What tells places of one kind apart: a parameter name, the path of a structure node, the number of a step. */
 	detail: string;
 	/** 0-based line of the place in the file, as close as a scan of the text gets. */
 	line: number;
@@ -98,28 +99,53 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 		}
 	}
 
-	// The chains of the projects: owner is the project, detail the chain and its step.
-	for (const file of workspace.projects ?? []) {
-		let project;
+	// The chains: owner is the chain, detail the number of its step.
+	for (const file of workspace.chains ?? []) {
+		let chain;
 		try {
-			project = parseProjectText(file.text);
+			chain = parseChainText(file.text);
 		} catch {
 			continue;
 		}
-		const chainLines = findChainLineInfo(file.text);
-		for (const site of chainSites(project)) {
+		const stepLines = findStepLines(file.text);
+		for (const site of chainSites(chain)) {
 			if (!sameSymbol(site.symbol, symbol)) {
 				continue;
 			}
-			const info = chainLines[site.chain];
 			usages.push({
 				path: file.path,
-				owner: project.name.trim() || file.path,
+				owner: chainNameOf(chain, file.path),
 				column: '',
 				field: site.field,
-				detail: `${chainTitle(chainsOf(project)[site.chain], site.chain)} · ${site.step + 1}`,
-				line: info?.stepLines[site.step] ?? info?.chainLine ?? 0,
+				detail: String(site.step + 1),
+				line: stepLines[site.step] ?? 0,
 			});
+		}
+	}
+
+	// The projects that select a chain: owner is the project.
+	if (symbol.kind === 'chain') {
+		for (const file of workspace.projects ?? []) {
+			let project;
+			try {
+				project = parseProjectText(file.text);
+			} catch {
+				continue;
+			}
+			const chainLines = findChainLines(file.text);
+			for (const site of projectChainSites(project)) {
+				if (!sameSymbol(site.symbol, symbol)) {
+					continue;
+				}
+				usages.push({
+					path: file.path,
+					owner: project.name.trim() || file.path,
+					column: '',
+					field: 'project_chain',
+					detail: '',
+					line: chainLines[site.chain] ?? 0,
+				});
+			}
 		}
 	}
 

@@ -13,10 +13,13 @@ import { FileGeneratorFile } from '../filegen/model';
 import { parseFileGeneratorText } from '../filegen/toml';
 import { Project } from '../project/model';
 import { parseProjectText } from '../project/toml';
+import { Chain, chainFileName, chainNameOf } from '../chain/model';
+import { parseChainText } from '../chain/toml';
 
 /**
  * The files of a workspace as data: path, raw text and parsed model of every
- * `.td`, `.tdgen`, `.lkp`, `.filegen` and `.tdproject` file — without VS Code.
+ * `.td`, `.tdgen`, `.lkp`, `.filegen`, `.tdchain` and `.tdproject` file —
+ * without VS Code.
  *
  * The extension host reads them through the workspace index and adds the URI
  * (see the `repository.ts` of each folder); the command line reads them from
@@ -70,6 +73,14 @@ export interface ProjectItem extends WorkspaceItem {
 	project: Project | null;
 }
 
+/** A `.tdchain` file. */
+export interface ChainItem extends WorkspaceItem {
+	/** The parsed chain, or `null` if the file is not valid TOML (or could not be read). */
+	chain: Chain | null;
+	/** Referenceable name: the chain's own, otherwise the file name without its extension (see chainNameOf). */
+	name: string;
+}
+
 /** Every file of a workspace, each kind in path order. */
 export interface WorkspaceItems {
 	tables: TableItem[];
@@ -77,14 +88,15 @@ export interface WorkspaceItems {
 	lookups: LookupItem[];
 	projects: ProjectItem[];
 	fileGenerators: FileGeneratorItem[];
+	chains: ChainItem[];
 }
 
 /** File kind by extension. */
-export type WorkspaceFileKind = 'td' | 'tdgen' | 'lkp' | 'tdproject' | 'filegen';
+export type WorkspaceFileKind = 'td' | 'tdgen' | 'lkp' | 'tdproject' | 'filegen' | 'tdchain';
 
 /** Maps a path to its file kind, or `null` for a file that is none of this extension's. */
 export function fileKindOf(path: string): WorkspaceFileKind | null {
-	const match = /\.(td|tdgen|lkp|tdproject|filegen)$/.exec(path);
+	const match = /\.(td|tdgen|lkp|tdproject|filegen|tdchain)$/.exec(path);
 	return match ? (match[1] as WorkspaceFileKind) : null;
 }
 
@@ -157,6 +169,20 @@ export function readProjectItem(relativePath: string, text: string | null): Proj
 		return { relativePath, text, project: parseProjectText(text), error: null };
 	} catch (err) {
 		return { relativePath, text, project: null, error: asParseError(err) };
+	}
+}
+
+/** Reads a `.tdchain` file from its raw text — see {@link readTableItem}. */
+export function readChainItem(relativePath: string, text: string | null): ChainItem {
+	const fallbackName = chainFileName(relativePath);
+	if (text === null) {
+		return { relativePath, text: '', chain: null, error: null, name: fallbackName };
+	}
+	try {
+		const chain = parseChainText(text);
+		return { relativePath, text, chain, error: null, name: chainNameOf(chain, relativePath) };
+	} catch (err) {
+		return { relativePath, text, chain: null, error: asParseError(err), name: fallbackName };
 	}
 }
 
@@ -274,7 +300,7 @@ export function toFileGeneratorOptions(entries: FileGeneratorItem[]): FileGenera
 
 /** Sorts raw files into a {@link WorkspaceItems}, each kind in path order. */
 export function buildWorkspaceItems(files: { relativePath: string; text: string | null }[]): WorkspaceItems {
-	const items: WorkspaceItems = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [] };
+	const items: WorkspaceItems = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [], chains: [] };
 	for (const { relativePath, text } of sortByPath([...files])) {
 		switch (fileKindOf(relativePath)) {
 			case 'td':
@@ -291,6 +317,9 @@ export function buildWorkspaceItems(files: { relativePath: string; text: string 
 				break;
 			case 'filegen':
 				items.fileGenerators.push(readFileGeneratorItem(relativePath, text));
+				break;
+			case 'tdchain':
+				items.chains.push(readChainItem(relativePath, text));
 				break;
 		}
 	}

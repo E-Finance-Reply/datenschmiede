@@ -7,7 +7,7 @@
  */
 
 import { parseDateTimeText } from '../dateText';
-import { FkCondition } from '../table/model';
+import { ChainStep } from '../chain/model';
 
 /** One of the tables belonging to this project (selected on the tables tab of the project editor). */
 export interface ProjectTable {
@@ -26,50 +26,33 @@ export interface ProjectTable {
 }
 
 /**
- * The foreign key that joins a step of a chain to the step before it. It
- * belongs to one of the two tables and points at the other — which of them
- * carries it decides the direction: the record of the carrying table points at
- * the record of the other step.
+ * One of the chains of linked records this project has a run create (selected
+ * on the chains tab of the project editor). The chain itself — its steps,
+ * what joins them and what their records have to meet — is a file of its own
+ * (see Chain in chain/model.ts); the project names it and says how often it is
+ * created, as it does for its tables.
  */
-export interface ChainLink {
-	/** Logical identity (`schema.name`) of the table that carries the foreign key column. */
-	table: string;
-	/** Name of the foreign key column in that table. */
-	column: string;
-}
-
-/**
- * One step of a chain: a record of `table` that meets `conditions`, joined to
- * the record of the step before by `link`.
- */
-export interface ChainStep {
-	/** Logical identity (`schema.name`) of the table the step's record belongs to. */
-	table: string;
-	/** How the step is joined to the one before; absent on the first step. */
-	link?: ChainLink;
-	/** What the step's record has to meet — written and read like the conditions of a foreign key (see FkCondition). */
-	conditions: FkCondition[];
-}
-
-/**
- * A chain of linked records: "an account that is private → a transfer above
- * 10,000 → an account abroad → a transfer that is still open". A run creates
- * `records` such chains ON TOP of what the tables get anyway — one record per
- * step, each meeting the conditions of its step and joined to exactly the
- * records of the steps next to it (see buildChainGroups in project/chains.ts
- * and Runner.link_records in python/generate.py).
- */
-export interface Chain {
-	/** What the chain is called in the editor and in the messages of a run; may be empty. */
+export interface ProjectChain {
+	/**
+	 * Name of the chain (see chainNameOf in chain/model.ts). Unlike its tables,
+	 * a project refers to a chain by NAME: the file may move, a rename of the
+	 * chain is followed (see refs/rename.ts).
+	 */
 	name: string;
-	/** How many such chains a run creates, as typed — kept as a string like `ProjectTable.records`, so that validation can report what is no number. */
+	/**
+	 * How many such chains a run creates ON TOP of what the tables get anyway,
+	 * as typed — kept as a string like `ProjectTable.records`, so that
+	 * validation can report what is no number.
+	 */
 	records: string;
-	steps: ChainStep[];
-}
-
-/** A blank chain (used by the project editor's "add chain"). */
-export function createChain(name = ''): Chain {
-	return { name, records: '1', steps: [] };
+	/**
+	 * The steps of a chain that is still written INTO the project — the form
+	 * chains had before they became files of their own. Only read so that
+	 * nothing is lost and the project editor can move the chain into a file
+	 * (see moveInlineChains in project/editorProvider.ts); a run does not
+	 * create a chain that is still here.
+	 */
+	steps?: ChainStep[];
 }
 
 /** The Python interpreter linked to this project (used by the generator run). */
@@ -118,15 +101,15 @@ export interface Project {
 	referenceDate: string;
 	tables: ProjectTable[];
 	/**
-	 * Chains of linked records a run creates on top (see Chain). Absent in a
-	 * project that has none — and in one handed over by a form that predates
-	 * them, hence optional; read it with chainsOf.
+	 * The chains of linked records a run creates on top (see ProjectChain).
+	 * Absent in a project that has none — and in one handed over by a form that
+	 * predates them, hence optional; read it with chainsOf.
 	 */
-	chains?: Chain[];
+	chains?: ProjectChain[];
 }
 
 /** The chains of a project, an empty list where it has none. */
-export function chainsOf(project: Pick<Project, 'chains'>): Chain[] {
+export function chainsOf(project: Pick<Project, 'chains'>): ProjectChain[] {
 	return Array.isArray(project.chains) ? project.chains : [];
 }
 

@@ -32,7 +32,8 @@
 		"workspaceContains:**/*.td",
 		"workspaceContains:**/*.lkp",
 		"workspaceContains:**/*.tdgen",
-		"workspaceContains:**/*.filegen"
+		"workspaceContains:**/*.filegen",
+		"workspaceContains:**/*.tdchain"
 	],
 	"main": "./dist/extension.js",
 	"bin": {
@@ -60,6 +61,10 @@
 				"files.autoGuessEncoding": false
 			},
 			"[filegen]": {
+				"files.encoding": "utf8",
+				"files.autoGuessEncoding": false
+			},
+			"[tdchain]": {
 				"files.encoding": "utf8",
 				"files.autoGuessEncoding": false
 			}
@@ -139,6 +144,21 @@
 					"light": "./icons/filegen-light.svg",
 					"dark": "./icons/filegen-dark.svg"
 				}
+			},
+			{
+				"id": "tdchain",
+				"aliases": [
+					"%language.tdchain.alias%",
+					"tdchain"
+				],
+				"extensions": [
+					".tdchain"
+				],
+				"configuration": "./language-configuration/toml.json",
+				"icon": {
+					"light": "./icons/tdchain-light.svg",
+					"dark": "./icons/tdchain-dark.svg"
+				}
 			}
 		],
 		"grammars": [
@@ -155,6 +175,11 @@
 				"language": "tdproject",
 				"scopeName": "source.datenschmiede.tdproject",
 				"path": "./syntaxes/tdproject.tmLanguage.json"
+			},
+			{
+				"language": "tdchain",
+				"scopeName": "source.datenschmiede.tdchain",
+				"path": "./syntaxes/tdchain.tmLanguage.json"
 			},
 			{
 				"language": "tdgen",
@@ -208,6 +233,16 @@
 					}
 				],
 				"priority": "default"
+			},
+			{
+				"viewType": "datenschmiede.chainEditor",
+				"displayName": "%editor.chain.displayName%",
+				"selector": [
+					{
+						"filenamePattern": "*.tdchain"
+					}
+				],
+				"priority": "default"
 			}
 		],
 		"notebooks": [
@@ -252,6 +287,11 @@
 					"icon": "./icons/schema-dark.svg"
 				},
 				{
+					"id": "datenschmiede.chainsView",
+					"name": "%view.chains.name%",
+					"icon": "./icons/tdchain-dark.svg"
+				},
+				{
 					"id": "datenschmiede.lookupsView",
 					"name": "%view.lookups.name%",
 					"icon": "./icons/lookup-dark.svg"
@@ -279,6 +319,12 @@
 			{
 				"command": "datenschmiede.newLookup",
 				"title": "%command.newLookup.title%",
+				"category": "Datenschmiede",
+				"icon": "$(add)"
+			},
+			{
+				"command": "datenschmiede.newChain",
+				"title": "%command.newChain.title%",
 				"category": "Datenschmiede",
 				"icon": "$(add)"
 			},
@@ -452,6 +498,10 @@
 					"group": "navigation@5"
 				},
 				{
+					"command": "datenschmiede.newChain",
+					"group": "navigation@6"
+				},
+				{
 					"command": "datenschmiede.importLookupCsv",
 					"when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(csv|tsv|txt)$/",
 					"group": "2_import@2"
@@ -462,12 +512,12 @@
 				},
 				{
 					"command": "datenschmiede.findUsages",
-					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen)$/",
+					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen|tdchain)$/",
 					"group": "3_refs@1"
 				},
 				{
 					"command": "datenschmiede.renameSymbol",
-					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen)$/",
+					"when": "resourceExtname =~ /^\\.(td|lkp|tdgen|filegen|tdchain)$/",
 					"group": "3_refs@2"
 				}
 			],
@@ -498,6 +548,9 @@
 				},
 				{
 					"command": "datenschmiede.newFileGenerator"
+				},
+				{
+					"command": "datenschmiede.newChain"
 				},
 				{
 					"command": "datenschmiede.selectPythonInterpreter",
@@ -570,6 +623,11 @@
 					"group": "navigation@1"
 				},
 				{
+					"command": "datenschmiede.newChain",
+					"when": "view == datenschmiede.chainsView",
+					"group": "navigation@1"
+				},
+				{
 					"command": "datenschmiede.newGenerator",
 					"when": "view == datenschmiede.generatorsView",
 					"group": "navigation@1"
@@ -618,32 +676,32 @@
 				},
 				{
 					"command": "datenschmiede.openAsText",
-					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator)(\\.invalid)?$/",
+					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator|chain)(\\.invalid)?$/",
 					"group": "9_reveal@1"
 				},
 				{
 					"command": "datenschmiede.revealInExplorer",
-					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator)(\\.invalid)?$/",
+					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator|chain)(\\.invalid)?$/",
 					"group": "9_reveal@2"
 				},
 				{
 					"command": "datenschmiede.findUsages",
-					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator|chain)$/",
 					"group": "inline@2"
 				},
 				{
 					"command": "datenschmiede.findUsages",
-					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator|chain)$/",
 					"group": "3_refs@1"
 				},
 				{
 					"command": "datenschmiede.renameSymbol",
-					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator)$/",
+					"when": "viewItem =~ /^datenschmiede\\.(table|lookup|generator|fileGenerator|chain)$/",
 					"group": "7_modification@1"
 				},
 				{
 					"command": "datenschmiede.deleteFile",
-					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator)(\\.invalid)?$/",
+					"when": "viewItem =~ /^datenschmiede\\.(project|table|lookup|generator|fileGenerator|chain)(\\.invalid)?$/",
 					"group": "7_modification@2"
 				}
 			]
@@ -657,6 +715,10 @@
 				"view": "datenschmiede.schemaView",
 				"contents": "%viewsWelcome.schema%",
 				"when": "!datenschmiede.schemaFiltered"
+			},
+			{
+				"view": "datenschmiede.chainsView",
+				"contents": "%viewsWelcome.chains%"
 			},
 			{
 				"view": "datenschmiede.lookupsView",

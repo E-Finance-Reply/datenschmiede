@@ -39,7 +39,7 @@ export async function validateCommand(args: ParsedArgs, context: CommandContext)
 	}
 
 	const items = await readWorkspace(root);
-	const files: WorkspaceItem[] = [...items.tables, ...items.generators, ...items.fileGenerators, ...items.lookups, ...items.projects];
+	const files: WorkspaceItem[] = [...items.tables, ...items.generators, ...items.fileGenerators, ...items.lookups, ...items.chains, ...items.projects];
 	if (files.length === 0) {
 		// A folder without a single file is a wrong folder rather than a clean one.
 		err(text(strings.validateNothing, root));

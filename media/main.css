@@ -2430,6 +2430,21 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	fill: var(--vscode-descriptionForeground);
 }
 
+/* What a row says in place of the type: the conditions of a chain's step. */
+.er-col-type.er-col-note {
+	font-weight: 600;
+	fill: var(--vscode-textLink-foreground);
+}
+
+/* A box without a file behind it (a step whose table is not there). */
+.er-table.er-table-missing {
+	cursor: default;
+}
+
+.er-table.er-table-missing .er-box {
+	stroke-dasharray: 4 3;
+}
+
 .er-col-hidden {
 	opacity: 0.55;
 }
@@ -2753,7 +2768,8 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	cursor: default;
 }
 
-/* ---------- Project editor: "Chains" tab (see renderChainsTab in project.js) ---------- */
+/* ---------- Chains: the form of the chain editor (see renderChainTab in chain.js)
+   and the "Chains" tab of the project editor (see renderChainsTab in project.js) ---------- */
 
 .chains-section {
 	display: flex;
@@ -2778,43 +2794,121 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	display: flex;
 }
 
-/* A chain: name and count side by side, its steps below. */
+/* The steps of a chain, in the chain editor. */
 .chain-card {
 	gap: 14px;
 }
 
-.chain-head {
-	display: flex;
-	align-items: flex-end;
-	gap: 12px;
-}
-
-.chain-head .field {
-	min-width: 0;
-}
-
-.chain-head .chain-name {
-	flex: 1 1 auto;
-}
-
-.chain-head .chain-count {
-	flex: 0 0 110px;
-	width: 110px;
-}
-
-.chain-head .chain-count .text-input {
-	min-width: 0;
-}
-
-/* The remove buttons of the tab are always there to see (the icon-button
-   base only shows them on the hover of a grid row). */
+/* The buttons of the form and of the list are always there to see (the
+   icon-button base only shows them on the hover of a grid row). */
 .chains-section .icon-button {
 	flex: none;
 	opacity: 1;
 }
 
-.chain-head .icon-button {
-	margin-bottom: 3px;
+/* The chains of the workspace, in the project editor: one row per chain. */
+.chain-picker {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-md);
+}
+
+.chain-pick {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 12px;
+}
+
+.chain-pick + .chain-pick {
+	border-top: 1px solid var(--card-border);
+}
+
+.chain-pick-main {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 28px;
+}
+
+.chain-pick-main .tree-checkbox {
+	flex: none;
+	margin: 0;
+}
+
+.chain-pick-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 10px;
+	row-gap: 2px;
+	cursor: pointer;
+}
+
+/* The name has a line of its own; the steps and the path of the file follow
+   below it, the path on a line of its own where the two do not fit. */
+.chain-pick-name {
+	flex: 0 0 100%;
+	font-weight: 600;
+}
+
+.chain-pick:not(.chain-pick-selected) .chain-pick-name {
+	font-weight: 400;
+}
+
+.chain-pick-steps,
+.chain-pick-path {
+	font-size: 0.9em;
+	color: var(--vscode-descriptionForeground);
+	overflow-wrap: anywhere;
+}
+
+.chain-pick-path {
+	opacity: 0.85;
+}
+
+.chain-pick-count {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.chain-pick-count .text-input {
+	width: 84px;
+	min-width: 0;
+}
+
+.chain-pick-times {
+	color: var(--vscode-descriptionForeground);
+}
+
+.chain-pick .chain-problems {
+	padding-left: 26px;
+}
+
+/* Chains that are still written into the project (see moveInlineChains in
+   project/editorProvider.ts). */
+.chains-notice {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 8px 12px;
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-md);
+}
+
+.chains-notice .codicon-info {
+	flex: none;
+	color: var(--vscode-editorInfo-foreground, var(--vscode-descriptionForeground));
+}
+
+.chains-notice span {
+	flex: 1 1 240px;
 }
 
 .chain-steps {
@@ -2909,7 +3003,7 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 }
 
 /* What the extension host found wrong with a chain or one of its steps (see
-   applyChainProblems in project.js). */
+   applyProblems in chain.js and applyChainProblems in project.js). */
 .chain-problems {
 	display: flex;
 	flex-direction: column;

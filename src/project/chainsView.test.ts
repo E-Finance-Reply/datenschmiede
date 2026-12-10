@@ -1,101 +1,71 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildChainProblems, buildChainTableOptions } from './chainsView';
-import { Chain, createEmptyProject } from './model';
-import { Column, Table, createEmptyTable } from '../table/model';
-import type { ChainTableSource } from './chains';
+import { buildProjectChainOptions, buildProjectChainProblems } from './chainsView';
+import { ChainSource } from './chains';
+import { ProjectChain, createEmptyProject } from './model';
+import { ALL, CARD_RING, LOOP, chain, step } from '../chain/testing';
 
-// What the chains tab of the project editor is handed: the tables a step can name, and the problems of the chains.
+// What the chains tab of the project editor is handed: the chains to choose from, and the problems of the selected ones.
 
-function column(name: string, marks: Partial<Column> = {}): Column {
-	return { name, type: 'string', pk: false, fk: false, fkTable: '', fkColumn: '', description: '', hidden: false, unique: false, nullPercent: '', ...marks };
+const LOOP_FILE: ChainSource = { relativePath: 'chains/loop.tdchain', name: 'Money loop', chain: { ...LOOP, description: ' Follows the money. ' } };
+const RING_FILE: ChainSource = { relativePath: 'chains/ring.tdchain', name: 'Card ring', chain: CARD_RING };
+
+function project(chains: ProjectChain[], paths = ALL.map((entry) => entry.relativePath)) {
+	return { ...createEmptyProject('Bank'), tables: paths.map((path) => ({ path, records: '10' })), chains };
 }
 
-function source(relativePath: string, name: string, columns: Column[], marks: Partial<Table> = {}): ChainTableSource {
-	const table: Table = { ...createEmptyTable(name), schema: 'shop', columns, ...marks };
-	return { relativePath, table, label: `shop.${name}` };
-}
-
-const CUSTOMERS = source('customers.td', 'customers', [column('id', { pk: true }), column('status')]);
-const ORDERS = source('orders.td', 'orders', [
-	column('id', { pk: true }),
-	column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id' }),
-	column('parent', { fk: true, fkTable: 'shop.orders', fkColumn: 'id' }),
-	column('unfinished', { fk: true, fkTable: '', fkColumn: '' }),
-	column('  '),
-]);
-const REGIONS = source('regions.td', 'regions', [column('code')], { drivingLookup: ' regions ' });
-
-function project(paths: string[], chains: Chain[] = []) {
-	return { ...createEmptyProject('Shop'), tables: paths.map((path) => ({ path, records: '10' })), chains };
-}
-
-test('a step can name the tables the project lists, each with its columns and foreign keys', () => {
-	const options = buildChainTableOptions(project(['orders.td', 'customers.td', 'regions.td']), [ORDERS, CUSTOMERS, REGIONS]);
-	assert.deepEqual(options, [
-		{ label: 'shop.customers', columns: ['id', 'status'], foreignKeys: [] },
-		{
-			label: 'shop.orders',
-			columns: ['id', 'customer', 'parent', 'unfinished'],
-			// A foreign key without a table joins nothing; one to the table itself is listed, and never offered between two steps.
-			foreignKeys: [
-				{ column: 'customer', table: 'shop.customers', targetColumn: 'id' },
-				{ column: 'parent', table: 'shop.orders', targetColumn: 'id' },
-			],
-		},
-		{ label: 'shop.regions', columns: ['code'], foreignKeys: [], drivingLookup: 'regions' },
+test('the chains of the workspace are offered by name, each with the tables of its steps', () => {
+	const unfinished: ChainSource = { relativePath: 'new.tdchain', name: 'new', chain: chain('', [step(''), step(' bank.cards ')]) };
+	assert.deepEqual(buildProjectChainOptions([LOOP_FILE, unfinished, RING_FILE]), [
+		{ name: 'Card ring', path: 'chains/ring.tdchain', steps: ['bank.customers', 'bank.cards', 'bank.customers', 'bank.cards'], description: '' },
+		{ name: 'Money loop', path: 'chains/loop.tdchain', steps: ['bank.accounts', 'bank.transfers', 'bank.accounts'], description: 'Follows the money.' },
+		{ name: 'new', path: 'new.tdchain', steps: ['', 'bank.cards'], description: '' },
 	]);
 });
 
-test('a table the project does not list is not offered, nor a file that cannot be read', () => {
-	const unreadable: ChainTableSource = { relativePath: 'broken.td', label: 'broken.td', table: null };
-	const options = buildChainTableOptions(project(['customers.td', 'broken.td']), [ORDERS, CUSTOMERS, unreadable]);
-	assert.deepEqual(options.map((option) => option.label), ['shop.customers']);
-});
-
-test('of two files with the same logical name the first counts — offered only if that one is listed', () => {
-	const second = { ...CUSTOMERS, relativePath: 'copy/customers.td' };
-	assert.deepEqual(buildChainTableOptions(project(['copy/customers.td']), [CUSTOMERS, second]), []);
-	assert.deepEqual(buildChainTableOptions(project(['customers.td']), [CUSTOMERS, second]).map((option) => option.label), ['shop.customers']);
-});
-
-test('the problems of the chains arrive placed and worded like in the Problems view', () => {
-	const chains: Chain[] = [
-		{ name: '', records: '5', steps: [{ table: 'shop.customers', conditions: [] }] },
-		{
-			name: 'Orders of the active',
-			records: 'many',
-			steps: [
-				{ table: 'shop.customers', conditions: [{ column: 'state', operator: '=', value: 'active' }, { column: 'status', operator: '<', value: '' }] },
-				{ table: 'shop.orders', conditions: [] },
-				{ table: '', conditions: [] },
-			],
-		},
-	];
-	const problems = buildChainProblems(project(['customers.td', 'orders.td'], chains), [CUSTOMERS, ORDERS]);
+test('a file that cannot be read is not offered, and of two files with the same name only the first', () => {
+	const unreadable: ChainSource = { relativePath: 'broken.tdchain', name: 'broken', chain: null };
+	const copy: ChainSource = { ...LOOP_FILE, relativePath: 'copy/loop.tdchain' };
 	assert.deepEqual(
-		problems.map(({ message: _message, ...place }) => place),
-		[
-			{ chain: 1, kind: 'chain-records-invalid' },
-			{ chain: 1, step: 0, condition: 0, kind: 'chain-condition-column-not-found' },
-			{ chain: 1, step: 0, condition: 1, kind: 'chain-condition-value-missing' },
-			{ chain: 1, step: 1, kind: 'chain-link-missing' },
-			{ chain: 1, step: 2, kind: 'chain-table-missing' },
-		],
+		buildProjectChainOptions([unreadable, LOOP_FILE, copy]).map((option) => option.path),
+		['chains/loop.tdchain'],
 	);
-	assert.equal(problems[0].message, 'Chain "Orders of the active": "many" is not a number of chains — use a whole number from 1 on.');
-	assert.equal(problems[3].message, 'Chain "Orders of the active", step 2: choose the foreign key that joins this step to the one before.');
-	// The first chain is sound: nothing is said about it.
-	assert.ok(problems.every((problem) => problem.chain === 1));
 });
 
-test('a chain without a name is called by its number', () => {
-	const chains: Chain[] = [{ name: ' ', records: '', steps: [{ table: 'shop.customers', conditions: [] }] }];
-	const problems = buildChainProblems(project(['customers.td'], chains), [CUSTOMERS]);
-	assert.deepEqual(problems, [{ chain: 0, kind: 'chain-records-missing', message: 'Chain "#1" has no number of chains to create.' }]);
+test('the problems of the selected chains arrive placed and worded like in the Problems view', () => {
+	const broken: ChainSource = { relativePath: 'chains/broken.tdchain', name: 'Broken', chain: chain('Broken', [step('bank.accounts'), step('bank.transfers')]) };
+	const selected = project(
+		[
+			{ name: 'Money loop', records: '5' },
+			{ name: 'Card ring', records: 'many' },
+			{ name: 'Gone', records: '1' },
+			{ name: 'Broken', records: '1' },
+			{ name: ' ', records: '' },
+		],
+		['accounts.td', 'transfers.td', 'customers.td'],
+	);
+	const problems = buildProjectChainProblems(selected, [LOOP_FILE, RING_FILE, broken], ALL);
+	assert.deepEqual(problems, [
+		{ chain: 1, kind: 'chain-records-invalid', message: 'Chain "Card ring": "many" is not a number of chains — use a whole number from 1 on.' },
+		{
+			chain: 1,
+			kind: 'chain-table-not-in-project',
+			message: 'Chain "Card ring", step 2: table "bank.cards" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
+		},
+		{ chain: 2, kind: 'chain-not-found', message: 'Chain "Gone" was not found. It may have been deleted or renamed.' },
+		{ chain: 3, kind: 'chain-invalid', message: 'Chain "Broken" cannot be created: its definition has problems (see chains/broken.tdchain).' },
+		{ chain: 4, kind: 'chain-records-missing', message: 'Chain "#5" has no number of chains to create.' },
+		{ chain: 4, kind: 'chain-name-missing', message: 'Chain #5 of this project has no name, so it is not known which chain is meant.' },
+	]);
+});
+
+test('a chain that is still written into the project is said to have to move', () => {
+	const problems = buildProjectChainProblems(project([{ name: 'Old', records: '2', steps: [step('bank.accounts')] }]), [], ALL);
+	assert.deepEqual(problems.map((problem) => problem.kind), ['chain-inline']);
+	assert.match(problems[0].message, /^Chain "Old" is still written into the project\./);
 });
 
 test('a project without chains has no problems with them', () => {
-	assert.deepEqual(buildChainProblems(project(['customers.td']), [CUSTOMERS]), []);
-	assert.deepEqual(buildChainProblems(createEmptyProject('Shop'), []), []);
+	assert.deepEqual(buildProjectChainProblems(project([]), [LOOP_FILE], ALL), []);
+	assert.deepEqual(buildProjectChainProblems(createEmptyProject('Bank'), [], []), []);
 });

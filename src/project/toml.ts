@@ -1,5 +1,5 @@
-import { Chain, ChainStep, Project, ProjectTable, PythonLink, chainsOf, createEmptyProject } from './model';
-import { fkConditionLine, toFkConditions } from '../table/toml';
+import { Project, ProjectChain, ProjectTable, PythonLink, chainsOf, createEmptyProject } from './model';
+import { chainStepLines, toChainSteps } from '../chain/toml';
 import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .tdproject file into our project model. */
@@ -21,9 +21,9 @@ export function parseProjectText(text: string): Project {
 		}
 	}
 
-	// Every `[[chains]]` block is kept, an empty one included: the Problems view
-	// finds a chain's lines by its position in the text (see findChainLineInfo).
-	const chains = Array.isArray(data.chains) ? data.chains.map(toChain) : [];
+	// Every `[[chains]]` block is kept, one without a name included: the Problems
+	// view finds a chain's line by its position in the text (see findChainLines).
+	const chains = Array.isArray(data.chains) ? data.chains.map(toProjectChain) : [];
 
 	return {
 		name: toStr(data.name),
@@ -38,25 +38,19 @@ export function parseProjectText(text: string): Project {
 	};
 }
 
-/** Reads one `[[chains]]` block with its `[[chains.steps]]`. */
-function toChain(raw: unknown): Chain {
+/**
+ * Reads one `[[chains]]` block: the name of the chain and how often a run
+ * creates it. A block that still carries `[[chains.steps]]` is a chain from
+ * before chains were files of their own — its steps are kept (see
+ * ProjectChain.steps).
+ */
+function toProjectChain(raw: unknown): ProjectChain {
 	const c = subTable(raw);
-	const steps = Array.isArray(c.steps) ? c.steps : [];
 	return {
-		name: toStr(c.name),
+		name: toStr(c.name).trim(),
 		// A number as the editor writes it, or whatever was typed (see ProjectTable.records).
 		records: toScalarText(c.records),
-		steps: steps.map((rawStep): ChainStep => {
-			const s = subTable(rawStep);
-			const link = subTable(s.link);
-			const linkTable = toStr(link.table).trim();
-			const linkColumn = toStr(link.column).trim();
-			return {
-				table: toStr(s.table).trim(),
-				...(linkTable || linkColumn ? { link: { table: linkTable, column: linkColumn } } : {}),
-				conditions: toFkConditions(s.conditions),
-			};
-		}),
+		...(Array.isArray(c.steps) ? { steps: toChainSteps(c.steps) } : {}),
 	};
 }
 
@@ -144,25 +138,15 @@ export function findTableLineInfo(text: string): Map<string, ProjectTableLineInf
 	return result;
 }
 
-/** Line positions of one `[[chains]]` block in the raw text, used for diagnostics. */
-export interface ChainLineInfo {
-	/** 0-based line of the block's `[[chains]]` marker. */
-	chainLine: number;
-	/** 0-based line of each of its `[[chains.steps]]` markers, in order. */
-	stepLines: number[];
-}
-
 /**
- * The line positions of every `[[chains]]` block, in text order — which is the
+ * 0-based line of every `[[chains]]` marker, in text order — which is the
  * order of `Project.chains`, since parseProjectText keeps every block.
  */
-export function findChainLineInfo(text: string): ChainLineInfo[] {
-	const result: ChainLineInfo[] = [];
+export function findChainLines(text: string): number[] {
+	const result: number[] = [];
 	text.split('\n').forEach((line, index) => {
 		if (/^\s*\[\[chains\]\]/.test(line)) {
-			result.push({ chainLine: index, stepLines: [] });
-		} else if (/^\s*\[\[chains\.steps\]\]/.test(line) && result.length > 0) {
-			result[result.length - 1].stepLines.push(index);
+			result.push(index);
 		}
 	});
 	return result;
@@ -252,9 +236,8 @@ export function serializeProject(project: Project): string {
 		}
 	}
 
-	// Chains of linked records (see Chain): one block per chain, one per step —
-	// a step's table first, then what joins it to the step before, then what its
-	// record has to meet. The conditions are written like those of a foreign key.
+	// The chains of linked records a run creates on top (see ProjectChain): the
+	// name of the chain and how often — the chain itself is a file of its own.
 	for (const chain of chainsOf(project)) {
 		lines.push('');
 		lines.push('[[chains]]');
@@ -263,21 +246,10 @@ export function serializeProject(project: Project): string {
 		if (records) {
 			lines.push(`records = ${tomlInteger(records) ?? tomlString(records)}`);
 		}
-		for (const step of chain.steps ?? []) {
-			lines.push('');
-			lines.push('[[chains.steps]]');
-			lines.push(`table = ${tomlString(step.table ?? '')}`);
-			const linkTable = (step.link?.table ?? '').trim();
-			const linkColumn = (step.link?.column ?? '').trim();
-			if (linkTable || linkColumn) {
-				lines.push(`link = { table = ${JSON.stringify(linkTable)}, column = ${JSON.stringify(linkColumn)} }`);
-			}
-			const conditions = Array.isArray(step.conditions) ? step.conditions : [];
-			if (conditions.length > 0) {
-				lines.push('conditions = [');
-				lines.push(...conditions.map(fkConditionLine));
-				lines.push(']');
-			}
+		if (Array.isArray(chain.steps)) {
+			// A chain that is still written into the project keeps its steps
+			// until it is moved into a file (see ProjectChain.steps).
+			lines.push(...chainStepLines(chain.steps, '[[chains.steps]]'));
 		}
 	}
 

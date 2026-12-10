@@ -1,7 +1,7 @@
-import { ChainGroup, buildChainGroups, chainTitle, validateChains } from './chains';
+import { ChainGroup, ChainSource, buildChainGroups, chainTitle, validateProjectChains } from './chains';
 import { Project, chainsOf, parseReferenceDate, parseSeed } from './model';
 import { validateProjectSettings, validateRequiredTables } from './validation';
-import { formatChainIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
+import { formatProjectIssueMessage, formatTableIssueMessage, projectChainIssueRunMessages } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import {
@@ -71,7 +71,7 @@ export interface PlanColumn {
  * Records a table gets on top of its own count: `count` records that meet
  * `conditions`, appended to the others. Either a foreign key of another table
  * asks for them (see Column.fkAdditionalRecords), or they are one step of a
- * chain of linked records (see Chain in project/model.ts) — then the group
+ * chain of linked records (see Chain in chain/model.ts) — then the group
  * also says which of its foreign keys point at the records of which other
  * group.
  */
@@ -263,6 +263,8 @@ export interface PlanSources {
 	generators: GeneratorBase[];
 	lookups: PlanLookupSource[];
 	fileGenerators: PlanFileGeneratorSource[];
+	/** The chain files (see ChainItem) — what the chains a project selects are read from. */
+	chains: ChainSource[];
 }
 
 /** Builds a table's output configuration in plan format (counterpart to Table.output). */
@@ -571,7 +573,7 @@ export function attachChainGroups(tables: PlanTable[], groups: ChainGroup[]): vo
  * @param projectDir Folder of the project file — the anchor of a relative output folder.
  */
 export function buildPlan(projectDir: string, project: Project, sources: PlanSources): { plan: Plan } | { errors: string[] } {
-	const { tables: entries, generators, lookups: lookupEntries, fileGenerators: fileGeneratorEntries } = sources;
+	const { tables: entries, generators, lookups: lookupEntries, fileGenerators: fileGeneratorEntries, chains: chainEntries } = sources;
 	// A seed or reference date that cannot be used stops the run with the
 	// message the Problems view shows for it — silently generating with another
 	// one would defeat what they are for.
@@ -655,8 +657,10 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 	// A chain that cannot be created stops the run with the message the
 	// Problems view shows for it — leaving it out would look like success.
 	const chains = chainsOf(project);
-	errors.push(...validateChains(project, labelled).map((issue) => formatChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain))));
-	attachChainGroups(tables, buildChainGroups(project, labelled));
+	for (const issue of validateProjectChains(project, chainEntries, labelled)) {
+		errors.push(...projectChainIssueRunMessages(issue, chainTitle(chains[issue.chain], issue.chain)));
+	}
+	attachChainGroups(tables, buildChainGroups(project, chainEntries, labelled));
 
 	if (errors.length > 0) {
 		return { errors };

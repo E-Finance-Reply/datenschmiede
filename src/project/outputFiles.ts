@@ -1,4 +1,4 @@
-import { buildChainGroups } from './chains';
+import { ChainSource, buildChainGroups } from './chains';
 import { Project } from './model';
 import type { RunResult } from './runResults';
 import { parseCardinality, parseCount } from '../table/cardinality';
@@ -87,6 +87,7 @@ export function buildOutputFiles(
 	lookups: LookupItem[] = [],
 	lastRun?: RunResult | null,
 	fileGenerators: FileGeneratorOption[] = [],
+	chains: ChainSource[] = [],
 ): OutputFileRow[] {
 	// Row count per referenceable list name — a leading lookup list decides the
 	// record count of the table it leads (see Table.drivingLookup).
@@ -139,7 +140,7 @@ export function buildOutputFiles(
 	// The chains of linked records add one record per step to the step's table
 	// (see buildChainGroups) — unless the step takes one of the records its
 	// parent gets anyway: that adds none, but makes sure the parent has it.
-	const chainGroups = buildChainGroups(project, entries);
+	const chainGroups = buildChainGroups(project, chains, entries);
 	const claimedByLabel = new Map<string, number>();
 	for (const group of chainGroups) {
 		const sums = group.claim === null ? additionalByLabel : claimedByLabel;

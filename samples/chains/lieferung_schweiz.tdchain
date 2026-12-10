@@ -1,0 +1,37 @@
+# Datenschmiede Verknüpfungskette
+name = "Zugestellte Lieferung in die Schweiz"
+description = """
+**Drei zusammengehörige Datensätze über drei Tabellen**: ein Kunde aus der
+Schweiz, eine seiner Bestellungen mit dem Status `GELIEFERT` und die
+zugestellte Lieferung genau dieser Bestellung.
+
+Zufällig erzeugte Daten enthalten eine solche Konstellation nur mit Glück —
+und nie in einer verlässlichen Anzahl. Eine Kette legt sie fest: jeder
+Schritt nennt eine Tabelle, die **Bedingungen**, die sein Datensatz erfüllt,
+und den **Fremdschlüssel**, der ihn mit dem Datensatz des Schritts davor
+verbindet.
+
+Wie oft die Kette erzeugt wird, legt das Projekt fest, das sie auswählt:
+[Webshop](../webshop.tdproject) nimmt sie im Tab **Ketten** 25-mal auf.
+Der Tab **Diagramm** zeigt die Schritte als Kästen in ihrer Reihenfolge.
+"""
+
+[[steps]]
+table = "shop.core.kunden"
+conditions = [
+	{ column = "land", operator = "=", value = "CH" },
+]
+
+[[steps]]
+table = "shop.sales.bestellungen"
+link = { table = "shop.sales.bestellungen", column = "kunden_nr" }
+conditions = [
+	{ column = "status", operator = "=", value = "GELIEFERT" },
+]
+
+[[steps]]
+table = "shop.sales.lieferungen"
+link = { table = "shop.sales.lieferungen", column = "bestell_nr" }
+conditions = [
+	{ column = "zugestellt", operator = "=", value = "true" },
+]

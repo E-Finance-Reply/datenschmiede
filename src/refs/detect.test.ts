@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LookupList } from '../lookup/model';
 import { Column, Table, createEmptyTable } from '../table/model';
-import { detectLookupRenames, detectTableRenames } from './detect';
+import { detectChainRenames, detectLookupRenames, detectTableRenames } from './detect';
 
 function table(schema: string, name: string, columns: string[]): Table {
 	return {
@@ -72,4 +72,11 @@ test('a lookup list: a column', () => {
 	]);
 	assert.deepEqual(detectLookupRenames('laender', list('laender', ['code', 'name']), 'laender', list('laender', ['code', 'name', 'x'])), []);
 	assert.deepEqual(detectLookupRenames('laender', list('laender', ['code', 'name']), 'laender', list('laender', ['name', 'code'])), []);
+});
+
+test('a chain: its name, or the name of its file where it has none', () => {
+	assert.deepEqual(detectChainRenames('Money loop', 'Geldkreislauf'), [{ kind: 'chain', from: 'Money loop', to: 'Geldkreislauf' }]);
+	// Giving it the name it already went by changes nothing for anyone.
+	assert.deepEqual(detectChainRenames('loop', 'loop'), []);
+	assert.deepEqual(detectChainRenames('', 'loop'), []);
 });

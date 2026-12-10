@@ -26,7 +26,7 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			return { path: entry.relativePath, text: entry.text };
 		});
 
-	const names: ExistingNames = { tables: [], columns: {}, lookups: [], lookupColumns: {}, generators: [], fileGenerators: [] };
+	const names: ExistingNames = { tables: [], columns: {}, lookups: [], lookupColumns: {}, generators: [], fileGenerators: [], chains: [] };
 	for (const entry of snapshot.tables) {
 		if (entry.table) {
 			names.tables.push(entry.label);
@@ -49,6 +49,12 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			names.fileGenerators.push(name);
 		}
 	}
+	for (const entry of snapshot.chains) {
+		// A chain is called by its file where it has no name, like a list.
+		if (entry.chain) {
+			names.chains?.push(entry.name);
+		}
+	}
 
 	return {
 		workspace: {
@@ -56,6 +62,7 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			lookups: files(snapshot.lookups),
 			generators: files(snapshot.generators),
 			fileGenerators: files(snapshot.fileGenerators),
+			chains: files(snapshot.chains),
 			projects: files(snapshot.projects),
 			generatorList: toGeneratorList(snapshot.generators),
 		},
@@ -89,6 +96,7 @@ export async function applyRenamePlan(plan: RenamePlan, workspace: IndexedWorksp
 		...workspace.workspace.lookups,
 		...workspace.workspace.generators,
 		...workspace.workspace.fileGenerators,
+		...(workspace.workspace.chains ?? []),
 		...workspace.projects,
 	]) {
 		texts.set(file.path, file.text);

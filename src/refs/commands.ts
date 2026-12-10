@@ -18,10 +18,10 @@ import { IndexedWorkspace, applyRenamePlan, indexedWorkspace, skippedList } from
  */
 
 /** File kinds that define something with a name. */
-type FileKind = 'td' | 'lkp' | 'tdgen' | 'filegen' | 'tdproject';
+type FileKind = 'td' | 'lkp' | 'tdgen' | 'filegen' | 'tdproject' | 'tdchain';
 
 function kindOf(uri: vscode.Uri): FileKind | undefined {
-	const match = /\.(tdproject|td|lkp|tdgen|filegen)$/i.exec(uri.path);
+	const match = /\.(tdproject|tdchain|td|lkp|tdgen|filegen)$/i.exec(uri.path);
 	return match ? (match[1].toLowerCase() as FileKind) : undefined;
 }
 
@@ -86,6 +86,10 @@ function definitionsOf(uri: vscode.Uri, workspace: IndexedWorkspace): Definition
 			const name = snapshot.fileGenerators.find((item) => item.uri.toString() === key)?.file?.name.trim();
 			return name ? [{ symbol: { kind: 'fileGenerator', name }, name, kind: vscode.l10n.t('File generator') }] : [];
 		}
+		case 'tdchain': {
+			const entry = snapshot.chains.find((item) => item.uri.toString() === key);
+			return entry?.chain ? [{ symbol: { kind: 'chain', name: entry.name }, name: entry.name, kind: vscode.l10n.t('Chain') }] : [];
+		}
 		default:
 			return [];
 	}
@@ -108,7 +112,7 @@ function nothingDefined(uri: vscode.Uri | undefined): void {
 	void vscode.window.showInformationMessage(
 		uri && kindOf(uri)
 			? vscode.l10n.t('"{0}" defines nothing with a name: it is empty or cannot be read.', path.posix.basename(uri.path))
-			: vscode.l10n.t('Select a table, a lookup list or a generator first — in the Datenschmiede sidebar, in the Explorer, or by opening it.'),
+			: vscode.l10n.t('Select a table, a lookup list, a generator or a chain first — in the Datenschmiede sidebar, in the Explorer, or by opening it.'),
 	);
 }
 
@@ -130,6 +134,8 @@ function renameTo(symbol: RefSymbol, typed: string): Rename {
 			return { kind: 'generator', from: symbol.name, to: text };
 		case 'fileGenerator':
 			return { kind: 'fileGenerator', from: symbol.name, to: text };
+		case 'chain':
+			return { kind: 'chain', from: symbol.name, to: text };
 	}
 }
 
@@ -172,7 +178,9 @@ async function renameCommand(index: WorkspaceIndex, argument: unknown): Promise<
 					? workspace.names.generators.filter((name) => name === symbol.name).length
 					: symbol.kind === 'fileGenerator'
 						? workspace.names.fileGenerators.filter((name) => name === symbol.name).length
-						: 1;
+						: symbol.kind === 'chain'
+							? (workspace.names.chains ?? []).filter((name) => name === symbol.name).length
+							: 1;
 	if (occurrences > 1) {
 		void vscode.window.showWarningMessage(vscode.l10n.t('"{0}" is defined by {1} files. Give them different names first (see the Problems view).', definition.name, occurrences));
 		return;
@@ -265,12 +273,14 @@ function placeText(usage: Usage): string {
 			return vscode.l10n.t('named in code, line {0}', usage.line + 1);
 		case 'project':
 			return vscode.l10n.t('table of the project');
+		case 'project_chain':
+			return vscode.l10n.t('chain of the project');
 		case 'chain_table':
-			return vscode.l10n.t('chain {0}: table of the step', usage.detail);
+			return vscode.l10n.t('chain, step {0}: table', usage.detail);
 		case 'chain_link':
-			return vscode.l10n.t('chain {0}: foreign key that joins the step', usage.detail);
+			return vscode.l10n.t('chain, step {0}: foreign key that joins it to the step before', usage.detail);
 		case 'chain_condition':
-			return vscode.l10n.t('chain {0}: condition of the step', usage.detail);
+			return vscode.l10n.t('chain, step {0}: condition', usage.detail);
 	}
 }
 

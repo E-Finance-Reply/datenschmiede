@@ -1,15 +1,17 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { LookupEntry } from '../lookup/repository';
-import { Project, ProjectTable, PythonLink } from './model';
-import { buildChainProblems, buildChainTableOptions } from './chainsView';
+import { Project, ProjectChain, ProjectTable, PythonLink, chainsOf } from './model';
+import { chainTablePaths, chainsByName } from './chains';
+import { buildProjectChainOptions, buildProjectChainProblems } from './chainsView';
 import { buildProjectDiagram } from './diagram';
 import { buildOutputFiles } from './outputFiles';
 import { buildPickerTree } from './pickerTree';
 import { getRunResult, onDidSaveRunResult } from './runResults';
 import { parseProjectText, serializeProject } from './toml';
-import { openRelativeLink } from '../util';
+import { fileExists, openRelativeLink } from '../util';
 import { encodeUtf8 } from '../encoding';
+import { saveDiagram } from '../diagramExport';
 import { SelfEdits, editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getProjectWebviewStrings } from './webviewStrings';
 import { TableEntry } from '../table/repository';
@@ -18,11 +20,18 @@ import { ResolvedPythonStatus, ensurePythonLinked, pickPythonInterpreter, resolv
 import { GeneratorBase } from '../generator/base';
 import { WorkspaceIndex } from '../workspaceIndex';
 import { FileGeneratorEntry } from '../filegen/repository';
+import { ChainEntry } from '../chain/repository';
+import { serializeChain } from '../chain/toml';
 import { tableLabel, toFileGeneratorOptions, toGeneratorList } from '../workspace/items';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }
-	| { type: 'edit'; project: Project }
+	// `selectChain`: the edit ticked this chain on the chains tab — the tables it needs come along (see withChainTables).
+	| { type: 'edit'; project: Project; selectChain?: string }
+	| { type: 'openChain'; path: string }
+	| { type: 'newChain' }
+	// Chains that are still written into the project move into files of their own (see moveInlineChains).
+	| { type: 'moveInlineChains' }
 	| { type: 'changePython' }
 	| { type: 'openTable'; path: string }
 	// The ER diagram as the text of an SVG file, to be saved where the user says.
@@ -36,9 +45,6 @@ type WebviewToExtensionMessage =
 	| { type: 'pickOutputFolder' }
 	| { type: 'pickRequirementsFile' }
 	| { type: 'columnWidths'; columnWidths: Record<string, number> };
-
-/** Upper bound of an exported ER diagram, in characters — a few hundred tables with all their columns stay far below it. */
-const MAX_DIAGRAM_SVG_LENGTH = 20_000_000;
 
 /** Key of the per-machine column widths of the tables tab's picker tree (see table/editorProvider.ts for the table editor counterpart). */
 const COLUMN_WIDTHS_STATE_KEY = 'datenschmiede.projectColumnWidths';
@@ -97,6 +103,8 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 	private cachedLookups: LookupEntry[] = [];
 	/** Most recent `.filegen` files — they declare the extension a `format = "custom:…"` table writes. */
 	private cachedFileGenerators: FileGeneratorEntry[] = [];
+	/** Most recent `.tdchain` files — what the chains tab offers, and what the chains a project selects are read against. */
+	private cachedChains: ChainEntry[] = [];
 	private readonly indexSub: vscode.Disposable;
 	private readonly runResultSub: vscode.Disposable;
 	/**
@@ -112,11 +120,11 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		private readonly index: WorkspaceIndex,
 	) {
 		// The shared workspace index already reports changes debounced; the
-		// relevant kinds are .td (the tables themselves) and .tdgen (automatic
+		// relevant kinds are .td (the tables themselves), .tdgen (automatic
 		// table inclusion also accounts for generator references, see
-		// computeRequiredClosure).
+		// computeRequiredClosure) and .tdchain (the chains a project selects).
 		this.indexSub = index.onDidChange((kinds) => {
-			if (kinds.has('td') || kinds.has('tdgen')) {
+			if (kinds.has('td') || kinds.has('tdgen') || kinds.has('tdchain')) {
 				void this.broadcastPickerTree();
 			}
 		});
@@ -229,11 +237,36 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 					void webviewPanel.webview.postMessage({ type: 'init', strings, ...derived, pythonStatus, icons, columnWidths, ...state });
 					if ('project' in state) {
 						void this.maybePromptForPython(document, state.project);
+						// Not behind the question above: that one may stay unanswered.
+						void this.maybeOfferChainMove(document);
 					}
 					break;
 				}
 				case 'edit': {
-					await selfEdits.write(serializeProject(message.project));
+					const widened =
+						typeof message.selectChain === 'string' ? this.withChainTables(message.project, message.selectChain) : null;
+					if (widened) {
+						// Tables came along that the form does not know of yet: written
+						// as a change of the extension host's, it goes back to the form
+						// as the document now stands.
+						await replaceDocumentText(document, serializeProject(widened));
+					} else {
+						await selfEdits.write(serializeProject(message.project));
+					}
+					break;
+				}
+				case 'openChain': {
+					await this.openChainFile(message.path);
+					break;
+				}
+				case 'newChain': {
+					// Without a target folder: the command offers the folders that
+					// hold chains already (see createNewFile in newFile.ts).
+					await vscode.commands.executeCommand('datenschmiede.newChain');
+					break;
+				}
+				case 'moveInlineChains': {
+					await this.moveInlineChains(document);
 					break;
 				}
 				case 'changePython': {
@@ -256,7 +289,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 					break;
 				}
 				case 'exportDiagram': {
-					await this.saveDiagram(document, message.svg);
+					await saveDiagram(document, message.svg, '-er');
 					break;
 				}
 				case 'openRelative': {
@@ -366,45 +399,6 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		});
 	}
 
-	/**
-	 * Saves the ER diagram the webview drew (see sceneAsSvg in media/diagram.js)
-	 * as an SVG file — next to the project by default, wherever the user says.
-	 *
-	 * The text comes from the webview, so it is looked at before it is written:
-	 * it has to be the SVG document that function produces, and of a size a
-	 * diagram can have.
-	 */
-	private async saveDiagram(document: vscode.TextDocument, svg: unknown): Promise<void> {
-		if (typeof svg !== 'string' || svg.length > MAX_DIAGRAM_SVG_LENGTH || !/^<\?xml [^>]*\?>\s*<svg[\s>]/.test(svg)) {
-			return;
-		}
-		const name = path.basename(document.uri.fsPath, path.extname(document.uri.fsPath));
-		const target = await vscode.window.showSaveDialog({
-			title: vscode.l10n.t('Save ER Diagram'),
-			defaultUri: vscode.Uri.joinPath(document.uri, '..', `${name}-er.svg`),
-			filters: { [vscode.l10n.t('SVG image')]: ['svg'] },
-		});
-		if (!target) {
-			return;
-		}
-		try {
-			await vscode.workspace.fs.writeFile(target, encodeUtf8(svg));
-		} catch (err) {
-			void vscode.window.showErrorMessage(
-				vscode.l10n.t('The ER diagram could not be saved: {0}', err instanceof Error ? err.message : String(err)),
-			);
-			return;
-		}
-		const open = vscode.l10n.t('Open');
-		const choice = await vscode.window.showInformationMessage(
-			vscode.l10n.t('ER diagram saved: {0}', vscode.workspace.asRelativePath(target)),
-			open,
-		);
-		if (choice === open) {
-			await vscode.commands.executeCommand('vscode.open', target);
-		}
-	}
-
 	/** Opens a table's `.td` file (button on the tables tab, see media/project.js). */
 	private async openTableFile(relativePath: string): Promise<void> {
 		let entry = this.cachedEntries.find((e) => e.relativePath === relativePath);
@@ -420,6 +414,119 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		// in the group's preview slot and replace the project editor it was
 		// opened from - which is exactly the editor one wants to go back to.
 		await vscode.commands.executeCommand('vscode.open', entry.uri, { preview: false });
+	}
+
+	/** Opens a chain's `.tdchain` file in the chain editor (button on the chains tab, see media/project.js). */
+	private async openChainFile(relativePath: string): Promise<void> {
+		let entry = this.cachedChains.find((e) => e.relativePath === relativePath);
+		if (!entry) {
+			await this.refreshEntriesCache();
+			entry = this.cachedChains.find((e) => e.relativePath === relativePath);
+		}
+		if (!entry) {
+			void vscode.window.showErrorMessage(vscode.l10n.t('"{0}" was not found.', relativePath));
+			return;
+		}
+		// A tab of its own, so the project editor stays (see openTableFile).
+		await vscode.commands.executeCommand('vscode.open', entry.uri, { preview: false });
+	}
+
+	/**
+	 * The project with the tables a chain needs: selecting a chain on the chains
+	 * tab pulls in the tables of its steps (and, as with a table ticked on the
+	 * tables tab, everything those reference) — a chain whose tables the project
+	 * does not list could not be created.
+	 *
+	 * @returns The widened project, or `null` when it lists all of them already.
+	 */
+	private withChainTables(project: Project, chainName: string): Project | null {
+		const chain = chainsByName(this.cachedChains).get(chainName.trim())?.chain;
+		if (!chain) {
+			return null;
+		}
+		const tables = this.tablesWith(project, chainTablePaths(chain, this.cachedEntries));
+		return tables.length === project.tables.length ? null : { ...project, tables };
+	}
+
+	/**
+	 * Offers, once per opening, to move the chains that are still written into
+	 * the project into files of their own — where chains live since they have
+	 * an editor (see ProjectChain.steps).
+	 */
+	private async maybeOfferChainMove(document: vscode.TextDocument): Promise<void> {
+		const state = this.readState(document);
+		if (!('project' in state)) {
+			return;
+		}
+		const inline = chainsOf(state.project).filter((chain) => Array.isArray(chain.steps)).length;
+		if (inline === 0) {
+			return;
+		}
+		const move = vscode.l10n.t('Move');
+		const choice = await vscode.window.showInformationMessage(
+			inline === 1
+				? vscode.l10n.t('A chain of this project is still written into the project file. Chains are files of their own now (.tdchain) — move it into one?')
+				: vscode.l10n.t('{0} chains of this project are still written into the project file. Chains are files of their own now (.tdchain) — move them?', inline),
+			move,
+		);
+		if (choice === move) {
+			await this.moveInlineChains(document);
+		}
+	}
+
+	/**
+	 * Moves every chain that is still written into the project into a
+	 * `.tdchain` file next to it and makes the project select it by name. The
+	 * chain keeps its name; one without gets the name of its new file, and one
+	 * whose name another chain file carries already gets a number appended, so
+	 * that the project means the chain it had.
+	 */
+	private async moveInlineChains(document: vscode.TextDocument): Promise<void> {
+		const state = this.readState(document);
+		if (!('project' in state)) {
+			return;
+		}
+		const project = state.project;
+		await this.refreshEntriesCache();
+		const taken = new Set(this.cachedChains.filter((entry) => entry.chain).map((entry) => entry.name));
+		const folder = vscode.Uri.joinPath(document.uri, '..');
+		const written: string[] = [];
+		const chains: ProjectChain[] = [];
+		try {
+			for (const [index, selected] of chainsOf(project).entries()) {
+				if (!Array.isArray(selected.steps)) {
+					chains.push(selected);
+					continue;
+				}
+				const wanted = selected.name.trim() || vscode.l10n.t('Chain {0}', index + 1);
+				let name = wanted;
+				for (let n = 2; taken.has(name); n++) {
+					name = `${wanted} ${n}`;
+				}
+				taken.add(name);
+				// What a file name cannot hold becomes a dash; the name itself stays in the file.
+				const base = name.replace(/[\\/:*?"<>|]+/g, '-').replace(/[. ]+$/, '') || `chain-${index + 1}`;
+				let uri = vscode.Uri.joinPath(folder, `${base}.tdchain`);
+				for (let n = 2; await fileExists(uri); n++) {
+					uri = vscode.Uri.joinPath(folder, `${base}-${n}.tdchain`);
+				}
+				await vscode.workspace.fs.writeFile(uri, encodeUtf8(serializeChain({ name, description: '', steps: selected.steps })));
+				written.push(vscode.workspace.asRelativePath(uri, false));
+				chains.push({ name, records: selected.records });
+			}
+		} catch (err) {
+			void vscode.window.showErrorMessage(
+				vscode.l10n.t('The chains could not be moved: {0}', err instanceof Error ? err.message : String(err)),
+			);
+			return;
+		}
+		if (written.length === 0) {
+			return;
+		}
+		await replaceDocumentText(document, serializeProject({ ...project, chains }));
+		void vscode.window.showInformationMessage(
+			vscode.l10n.t('Moved into files of their own: {0}. The project now selects them by name — save it to keep that.', written.join(', ')),
+		);
 	}
 
 	/**
@@ -474,6 +581,19 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		}
 		const project = state.project;
 
+		const newText = serializeProject({ ...project, tables: this.tablesWith(project, relativePaths) });
+		if (newText === document.getText()) {
+			return;
+		}
+		await replaceDocumentText(document, newText);
+	}
+
+	/**
+	 * The tables of a project with some more added: those of `relativePaths`
+	 * the workspace knows, and every table they reference (recursively) through
+	 * foreign keys — sorted by path, each keeping the record count it has.
+	 */
+	private tablesWith(project: Project, relativePaths: string[]): ProjectTable[] {
 		const knownPaths = new Set(this.cachedEntries.filter((e) => e.table).map((e) => e.relativePath));
 		const nextExplicit = new Set(project.tables.map((t) => t.path));
 		for (const path of relativePaths) {
@@ -484,16 +604,10 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		const required = computeRequiredClosure(nextExplicit, this.cachedEntries, this.cachedGenerators);
 		const allPaths = new Set([...nextExplicit, ...required]);
 		const existingRecords = new Map(project.tables.map((t) => [t.path, t.records] as const));
-		const tables: ProjectTable[] = [...allPaths].sort().map((path) => {
+		return [...allPaths].sort().map((path) => {
 			const records = existingRecords.get(path);
 			return records !== undefined ? { path, records } : { path };
 		});
-
-		const newText = serializeProject({ ...project, tables });
-		if (newText === document.getText()) {
-			return;
-		}
-		await replaceDocumentText(document, newText);
 	}
 
 	/**
@@ -557,8 +671,8 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 	/**
 	 * What is derived here for a project webview: the tree of the tables tab,
 	 * the file list of the overview, the diagram, and for the chains tab the
-	 * tables to choose from with the problems of the chains — with the time of
-	 * the last run. Built in one place for every message that carries it — the webview
+	 * chains to choose from with the problems of the selected ones — with the
+	 * time of the last run. Built in one place for every message that carries it — the webview
 	 * tells a state it has already drawn from a new one by comparing them (see
 	 * hostViewKey in media/project.js), which only works if the same document
 	 * and the same workspace always give the same payload.
@@ -566,17 +680,24 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 	private buildDerivedState(project: Project, document: vscode.TextDocument) {
 		const pickerTree = buildPickerTree(project, this.cachedEntries, this.cachedGenerators);
 		const lastRun = getRunResult(this.context, document.uri);
-		const outputFiles = buildOutputFiles(project, this.cachedEntries, this.cachedLookups, lastRun, toFileGeneratorOptions(this.cachedFileGenerators));
+		const outputFiles = buildOutputFiles(
+			project,
+			this.cachedEntries,
+			this.cachedLookups,
+			lastRun,
+			toFileGeneratorOptions(this.cachedFileGenerators),
+			this.cachedChains,
+		);
 		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun);
 		return {
 			pickerTree,
 			outputFiles,
 			diagram,
-			// The chains tab: what a step can name, and what is wrong with the
-			// chains as they stand — checked here, so the form holds no copy of
-			// the rules (see project/chainsView.ts).
-			chainTables: buildChainTableOptions(project, this.cachedEntries),
-			chainProblems: buildChainProblems(project, this.cachedEntries),
+			// The chains tab: the chains of the workspace, and what is wrong
+			// with the ones the project selects — checked here, so the form
+			// holds no copy of the rules (see project/chainsView.ts).
+			chainOptions: buildProjectChainOptions(this.cachedChains),
+			chainProblems: buildProjectChainProblems(project, this.cachedChains, this.cachedEntries),
 			lastRunAt: lastRun?.finishedAt,
 			// What the last run generated from — the form offers to take both over,
 			// which repeats exactly that run.
@@ -592,13 +713,14 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		this.cachedGenerators = toGeneratorList(snapshot.generators);
 		this.cachedLookups = snapshot.lookups;
 		this.cachedFileGenerators = snapshot.fileGenerators;
+		this.cachedChains = snapshot.chains;
 		return this.cachedEntries;
 	}
 
 	/**
 	 * Pushes the recomputed picker tree to every open project webview (e.g.
-	 * after a `.td` file was created, deleted or renamed, or its FK columns
-	 * changed) — the selection itself (which paths belong to the project) does
+	 * after a `.td` file was created, deleted or renamed, its FK columns
+	 * changed, or a chain was edited) — the selection itself (which paths belong to the project) does
 	 * not change, only its presentation. Debouncing is handled by the workspace
 	 * index (see the constructor).
 	 */

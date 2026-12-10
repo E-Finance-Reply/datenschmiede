@@ -8,7 +8,7 @@
 export interface ProjectWebviewStrings {
 	tabOverview: string;
 	tabTables: string;
-	/** Tab of the chains of linked records (see Chain in project/model.ts); its label carries their number. */
+	/** Tab of the chains of linked records the project selects (see ProjectChain in project/model.ts); its label carries their number. */
 	tabChains: string;
 	tabDiagram: string;
 
@@ -164,45 +164,23 @@ export interface ProjectWebviewStrings {
 	/** Heading and introduction of the chains tab. */
 	chainsTitle: string;
 	chainsIntro: string;
-	/** Shown instead of the cards while the project has no chain. */
+	/** Shown instead of the list while the workspace has no chain and the project selects none. */
 	chainsEmptyText: string;
-	/** Shown while the project lists no table a step could name. */
-	chainsNoTablesText: string;
-	chainAddButton: string;
-	chainRemoveLabel: string;
-	chainNameLabel: string;
-	chainNamePlaceholder: string;
-	/** How many such chains a run creates. */
+	/** Creates a `.tdchain` file and opens it in the chain editor. */
+	chainNewButton: string;
+	/** How many such chains a run creates: accessible name, placeholder and tooltip of the count of a selected chain. */
 	chainCountLabel: string;
 	chainCountPlaceholder: string;
 	chainCountTitle: string;
-	/** Accessible name of one step; `{0}` = its number. */
-	chainStepLabel: string;
-	chainStepAddButton: string;
-	chainStepRemoveLabel: string;
-	/** Accessible name of a step's table select, and its empty option. */
-	chainTableLabel: string;
-	chainTableEmptyOption: string;
-	/** Appended to a table, column or foreign key that is stored but not on offer (any more). */
-	chainNotAvailableSuffix: string;
-	/** Appended to a table that gets one record per row of a lookup list — a chain cannot create a record in it. */
-	chainTableLookupLedSuffix: string;
-	/** Text before the select of the foreign key that joins a step to the one before, and that select's empty option. */
-	chainLinkLabel: string;
-	chainLinkEmptyOption: string;
-	/** Shown in place of the select's options when no foreign key joins the tables of the two steps. */
-	chainLinkNoneText: string;
-	chainConditionsLabel: string;
-	chainConditionAddButton: string;
-	chainConditionRemoveLabel: string;
-	chainConditionColumnLabel: string;
-	chainConditionColumnEmptyOption: string;
-	chainConditionOperatorLabel: string;
-	chainConditionValueLabel: string;
-	/** Placeholder of a value that may stay empty (`=`, `!=`): empty asks for records without a value. */
-	chainConditionEmptyPlaceholder: string;
-	/** Placeholder of the value of `in`: a comma-separated list. */
-	chainConditionListPlaceholder: string;
+	/** Button of a row: opens the chain in the chain editor. */
+	chainOpenLabel: string;
+	/** In place of the tables of its steps, for a chain that has none yet. */
+	chainNoStepsText: string;
+	/** In place of the tables of its steps, for a chain that is still written into the project (from before chains were files). */
+	chainInlineNote: string;
+	/** Notice above the list while the project still holds such chains, and the button that moves them into files of their own. */
+	chainsInlineNotice: string;
+	chainsInlineMoveButton: string;
 
 	errorTitle: string;
 	errorBody: string;
@@ -331,35 +309,17 @@ const en: ProjectWebviewStrings = {
 
 	chainsTitle: 'Link chains',
 	chainsIntro:
-		'A run creates every chain as often as its count says, on top of the records the tables get anyway: one record per step, which meets the conditions of that step and is linked to exactly the records of the steps next to it.',
-	chainsEmptyText: 'This project has no chains yet.',
-	chainsNoTablesText: 'Select the tables of the project on the Tables tab first — a step names one of them.',
-	chainAddButton: 'Add chain',
-	chainRemoveLabel: 'Remove chain',
-	chainNameLabel: 'Name',
-	chainNamePlaceholder: 'e.g. Private customer with a shipped order',
+		'A run creates every chain ticked here as often as its count says, on top of the records the tables get anyway: one record per step, which meets the conditions of that step and is linked to exactly the records of the steps next to it. A chain is a file of its own (.tdchain) with an editor of its own; ticking one adds the tables it needs to the project.',
+	chainsEmptyText: 'There are no chains in this workspace yet.',
+	chainNewButton: 'New chain…',
 	chainCountLabel: 'Count',
 	chainCountPlaceholder: 'e.g. 25',
 	chainCountTitle: 'How many such chains a run creates',
-	chainStepLabel: 'Step {0}',
-	chainStepAddButton: 'Add step',
-	chainStepRemoveLabel: 'Remove step',
-	chainTableLabel: 'Table',
-	chainTableEmptyOption: '— select table —',
-	chainNotAvailableSuffix: ' (not available)',
-	chainTableLookupLedSuffix: ' (led by a lookup list)',
-	chainLinkLabel: 'linked via',
-	chainLinkEmptyOption: '— select foreign key —',
-	chainLinkNoneText: 'No foreign key joins these two tables.',
-	chainConditionsLabel: 'Conditions',
-	chainConditionAddButton: 'Add condition',
-	chainConditionRemoveLabel: 'Remove condition',
-	chainConditionColumnLabel: 'Column',
-	chainConditionColumnEmptyOption: '— select column —',
-	chainConditionOperatorLabel: 'Comparison',
-	chainConditionValueLabel: 'Value',
-	chainConditionEmptyPlaceholder: 'empty: without a value',
-	chainConditionListPlaceholder: 'a, b, c',
+	chainOpenLabel: 'Open in the chain editor',
+	chainNoStepsText: 'no steps yet',
+	chainInlineNote: 'still written into the project',
+	chainsInlineNotice: 'This project still holds chains of its own. Chains are files of their own now (.tdchain).',
+	chainsInlineMoveButton: 'Move into files',
 
 	errorTitle: 'Unable to display file',
 	errorBody: 'This .tdproject file contains invalid TOML and cannot be shown in the visual editor.',
@@ -488,35 +448,17 @@ const de: ProjectWebviewStrings = {
 
 	chainsTitle: 'Verknüpfungsketten',
 	chainsIntro:
-		'Ein Lauf erzeugt jede Kette so oft, wie ihre Anzahl angibt – zusätzlich zu den Datensätzen, die die Tabellen ohnehin erhalten: je Schritt einen Datensatz, der die Bedingungen dieses Schritts erfüllt und genau mit den Datensätzen der benachbarten Schritte verknüpft ist.',
-	chainsEmptyText: 'Dieses Projekt hat noch keine Ketten.',
-	chainsNoTablesText: 'Wähle zuerst im Tab „Tabellen“ die Tabellen des Projekts aus — ein Schritt nennt eine von ihnen.',
-	chainAddButton: 'Kette hinzufügen',
-	chainRemoveLabel: 'Kette entfernen',
-	chainNameLabel: 'Name',
-	chainNamePlaceholder: 'z. B. Privatkunde mit versandter Bestellung',
+		'Ein Lauf erzeugt jede hier angehakte Kette so oft, wie ihre Anzahl angibt – zusätzlich zu den Datensätzen, die die Tabellen ohnehin erhalten: je Schritt einen Datensatz, der die Bedingungen dieses Schritts erfüllt und genau mit den Datensätzen der benachbarten Schritte verknüpft ist. Eine Kette ist eine eigene Datei (.tdchain) mit eigenem Editor; wer eine anhakt, nimmt die Tabellen, die sie braucht, ins Projekt auf.',
+	chainsEmptyText: 'In diesem Workspace gibt es noch keine Ketten.',
+	chainNewButton: 'Neue Kette…',
 	chainCountLabel: 'Anzahl',
 	chainCountPlaceholder: 'z. B. 25',
 	chainCountTitle: 'Wie viele solcher Ketten ein Lauf erzeugt',
-	chainStepLabel: 'Schritt {0}',
-	chainStepAddButton: 'Schritt hinzufügen',
-	chainStepRemoveLabel: 'Schritt entfernen',
-	chainTableLabel: 'Tabelle',
-	chainTableEmptyOption: '— Tabelle wählen —',
-	chainNotAvailableSuffix: ' (nicht verfügbar)',
-	chainTableLookupLedSuffix: ' (von einer Nachschlageliste geführt)',
-	chainLinkLabel: 'verknüpft über',
-	chainLinkEmptyOption: '— Fremdschlüssel wählen —',
-	chainLinkNoneText: 'Kein Fremdschlüssel verbindet diese beiden Tabellen.',
-	chainConditionsLabel: 'Bedingungen',
-	chainConditionAddButton: 'Bedingung hinzufügen',
-	chainConditionRemoveLabel: 'Bedingung entfernen',
-	chainConditionColumnLabel: 'Spalte',
-	chainConditionColumnEmptyOption: '— Spalte wählen —',
-	chainConditionOperatorLabel: 'Vergleich',
-	chainConditionValueLabel: 'Wert',
-	chainConditionEmptyPlaceholder: 'leer: ohne Wert',
-	chainConditionListPlaceholder: 'a, b, c',
+	chainOpenLabel: 'Im Ketten-Editor öffnen',
+	chainNoStepsText: 'noch keine Schritte',
+	chainInlineNote: 'steht noch im Projekt',
+	chainsInlineNotice: 'Dieses Projekt enthält noch eigene Ketten. Ketten sind jetzt eigene Dateien (.tdchain).',
+	chainsInlineMoveButton: 'In Dateien verschieben',
 
 	errorTitle: 'Datei kann nicht angezeigt werden',
 	errorBody: 'Diese .tdproject-Datei enthält kein gültiges TOML und kann im visuellen Editor nicht dargestellt werden.',

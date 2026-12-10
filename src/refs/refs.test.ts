@@ -7,6 +7,8 @@ import { BUILTIN_GENERATORS } from '../generator/builtins';
 import { CustomGenerator } from '../generator/custom';
 import { parseGeneratorText } from '../generator/toml';
 import { parseLookupText } from '../lookup/csv';
+import { Chain } from '../chain/model';
+import { parseChainText, serializeChain } from '../chain/toml';
 import { Project, chainsOf, createEmptyProject } from '../project/model';
 import { parseProjectText, serializeProject } from '../project/toml';
 import { Column, Table, createEmptyTable, logicalTableName } from '../table/model';
@@ -372,6 +374,7 @@ const NAMES: ExistingNames = {
 	lookupColumns: { countries: ['code', 'name'] },
 	generators: ['ean13'],
 	fileGenerators: ['envelope'],
+	chains: ['Money loop'],
 };
 
 const CHECKS: [name: string, rename: Rename, expected: ReturnType<typeof checkRename>][] = [
@@ -390,6 +393,9 @@ const CHECKS: [name: string, rename: Rename, expected: ReturnType<typeof checkRe
 	['a list column that is taken', { kind: 'lookupColumn', lookup: 'countries', from: 'code', to: 'name' }, 'taken'],
 	['a generator name that is taken', { kind: 'generator', from: 'x', to: 'ean13' }, 'taken'],
 	['a free file generator name', { kind: 'fileGenerator', from: 'envelope', to: 'wrapper' }, null],
+	['a free chain name', { kind: 'chain', from: 'Money loop', to: 'Geldkreislauf' }, null],
+	['a chain name that is taken', { kind: 'chain', from: 'x', to: 'Money loop' }, 'taken'],
+	['a chain without a name', { kind: 'chain', from: 'Money loop', to: ' ' }, 'empty'],
 ];
 
 for (const [name, rename, expected] of CHECKS) {
@@ -480,7 +486,7 @@ test('a moved table file changes one line of the projects that list it', () => {
 	assert.match(withTablePath(commented, 'tables/b.td', 'b2.td') ?? '', /# the children\n\[\[tables\]\]\npath = "b2\.td"/);
 });
 
-/** A workspace of two tables that reference each other, and a project with a chain over them. */
+/** A workspace of two tables that reference each other, a chain over them, and a project that selects it. */
 function chained(): RefWorkspace {
 	const customers = {
 		...createEmptyTable('kunden'),
@@ -501,6 +507,15 @@ function chained(): RefWorkspace {
 			column('inhaber', { fk: true, fkTable: 'bank.kunden', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
 		],
 	};
+	const chain: Chain = {
+		name: 'Kette',
+		description: '',
+		steps: [
+			{ table: 'bank.kunden', conditions: [{ column: 'segment', operator: '=', value: 'segment' }] },
+			{ table: 'bank.konten', link: { table: 'bank.konten', column: 'inhaber' }, conditions: [{ column: 'segment', operator: '=', value: 'DEPOT' }] },
+			{ table: 'bank.kunden', link: { table: 'bank.kunden', column: 'hauptkonto' }, conditions: [] },
+		],
+	};
 	const project: Project = {
 		...createEmptyProject('bank'),
 		tables: [
@@ -508,15 +523,8 @@ function chained(): RefWorkspace {
 			{ path: 'konten.td', records: '1..2' },
 		],
 		chains: [
-			{
-				name: 'Kette',
-				records: '3',
-				steps: [
-					{ table: 'bank.kunden', conditions: [{ column: 'segment', operator: '=', value: 'segment' }] },
-					{ table: 'bank.konten', link: { table: 'bank.konten', column: 'inhaber' }, conditions: [{ column: 'segment', operator: '=', value: 'DEPOT' }] },
-					{ table: 'bank.kunden', link: { table: 'bank.kunden', column: 'hauptkonto' }, conditions: [] },
-				],
-			},
+			{ name: 'Kette', records: '3' },
+			{ name: 'Andere', records: '1' },
 		],
 	};
 	return {
@@ -525,68 +533,109 @@ function chained(): RefWorkspace {
 			{ path: 'kunden.td', text: serializeTable(customers) },
 			{ path: 'konten.td', text: serializeTable(accounts) },
 		],
+		chains: [{ path: 'kette.tdchain', text: serializeChain(chain) }],
 		projects: [{ path: 'bank.tdproject', text: serializeProject(project) }],
 	};
 }
 
-const chainsAfter = (plan: { edits: { path: string; newText: string }[] }) => {
-	const edit = plan.edits.find((item) => item.path === 'bank.tdproject');
-	return edit ? chainsOf(parseProjectText(edit.newText)) : undefined;
+const chainAfter = (plan: { edits: { path: string; newText: string }[] }) => {
+	const edit = plan.edits.find((item) => item.path === 'kette.tdchain');
+	return edit ? parseChainText(edit.newText) : undefined;
 };
 
-test('usages of a table and of a column list the places in the chains of a project', () => {
+test('usages of a table and of a column list the places in the chains', () => {
 	const workspace = chained();
-	const text = workspace.projects?.[0].text.split('\n') ?? [];
-	const inChains = (usages: ReturnType<typeof findUsages>) => usages.filter((usage) => usage.path === 'bank.tdproject');
+	const text = workspace.chains?.[0].text.split('\n') ?? [];
+	const inChains = (usages: ReturnType<typeof findUsages>) => usages.filter((usage) => usage.path === 'kette.tdchain');
 
 	const table = inChains(findUsages(workspace, { kind: 'table', label: 'bank.kunden' }));
 	assert.deepEqual(
 		table.map((usage) => `${usage.owner} ${usage.field} ${usage.detail}`),
-		['bank chain_table Kette · 1', 'bank chain_table Kette · 3', 'bank chain_link Kette · 3'],
+		['Kette chain_table 1', 'Kette chain_table 3', 'Kette chain_link 3'],
 	);
 	// The line is the one the step starts at.
-	assert.deepEqual(table.map((usage) => text[usage.line]), ['[[chains.steps]]', '[[chains.steps]]', '[[chains.steps]]']);
+	assert.deepEqual(table.map((usage) => text[usage.line]), ['[[steps]]', '[[steps]]', '[[steps]]']);
 	assert.ok(table[0].line < table[1].line);
 
 	const condition = inChains(findUsages(workspace, { kind: 'column', table: 'bank.kunden', column: 'segment' }));
-	assert.deepEqual(condition.map((usage) => `${usage.field} ${usage.detail}`), ['chain_condition Kette · 1']);
+	assert.deepEqual(condition.map((usage) => `${usage.field} ${usage.detail}`), ['chain_condition 1']);
 	const link = inChains(findUsages(workspace, { kind: 'column', table: 'bank.konten', column: 'inhaber' }));
-	assert.deepEqual(link.map((usage) => `${usage.field} ${usage.detail}`), ['chain_link Kette · 2']);
+	assert.deepEqual(link.map((usage) => `${usage.field} ${usage.detail}`), ['chain_link 2']);
 });
 
-test('renaming a table follows it into the chains of a project', () => {
+test('renaming a table follows it into the chains', () => {
 	const { plan, paths } = apply(chained(), { kind: 'table', from: 'bank.kunden', schema: 'crm', name: 'customers' });
 	assert.deepEqual(plan.skipped, []);
-	// The table itself, the foreign key of the accounts, and three places in the chain.
-	assert.deepEqual(paths, ['kunden.td:1', 'konten.td:1', 'bank.tdproject:3']);
-	const chain = chainsAfter(plan)?.[0];
+	// The table itself, the foreign key of the accounts, and three places in the chain — the project names its tables by path.
+	assert.deepEqual(paths, ['kunden.td:1', 'konten.td:1', 'kette.tdchain:3']);
+	const chain = chainAfter(plan);
 	assert.deepEqual(chain?.steps.map((step) => step.table), ['crm.customers', 'bank.konten', 'crm.customers']);
 	assert.deepEqual(chain?.steps.map((step) => step.link), [undefined, { table: 'bank.konten', column: 'inhaber' }, { table: 'crm.customers', column: 'hauptkonto' }]);
 });
 
 test('renaming a column follows it into the links and conditions of the chains', () => {
 	const condition = apply(chained(), { kind: 'column', table: 'bank.kunden', from: 'segment', to: 'gruppe' });
-	assert.deepEqual(condition.paths, ['kunden.td:1', 'bank.tdproject:1']);
+	assert.deepEqual(condition.paths, ['kunden.td:1', 'kette.tdchain:1']);
 	// The condition of the customers changes; its value — the same word — and the column of that name of the accounts stay.
-	assert.deepEqual(chainsAfter(condition.plan)?.[0].steps.map((step) => step.conditions), [
+	assert.deepEqual(chainAfter(condition.plan)?.steps.map((step) => step.conditions), [
 		[{ column: 'gruppe', operator: '=', value: 'segment' }],
 		[{ column: 'segment', operator: '=', value: 'DEPOT' }],
 		[],
 	]);
 
 	const link = apply(chained(), { kind: 'column', table: 'bank.kunden', from: 'hauptkonto', to: 'konto' });
-	assert.deepEqual(link.paths, ['kunden.td:1', 'bank.tdproject:1']);
-	assert.deepEqual(chainsAfter(link.plan)?.[0].steps[2].link, { table: 'bank.kunden', column: 'konto' });
+	assert.deepEqual(link.paths, ['kunden.td:1', 'kette.tdchain:1']);
+	assert.deepEqual(chainAfter(link.plan)?.steps[2].link, { table: 'bank.kunden', column: 'konto' });
 });
 
-test('a project with hand-written parts is not rewritten, and one without chains is not touched', () => {
+test('a chain with hand-written parts is not rewritten, and a project is not touched by the rename of a table', () => {
 	const workspace = chained();
-	const written = workspace.projects?.[0].text ?? '';
-	workspace.projects = [
-		{ path: 'bank.tdproject', text: written.replace('[[chains]]', '# the showcase\n[[chains]]') },
-		{ path: 'plain.tdproject', text: PROJECT },
-	];
+	const written = workspace.chains?.[0].text ?? '';
+	workspace.chains = [{ path: 'kette.tdchain', text: written.replace('[[steps]]', '# the showcase\n[[steps]]') }];
 	const plan = planRename(workspace, { kind: 'table', from: 'bank.kunden', schema: 'crm', name: 'customers' }, true);
 	assert.deepEqual(plan.edits.map((edit) => edit.path), ['kunden.td', 'konten.td']);
-	assert.deepEqual(plan.skipped, [{ path: 'bank.tdproject', reason: 'hand-written' }]);
+	assert.deepEqual(plan.skipped, [{ path: 'kette.tdchain', reason: 'hand-written' }]);
+});
+
+// A chain is something with a name, too: the projects that select it refer to it by that name.
+
+test('usages of a chain list the projects that select it, at the line of their entry', () => {
+	const workspace = chained();
+	const usages = findUsages(workspace, { kind: 'chain', name: 'Kette' });
+	assert.deepEqual(usages.map((usage) => `${usage.path} ${usage.owner} ${usage.field}`), ['bank.tdproject bank project_chain']);
+	const text = workspace.projects?.[0].text.split('\n') ?? [];
+	assert.deepEqual([text[usages[0].line], text[usages[0].line + 1]], ['[[chains]]', 'name = "Kette"']);
+	assert.deepEqual(findUsages(workspace, { kind: 'chain', name: 'Niemand' }), []);
+});
+
+test('renaming a chain follows it into the projects that select it, and into its own file', () => {
+	const { plan, paths } = apply(chained(), { kind: 'chain', from: 'Kette', to: 'Kundenkette' });
+	assert.deepEqual(plan.skipped, []);
+	assert.deepEqual(paths, ['bank.tdproject:1', 'kette.tdchain:1']);
+	const project = plan.edits.find((edit) => edit.path === 'bank.tdproject');
+	// The other entry of the project stays what it was.
+	assert.deepEqual(chainsOf(parseProjectText(project?.newText ?? '')), [
+		{ name: 'Kundenkette', records: '3' },
+		{ name: 'Andere', records: '1' },
+	]);
+	assert.equal(chainAfter(plan)?.name, 'Kundenkette');
+	// Renamed in its editor already: only the references follow.
+	assert.deepEqual(apply(chained(), { kind: 'chain', from: 'Kette', to: 'Kundenkette' }, false).paths, ['bank.tdproject:1']);
+});
+
+test('a chain that goes by its file name gets its name written into the file', () => {
+	const workspace = chained();
+	workspace.chains = [{ path: 'Kette.tdchain', text: (workspace.chains?.[0].text ?? '').replace('name = "Kette"', 'name = ""') }];
+	const plan = planRename(workspace, { kind: 'chain', from: 'Kette', to: 'Kundenkette' }, true);
+	assert.deepEqual(plan.edits.map((edit) => edit.path), ['bank.tdproject', 'Kette.tdchain']);
+	assert.equal(parseChainText(plan.edits[1].newText).name, 'Kundenkette');
+});
+
+test('a chain that is still written into a project is no reference to a chain file', () => {
+	const workspace = chained();
+	const project = parseProjectText(workspace.projects?.[0].text ?? '');
+	project.chains = [{ name: 'Kette', records: '2', steps: [{ table: 'bank.kunden', conditions: [] }] }];
+	workspace.projects = [{ path: 'bank.tdproject', text: serializeProject(project) }];
+	assert.deepEqual(findUsages(workspace, { kind: 'chain', name: 'Kette' }), []);
+	assert.deepEqual(planRename(workspace, { kind: 'chain', from: 'Kette', to: 'Neu' }, false).edits, []);
 });

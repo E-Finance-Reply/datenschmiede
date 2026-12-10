@@ -1,7 +1,8 @@
 import { l10n } from './l10n';
 import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { ProjectIssue } from './project/validation';
-import { ChainIssue } from './project/chains';
+import { ChainIssue } from './chain/validation';
+import { ProjectChainIssue } from './project/chains';
 import { FileGeneratorIssue } from './filegen/validation';
 
 /**
@@ -273,31 +274,20 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 
 /**
  * Turns a {@link ChainIssue} into the localized message shown in the Problems
- * view and under the chain in the project editor.
+ * view and under the step in the chain editor.
  *
- * @param title What the chain is called (see chainTitle in project/chains.ts).
+ * @param title What the chain is called (see chainNameOf in chain/model.ts).
  */
 export function formatChainIssueMessage(issue: ChainIssue, title: string): string {
 	const step = (issue.step ?? 0) + 1;
 	const detail = issue.detail ?? '';
 	switch (issue.kind) {
-		case 'chain-records-missing':
-			return l10n.t('Chain "{0}" has no number of chains to create.', title);
-		case 'chain-records-invalid':
-			return l10n.t('Chain "{0}": "{1}" is not a number of chains — use a whole number from 1 on.', title, detail);
 		case 'chain-no-steps':
 			return l10n.t('Chain "{0}" has no steps yet.', title);
 		case 'chain-table-missing':
 			return l10n.t('Chain "{0}", step {1}: no table is selected.', title, step);
 		case 'chain-table-not-found':
 			return l10n.t('Chain "{0}", step {1}: table "{2}" was not found. It may have been deleted, renamed, or moved.', title, step, detail);
-		case 'chain-table-not-in-project':
-			return l10n.t(
-				'Chain "{0}", step {1}: table "{2}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
-				title,
-				step,
-				detail,
-			);
 		case 'chain-table-lookup-led':
 			return l10n.t(
 				'Chain "{0}", step {1}: table "{2}" gets exactly one record per row of lookup list "{3}", so no record can be created in it for a chain.',
@@ -343,4 +333,52 @@ export function formatChainIssueMessage(issue: ChainIssue, title: string): strin
 		default:
 			return issue.kind;
 	}
+}
+
+/**
+ * Turns a {@link ProjectChainIssue} into the localized message shown in the
+ * Problems view and under the chain in the project editor.
+ *
+ * @param title What the chain is called (see chainTitle in project/chains.ts).
+ */
+export function formatProjectChainIssueMessage(issue: ProjectChainIssue, title: string): string {
+	const detail = issue.detail ?? '';
+	switch (issue.kind) {
+		case 'chain-name-missing':
+			return l10n.t('Chain {0} of this project has no name, so it is not known which chain is meant.', title);
+		case 'chain-not-found':
+			return l10n.t('Chain "{0}" was not found. It may have been deleted or renamed.', title);
+		case 'chain-inline':
+			return l10n.t(
+				'Chain "{0}" is still written into the project. Chains are files of their own now — open the project in its editor to move it into one.',
+				title,
+			);
+		case 'chain-records-missing':
+			return l10n.t('Chain "{0}" has no number of chains to create.', title);
+		case 'chain-records-invalid':
+			return l10n.t('Chain "{0}": "{1}" is not a number of chains — use a whole number from 1 on.', title, detail);
+		case 'chain-table-not-in-project':
+			return l10n.t(
+				'Chain "{0}", step {1}: table "{2}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
+				title,
+				(issue.step ?? 0) + 1,
+				detail,
+			);
+		case 'chain-invalid':
+			return l10n.t('Chain "{0}" cannot be created: its definition has problems (see {1}).', title, detail);
+		default:
+			return issue.kind;
+	}
+}
+
+/**
+ * The messages of a problem as a run reports them: a chain whose definition
+ * has problems is named with each of them, instead of the pointer to its file
+ * the Problems view shows (which lists them there).
+ */
+export function projectChainIssueRunMessages(issue: ProjectChainIssue, title: string): string[] {
+	if (issue.kind === 'chain-invalid' && issue.issues && issue.issues.length > 0) {
+		return issue.issues.map((own) => formatChainIssueMessage(own, title));
+	}
+	return [formatProjectChainIssueMessage(issue, title)];
 }

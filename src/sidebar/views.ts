@@ -2,9 +2,9 @@ import * as vscode from 'vscode';
 import { IndexedFileKind, WorkspaceIndex, WorkspaceSnapshot } from '../workspaceIndex';
 
 /**
- * The Datenschmiede sidebar (own container in the activity bar): four
+ * The Datenschmiede sidebar (own container in the activity bar): five
  * read-only tree views over the workspace index — projects, the schema tree of
- * all tables, lookup lists and generators.
+ * all tables, chains, lookup lists and generators.
  *
  * Everything here is a VIEW of the index, never a second source of truth: the
  * entries come from `index.snapshot()`, and every view refreshes on
@@ -27,7 +27,7 @@ import { IndexedFileKind, WorkspaceIndex, WorkspaceSnapshot } from '../workspace
 /** Context key: the schema view is filtered — controls the "clear filter" button in its title bar. */
 const SCHEMA_FILTERED_KEY = 'datenschmiede.schemaFiltered';
 
-/** Opens a file in its custom editor (the default for `.td`/`.tdproject`/`.lkp`, a notebook for the generators). */
+/** Opens a file in its custom editor (the default for `.td`/`.tdproject`/`.lkp`/`.tdchain`, a notebook for the generators). */
 function openCommand(uri: vscode.Uri): vscode.Command {
 	return { command: 'vscode.open', title: vscode.l10n.t('Open'), arguments: [uri] };
 }
@@ -176,7 +176,7 @@ abstract class IndexView<T> implements vscode.TreeDataProvider<T> {
 }
 
 /**
- * A flat list of files. The three flat views differ only in where their
+ * A flat list of files. The four flat views differ only in where their
  * entries come from and what they are called, so everything else lives here
  * once.
  */
@@ -426,6 +426,20 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 
 	const schema = new SchemaView(context, index);
 
+	const chains = new FlatFileView(context, index, ['tdchain'], {
+		icon: 'tdchain',
+		contextValue: 'datenschmiede.chain',
+		items: (snapshot) =>
+			snapshot.chains.map((entry) => ({
+				uri: entry.uri,
+				// entry.name is the chain's own name, falling back to the file name.
+				label: entry.chain ? entry.name : entry.relativePath,
+				path: entry.relativePath,
+				valid: !!entry.chain,
+				description: entry.chain?.description,
+			})),
+	});
+
 	const lookups = new FlatFileView(context, index, ['lkp'], {
 		icon: 'lookup',
 		contextValue: 'datenschmiede.lookup',
@@ -471,6 +485,7 @@ export function registerSidebar(context: vscode.ExtensionContext, index: Workspa
 	context.subscriptions.push(
 		...projects.register('datenschmiede.projectsView'),
 		...schema.register('datenschmiede.schemaView'),
+		...chains.register('datenschmiede.chainsView'),
 		...lookups.register('datenschmiede.lookupsView'),
 		...generators.register('datenschmiede.generatorsView'),
 		vscode.commands.registerCommand('datenschmiede.filterSchemaView', () => schema.promptFilter()),

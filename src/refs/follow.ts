@@ -6,9 +6,10 @@ import { withTablePath } from './usages';
 import { applyRenamePlan, indexedWorkspace, replaceLines, skippedList } from './workspace';
 
 /**
- * Following a rename that has already happened: a table, a column or a list
- * was renamed in its editor, a generator in its notebook, a `.td` file in the
- * explorer — and what refers to it by the old name is offered to be updated.
+ * Following a rename that has already happened: a table, a column, a list or
+ * a chain was renamed in its editor, a generator in its notebook, a `.td` file
+ * in the explorer — and what refers to it by the old name is offered to be
+ * updated.
  *
  * Whether that happens is the user's choice
  * (`datenschmiede.updateReferencesOnRename`): asked each time, always, or
@@ -88,6 +89,8 @@ class ReferenceFollower {
 					return [defined(names.generators, rename.from), defined(names.generators, to)];
 				case 'fileGenerator':
 					return [defined(names.fileGenerators, rename.from), defined(names.fileGenerators, to)];
+				case 'chain':
+					return [defined(names.chains, rename.from), defined(names.chains, to)];
 			}
 		})();
 		if (stillThere > 0 || sharing > 1) {

@@ -6,6 +6,7 @@ import { Column, StructureNode, Table, createEmptyTable, createStructureNode } f
 import { WorkspaceItems, toGeneratorList } from '../workspace/items';
 import { readWorkspace } from '../workspace/source';
 import { Project, createEmptyProject } from './model';
+import { ChainSource } from './chains';
 import { Plan, PlanSources, buildPlan, planTableSummary, recordRangeText, scalePlan, toPlanFileGenerators, toPlanLookups, toPlanOutput } from './plan';
 
 // The plan of a run: what python/generate.py is handed, built without VS Code.
@@ -24,12 +25,13 @@ const ORDERS = table('orders', [
 	column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
 ]);
 
-function sources(tables: Record<string, Table>): PlanSources {
+function sources(tables: Record<string, Table>, chains: ChainSource[] = []): PlanSources {
 	return {
 		tables: Object.entries(tables).map(([relativePath, item]) => ({ relativePath, table: item })),
 		generators: toGeneratorList([]),
 		lookups: [],
 		fileGenerators: [],
+		chains,
 	};
 }
 
@@ -285,6 +287,7 @@ async function samplePlan(file: string): Promise<Plan> {
 			generators: toGeneratorList(items.generators),
 			lookups: items.lookups,
 			fileGenerators: items.fileGenerators,
+			chains: items.chains,
 		}),
 	);
 }
@@ -356,18 +359,24 @@ test('the mark of a column that is no foreign key does not count', () => {
 	assert.deepEqual(plan.tables[0].columns.map((c) => c.fk_deferred), [false, false]);
 });
 
-const BACK_AND_FORTH = {
+/** The chain as its file defines it, and the entry of a project that has it created four times. */
+const BACK_AND_FORTH_FILE: ChainSource = {
+	relativePath: 'chains/back-and-forth.tdchain',
 	name: 'Back and forth',
-	records: '4',
-	steps: [
-		{ table: 'shop.holders', conditions: [{ column: 'segment', operator: '=', value: ' vip ' }] },
-		{ table: 'shop.cards', link: { table: 'shop.holders', column: 'main_card' }, conditions: [{ column: 'kind', operator: '=', value: 'gold' }] },
-		{ table: 'shop.holders', link: { table: 'shop.cards', column: 'holder' }, conditions: [] },
-	],
+	chain: {
+		name: 'Back and forth',
+		description: '',
+		steps: [
+			{ table: 'shop.holders', conditions: [{ column: 'segment', operator: '=', value: ' vip ' }] },
+			{ table: 'shop.cards', link: { table: 'shop.holders', column: 'main_card' }, conditions: [{ column: 'kind', operator: '=', value: 'gold' }] },
+			{ table: 'shop.holders', link: { table: 'shop.cards', column: 'holder' }, conditions: [] },
+		],
+	},
 };
+const BACK_AND_FORTH = { name: 'Back and forth', records: '4' };
 
 test('every step of a chain reaches the table it belongs to, with what joins it to the steps next to it', () => {
-	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL)));
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL, [BACK_AND_FORTH_FILE])));
 	const [holders, cards] = plan.tables;
 	assert.deepEqual(holders.additional_records, [
 		{
@@ -404,17 +413,30 @@ test('every step of a chain reaches the table it belongs to, with what joins it 
 });
 
 test('a chain scales with the plan like a fixed count, every step alike', () => {
-	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL)));
+	const plan = planOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [BACK_AND_FORTH] }), sources(MUTUAL, [BACK_AND_FORTH_FILE])));
 	const counts = (scaled: Plan) => scaled.tables.flatMap((t) => t.additional_records.map((group) => group.count));
 	assert.deepEqual(counts(scalePlan(plan, 10)), [40, 40, 40]);
 	assert.deepEqual(counts(scalePlan(plan, 0.1)), [1, 1, 1]);
 });
 
-test('a chain that cannot be created stops the plan with the message of the Problems view', () => {
-	const broken = { name: 'Broken', records: 'many', steps: [{ table: 'shop.holders', conditions: [] }, { table: 'shop.nowhere', conditions: [] }] };
-	assert.deepEqual(errorsOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [broken] }), sources(MUTUAL))), [
+test('a chain that cannot be created stops the plan — with what is wrong with its definition, not a pointer to its file', () => {
+	const broken: ChainSource = {
+		relativePath: 'chains/broken.tdchain',
+		name: 'Broken',
+		chain: { name: 'Broken', description: '', steps: [{ table: 'shop.holders', conditions: [] }, { table: 'shop.nowhere', conditions: [] }] },
+	};
+	const selected = project(MUTUAL_COUNTS, { chains: [{ name: 'Broken', records: 'many' }, { name: 'Gone', records: '1' }] });
+	assert.deepEqual(errorsOf(buildPlan('/work', selected, sources(MUTUAL, [broken]))), [
 		'Chain "Broken": "many" is not a number of chains — use a whole number from 1 on.',
 		'Chain "Broken", step 2: table "shop.nowhere" was not found. It may have been deleted, renamed, or moved.',
+		'Chain "Gone" was not found. It may have been deleted or renamed.',
+	]);
+});
+
+test('a chain that is still written into the project stops the plan until it has moved into a file', () => {
+	const inline = { name: 'Old', records: '2', steps: BACK_AND_FORTH_FILE.chain?.steps };
+	assert.deepEqual(errorsOf(buildPlan('/work', project(MUTUAL_COUNTS, { chains: [inline] }), sources(MUTUAL))), [
+		'Chain "Old" is still written into the project. Chains are files of their own now — open the project in its editor to move it into one.',
 	]);
 });
 

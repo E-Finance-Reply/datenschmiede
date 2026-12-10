@@ -1,4 +1,12 @@
-import { formatChainIssueMessage, formatFileGeneratorIssueMessage, formatProjectIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
+import {
+	formatChainIssueMessage,
+	formatFileGeneratorIssueMessage,
+	formatProjectChainIssueMessage,
+	formatProjectIssueMessage,
+	formatTableIssueMessage,
+} from '../diagnosticMessages';
+import { findStepLines } from '../chain/toml';
+import { validateChain } from '../chain/validation';
 import { l10n } from '../l10n';
 import { validateFileGenerator } from '../filegen/validation';
 import { GeneratorBase } from '../generator/base';
@@ -7,9 +15,9 @@ import { findParameterLineInfo, isKnownParameterType } from '../generator/toml';
 import { KnownLookupRef, KnownTableRef } from '../generator/types';
 import { findLookupLineInfo } from '../lookup/csv';
 import { parseWeight } from '../lookup/model';
-import { chainTitle, validateChains } from '../project/chains';
+import { chainTitle, validateProjectChains } from '../project/chains';
 import { chainsOf } from '../project/model';
-import { findChainLineInfo, findProjectKeyLine, findTableLineInfo } from '../project/toml';
+import { findChainLines, findProjectKeyLine, findTableLineInfo } from '../project/toml';
 import { buildTableRows, validateProjectRecords, validateProjectSettings, validateRequiredTables } from '../project/validation';
 import { logicalTableName } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
@@ -17,6 +25,7 @@ import { findColumnLineInfo, findOutputLine, findTableNameLine } from '../table/
 import { OUTPUT_ISSUE_INDEX, findColumnCycle, findTableCycle, validateTable } from '../table/validation';
 import { Finding, WorkspaceFindings, lineFinding, parseErrorFindings } from './findings';
 import {
+	ChainItem,
 	FileGeneratorItem,
 	GeneratorItem,
 	LookupItem,
@@ -31,7 +40,7 @@ import {
 
 /**
  * The validation of a whole workspace: every `.td`, `.tdproject`, `.lkp`,
- * `.tdgen` and `.filegen` file, including what only shows across files
+ * `.tdgen`, `.filegen` and `.tdchain` file, including what only shows across files
  * (references, duplicate names, cycles). Without VS Code: the Problems view
  * (src/diagnostics.ts) and the `validate` command of the command line report
  * exactly these findings.
@@ -67,9 +76,12 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 	for (const entry of items.lookups) {
 		findings.set(entry, checkLookup(entry));
 	}
+	for (const entry of items.chains) {
+		findings.set(entry, checkChain(entry, items.tables));
+	}
 
 	// A name that two files claim: everything refers to generators, file
-	// generators and lookup lists by name, exactly as to tables.
+	// generators, lookup lists and chains by name, exactly as to tables.
 	checkDuplicateNames(
 		items.generators,
 		findings,
@@ -112,8 +124,23 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 			),
 	);
 
+	checkDuplicateNames(
+		items.chains,
+		findings,
+		// As with the lists: a file that does not parse is no rival to one that does.
+		(entry) => (entry.chain ? entry.name : ''),
+		(lines) => findTableNameLine(lines),
+		'duplicate-chain',
+		(name, others) =>
+			l10n.t(
+				'The chain name "{0}" is also used by {1}. A project refers to a chain by name — which of the files applies is a matter of their paths.',
+				name,
+				others,
+			),
+	);
+
 	for (const entry of items.projects) {
-		findings.set(entry, checkProject(entry, items.tables, generators));
+		findings.set(entry, checkProject(entry, items.tables, generators, items.chains));
 	}
 	return findings;
 }
@@ -295,8 +322,34 @@ function checkFileGenerator(entry: FileGeneratorItem): Finding[] {
 	});
 }
 
-/** Validates one project file (settings, record counts, missing table files, tables it needs but does not list). */
-function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators: GeneratorBase[]): Finding[] {
+/**
+ * Validates one chain file: its steps, what joins them and their conditions.
+ * A problem of a step sits on the line that opens the step, one of the chain
+ * as a whole on the line of its name.
+ */
+function checkChain(entry: ChainItem, tableEntries: TableItem[]): Finding[] {
+	const lines = entry.text.split('\n');
+	if (entry.error) {
+		return parseErrorFindings(entry.error, lines);
+	}
+	if (!entry.chain) {
+		return [];
+	}
+	const stepLines = findStepLines(entry.text);
+	const nameLine = findTableNameLine(lines);
+	return validateChain(entry.chain, tableEntries).map((issue) =>
+		lineFinding(
+			lines,
+			(issue.step !== undefined ? stepLines[issue.step] : undefined) ?? nameLine,
+			formatChainIssueMessage(issue, entry.name),
+			issue.kind,
+			false,
+		),
+	);
+}
+
+/** Validates one project file (settings, record counts, missing table files, tables it needs but does not list, its chains). */
+function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators: GeneratorBase[], chainEntries: ChainItem[]): Finding[] {
 	const lines = entry.text.split('\n');
 	if (entry.error) {
 		return parseErrorFindings(entry.error, lines);
@@ -320,15 +373,21 @@ function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators:
 		return lineFinding(lines, line ?? 0, formatProjectIssueMessage(issue), issue.kind, !!issue.warning);
 	});
 
-	// The chains of linked records: a problem of a step sits on the line that
-	// opens the step, one of the chain as a whole on the line that opens the chain.
+	// The chains the project selects: a problem sits on the line that opens the
+	// entry. What is wrong with a chain itself is reported in its own file.
 	const chains = chainsOf(entry.project);
 	if (chains.length > 0) {
-		const chainLines = findChainLineInfo(entry.text);
-		for (const issue of validateChains(entry.project, tableEntries)) {
-			const info = chainLines[issue.chain];
-			const line = (issue.step !== undefined ? info?.stepLines[issue.step] : undefined) ?? info?.chainLine ?? 0;
-			findings.push(lineFinding(lines, line, formatChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain)), issue.kind, false));
+		const chainLines = findChainLines(entry.text);
+		for (const issue of validateProjectChains(entry.project, chainEntries, tableEntries)) {
+			findings.push(
+				lineFinding(
+					lines,
+					chainLines[issue.chain] ?? 0,
+					formatProjectChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain)),
+					issue.kind,
+					false,
+				),
+			);
 		}
 	}
 	return findings;

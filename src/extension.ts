@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { TableEditorProvider } from './table/editorProvider';
 import { ProjectEditorProvider } from './project/editorProvider';
 import { LookupEditorProvider } from './lookup/editorProvider';
+import { ChainEditorProvider } from './chain/editorProvider';
 import { GeneratorNotebook } from './generator/notebook';
 import { FileGeneratorNotebook } from './filegen/notebook';
 import { WorkspaceDiagnostics } from './diagnostics';
@@ -10,6 +11,7 @@ import { previewFileCommand } from './table/commands/previewFile';
 import { registerPreviewDocuments } from './table/previewDocument';
 import { newProjectCommand } from './project/commands/newProject';
 import { newLookupCommand } from './lookup/commands/newLookup';
+import { newChainCommand } from './chain/commands/newChain';
 import { importLookupCsvCommand } from './lookup/commands/importLookupCsv';
 import { newGeneratorCommand } from './generator/commands/newGenerator';
 import { newFileGeneratorCommand } from './filegen/commands/newFileGenerator';
@@ -28,9 +30,9 @@ import { copyBigQuerySchemaQueryCommand, importTablesCommand } from './import/co
 import { useTranslator } from './l10n';
 
 /**
- * Extension entry point: wires up the three custom editors (.td, .tdproject,
- * .lkp), the generator notebook (.tdgen), workspace-wide diagnostics and the
- * `datenschmiede.*` commands. Everything registered here is pushed onto
+ * Extension entry point: wires up the four custom editors (.td, .tdproject,
+ * .lkp, .tdchain), the generator notebooks (.tdgen, .filegen), workspace-wide
+ * diagnostics and the `datenschmiede.*` commands. Everything registered here is pushed onto
  * `context.subscriptions` so VS Code disposes it on deactivation.
  */
 export function activate(context: vscode.ExtensionContext): void {
@@ -39,17 +41,19 @@ export function activate(context: vscode.ExtensionContext): void {
 	useTranslator((message, ...args) => vscode.l10n.t(message, ...args));
 
 	// Shared workspace index (ONE set of file watchers, ONE parse cache) used by
-	// diagnostics, the table editor and the project editor — see workspaceIndex.ts.
+	// diagnostics, the table editor, the project editor and the chain editor —
+	// see workspaceIndex.ts.
 	const index = new WorkspaceIndex();
 	context.subscriptions.push(index);
 
 	context.subscriptions.push(TableEditorProvider.register(context, index));
 	context.subscriptions.push(ProjectEditorProvider.register(context, index));
 	context.subscriptions.push(LookupEditorProvider.register(context));
+	context.subscriptions.push(ChainEditorProvider.register(context, index));
 	context.subscriptions.push(GeneratorNotebook.register(context));
 	context.subscriptions.push(FileGeneratorNotebook.register(context));
-	// The sidebar's four views (projects, lookup lists, generators, schema) -
-	// read-only views of the same index.
+	// The sidebar's five views (projects, schema, chains, lookup lists,
+	// generators) - read-only views of the same index.
 	registerSidebar(context, index);
 	registerSidebarCommands(context);
 	// Names and what refers to them: rename, usages, delete — and following a
@@ -68,6 +72,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('datenschmiede.newTable', onFile(newTableCommand)),
 		vscode.commands.registerCommand('datenschmiede.newProject', onFile(newProjectCommand)),
 		vscode.commands.registerCommand('datenschmiede.newLookup', onFile(newLookupCommand)),
+		vscode.commands.registerCommand('datenschmiede.newChain', onFile(newChainCommand)),
 		vscode.commands.registerCommand('datenschmiede.importLookupCsv', onFile(importLookupCsvCommand)),
 		vscode.commands.registerCommand('datenschmiede.newGenerator', onFile(newGeneratorCommand)),
 		vscode.commands.registerCommand('datenschmiede.newFileGenerator', onFile(newFileGeneratorCommand)),

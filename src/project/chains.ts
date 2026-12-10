@@ -1,76 +1,61 @@
 /**
- * Chains of linked records (see Chain in project/model.ts) read against the
- * tables of the workspace: what is wrong with a chain (validateChains), and
- * what a run has to create for one (buildChainGroups) — one group of records
+ * The chains of linked records a project has a run create (see ProjectChain in
+ * project/model.ts), read against the chain files and the tables of the
+ * workspace: what keeps one from being created (validateProjectChains), and
+ * what a run has to create for it (buildChainGroups) — one group of records
  * per step, with the foreign keys that join it to the groups next to it.
+ *
+ * What a chain itself says, and what is wrong with THAT, is read in
+ * chain/validation.ts; here it meets the project: is there a chain of the
+ * name, how often is it created, does the project list the tables it needs.
  *
  * Deliberately free of any vscode dependency: the Problems view, the project
  * editor, the plan of a run and the estimate of the generated files all read
- * a chain through this module, so they cannot disagree about it.
+ * the chains of a project through this module, so they cannot disagree.
  */
 
-import { Chain, Project, chainsOf } from './model';
-import {
-	FK_CONDITION_OPERATORS,
-	FkCondition,
-	Table,
-	fkConditionNeedsValue,
-	fkConditionsOf,
-	outgoingFkColumn,
-	parseAdditionalRecords,
-} from '../table/model';
+import { Chain } from '../chain/model';
+import { ChainIssue, ChainTableSource, resolveChain, tablesByLabel } from '../chain/validation';
+import { Project, ProjectChain, chainsOf } from './model';
+import { FkCondition, outgoingFkColumn, parseAdditionalRecords } from '../table/model';
 
-/** A table file as the chains need it (see TableItem in workspace/items.ts). */
-export interface ChainTableSource {
+export type { ChainTableSource } from '../chain/validation';
+
+/** A chain file as a project needs it (see ChainItem in workspace/items.ts). */
+export interface ChainSource {
 	relativePath: string;
-	/** Logical identity (`schema.name`), falling back to the path. */
-	label: string;
-	table: Table | null;
+	/** The name projects refer to the chain by (see chainNameOf in chain/model.ts). */
+	name: string;
+	/** The parsed chain, `null` for a file that cannot be read. */
+	chain: Chain | null;
 }
 
-export type ChainIssueKind =
-	/** The chain has no number of records. */
+export type ProjectChainIssueKind =
+	/** An entry names no chain. */
+	| 'chain-name-missing'
+	/** `detail`: the name, which no chain file of the workspace carries. */
+	| 'chain-not-found'
+	/** The chain is still written into the project instead of being a file of its own (see ProjectChain.steps). */
+	| 'chain-inline'
+	/** The entry has no number of chains to create. */
 	| 'chain-records-missing'
 	/** `detail`: what was typed instead of a whole number from 1 on. */
 	| 'chain-records-invalid'
-	| 'chain-no-steps'
-	/** A step names no table. */
-	| 'chain-table-missing'
-	/** `detail`: the table a step names, which no file of the workspace defines. */
-	| 'chain-table-not-found'
 	/** `detail`: the table a step names, which the project does not list — a run would not generate it. */
 	| 'chain-table-not-in-project'
-	/** `detail`: the table, `detail2`: the lookup list that leads it — one record per list row, so none can be added. */
-	| 'chain-table-lookup-led'
-	/** A step after the first does not say which foreign key joins it to the step before. */
-	| 'chain-link-missing'
-	/** `detail`: `table.column`, which is no foreign key column (any more). */
-	| 'chain-link-not-found'
-	/** `detail`: `table.column`, a foreign key that does not join the tables of the two steps. */
-	| 'chain-link-unrelated'
-	/** `detail`: the table both steps name — a reference of a table to itself (a hierarchy) cannot be part of a chain. */
-	| 'chain-link-self'
-	/** `detail`: `table.column`, which would have to point at the record before AND the one after. */
-	| 'chain-link-twice'
-	| 'chain-condition-column-missing'
-	/** `detail`: the column, `detail2`: the table that has none of that name. */
-	| 'chain-condition-column-not-found'
-	/** `detail`: the comparison that is none of FK_CONDITION_OPERATORS. */
-	| 'chain-condition-operator-invalid'
-	/** `detail`: the column whose comparison needs a value. */
-	| 'chain-condition-value-missing';
+	/** The chain itself has problems — `detail`: its file, `issues`: what is wrong with it. */
+	| 'chain-invalid';
 
-/** A single problem found in a chain of a project. */
-export interface ChainIssue {
-	/** Index of the chain in `Project.chains`. */
+/** A single problem of one of the chains a project selects. */
+export interface ProjectChainIssue {
+	/** Index of the entry in `Project.chains`. */
 	chain: number;
-	/** Index of the step the problem belongs to; absent for a problem of the chain as a whole. */
+	kind: ProjectChainIssueKind;
+	/** Index of the step the problem is about, where it is about one. */
 	step?: number;
-	/** Index of the condition within the step, for the problems of one. */
-	condition?: number;
-	kind: ChainIssueKind;
 	detail?: string;
-	detail2?: string;
+	/** `chain-invalid` only: the problems of the chain's own definition (see validateChain). */
+	issues?: ChainIssue[];
 }
 
 /** A condition in the form a plan carries it (see PlanColumn.fk_conditions). */
@@ -86,9 +71,9 @@ export interface ChainCondition {
  * another group.
  */
 export interface ChainGroup {
-	/** Identifies the group within a plan: `chain:<chain index>:<step index>`. */
+	/** Identifies the group within a plan: `chain:<index in the project>:<step index>`. */
 	id: string;
-	/** What the messages of a run call the chain: its name, or `#2` for an unnamed second one. */
+	/** What the messages of a run call the chain: its name. */
 	chain: string;
 	chainIndex: number;
 	/** Number of the step, from 1. */
@@ -112,112 +97,76 @@ export interface ChainGroup {
 	claim: string | null;
 }
 
-/** What a chain is called where it has no name: its number. */
-export function chainTitle(chain: Pick<Chain, 'name'>, index: number): string {
+/** What a chain of a project is called where its entry has no name: its number. */
+export function chainTitle(chain: Pick<ProjectChain, 'name'>, index: number): string {
 	return (chain.name ?? '').trim() || `#${index + 1}`;
+}
+
+/**
+ * The chain files of the workspace by name. Of two files with the same name
+ * the first one counts, as everywhere else; a file that cannot be read defines
+ * no chain.
+ */
+export function chainsByName(sources: ChainSource[]): Map<string, ChainSource> {
+	const byName = new Map<string, ChainSource>();
+	for (const source of sources) {
+		if (source.chain && !byName.has(source.name)) {
+			byName.set(source.name, source);
+		}
+	}
+	return byName;
 }
 
 function toChainCondition(condition: FkCondition): ChainCondition {
 	return { column: condition.column.trim(), operator: condition.operator.trim() || '=', value: condition.value.trim() };
 }
 
-/** One chain read against the tables: its problems, and — only where it has none — its groups. */
-function resolveChain(
-	chain: Chain,
+/** One entry of a project read against the workspace: its problems, and — only where it has none — its groups. */
+function resolveProjectChain(
+	selected: ProjectChain,
 	chainIndex: number,
+	byName: Map<string, ChainSource>,
 	byLabel: Map<string, ChainTableSource>,
 	listed: ReadonlySet<string>,
 	limit: number | undefined,
-): { issues: ChainIssue[]; groups: ChainGroup[] } {
-	const issues: ChainIssue[] = [];
-	const steps = Array.isArray(chain.steps) ? chain.steps : [];
+): { issues: ProjectChainIssue[]; groups: ChainGroup[] } {
+	const issues: ProjectChainIssue[] = [];
+	if (Array.isArray(selected.steps)) {
+		// Nothing else is said about a chain that has to move first.
+		return { issues: [{ chain: chainIndex, kind: 'chain-inline' }], groups: [] };
+	}
 
-	const rawRecords = (chain.records ?? '').trim();
+	const rawRecords = (selected.records ?? '').trim();
 	const records = parseAdditionalRecords(rawRecords);
 	if (rawRecords === '') {
 		issues.push({ chain: chainIndex, kind: 'chain-records-missing' });
 	} else if (records === null) {
 		issues.push({ chain: chainIndex, kind: 'chain-records-invalid', detail: rawRecords });
 	}
-	if (steps.length === 0) {
-		issues.push({ chain: chainIndex, kind: 'chain-no-steps' });
+
+	const name = (selected.name ?? '').trim();
+	if (!name) {
+		issues.push({ chain: chainIndex, kind: 'chain-name-missing' });
+		return { issues, groups: [] };
+	}
+	const source = byName.get(name);
+	const chain = source?.chain;
+	if (!source || !chain) {
+		issues.push({ chain: chainIndex, kind: 'chain-not-found', detail: name });
+		return { issues, groups: [] };
 	}
 
-	const labels = steps.map((step) => (step.table ?? '').trim());
-	const tables = labels.map((label) => (label ? byLabel.get(label)?.table ?? null : null));
-	/** The foreign keys that join the steps: the step that carries the column, the one it points at. */
-	const links: { step: number; child: number; parent: number; column: string; parentColumn: string; conditions: FkCondition[] }[] = [];
-
-	steps.forEach((step, index) => {
-		const label = labels[index];
-		const table = tables[index];
-		if (!label) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-table-missing' });
-		} else if (!table) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-table-not-found', detail: label });
-		} else if (!listed.has(byLabel.get(label)?.relativePath ?? '')) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-table-not-in-project', detail: label });
-		} else if (table.drivingLookup.trim()) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-table-lookup-led', detail: label, detail2: table.drivingLookup.trim() });
-		}
-
-		(Array.isArray(step.conditions) ? step.conditions : []).forEach((condition, conditionIndex) => {
-			const at = { chain: chainIndex, step: index, condition: conditionIndex };
-			const column = (condition.column ?? '').trim();
-			const operator = (condition.operator ?? '').trim() || '=';
-			if (!column) {
-				issues.push({ ...at, kind: 'chain-condition-column-missing' });
-			} else if (table && !table.columns.some((c) => c.name.trim() === column)) {
-				issues.push({ ...at, kind: 'chain-condition-column-not-found', detail: column, detail2: label });
-			}
-			if (!(FK_CONDITION_OPERATORS as readonly string[]).includes(operator)) {
-				issues.push({ ...at, kind: 'chain-condition-operator-invalid', detail: operator });
-			} else if (fkConditionNeedsValue(operator) && (condition.value ?? '').trim() === '') {
-				issues.push({ ...at, kind: 'chain-condition-value-missing', detail: column });
-			}
-		});
-
-		if (index === 0) {
-			// The first step has nothing before it to be joined to.
-			return;
-		}
-		const previous = labels[index - 1];
-		const linkTable = (step.link?.table ?? '').trim();
-		const linkColumn = (step.link?.column ?? '').trim();
-		if (!table || !tables[index - 1]) {
-			// A missing table is reported above; without it there is no foreign key to choose.
-			return;
-		}
-		if (label === previous) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-self', detail: label });
-			return;
-		}
-		if (!linkTable || !linkColumn) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-missing' });
-			return;
-		}
-		const child = linkTable === label ? index : linkTable === previous ? index - 1 : -1;
-		const named = `${linkTable}.${linkColumn}`;
-		if (child < 0) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-unrelated', detail: named });
-			return;
-		}
-		const parent = child === index ? index - 1 : index;
-		const carrier = tables[child];
-		if (!carrier) {
-			// Its table is missing, which is said above.
-			return;
-		}
-		const column = carrier.columns.find((c) => c.fk && c.name.trim() === linkColumn);
-		if (!column) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-not-found', detail: named });
-		} else if (column.fkTable.trim() !== labels[parent]) {
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-unrelated', detail: named });
-		} else if (links.some((link) => link.child === child && link.column === linkColumn)) {
-			// One column holds one value: it cannot point at the record before and the one after.
-			issues.push({ chain: chainIndex, step: index, kind: 'chain-link-twice', detail: named });
-		} else {
-			links.push({ step: index, child, parent, column: linkColumn, parentColumn: column.fkColumn.trim(), conditions: fkConditionsOf(column) });
+	const resolved = resolveChain(chain, byLabel);
+	if (resolved.issues.length > 0) {
+		issues.push({ chain: chainIndex, kind: 'chain-invalid', detail: source.relativePath, issues: resolved.issues });
+	}
+	// A table the project does not list would not be generated. Said once per
+	// table, at the first step that names it.
+	const unlisted = new Set<string>();
+	resolved.labels.forEach((label, step) => {
+		if (resolved.tables[step] && !listed.has(resolved.paths[step]) && !unlisted.has(label)) {
+			unlisted.add(label);
+			issues.push({ chain: chainIndex, kind: 'chain-table-not-in-project', step, detail: label });
 		}
 	});
 
@@ -225,21 +174,21 @@ function resolveChain(
 		return { issues, groups: [] };
 	}
 
-	const title = chainTitle(chain, chainIndex);
+	const steps = chain.steps;
 	const count = limit === undefined ? records : Math.min(records, limit);
 	const groups = steps.map((step, index): ChainGroup => ({
 		id: `chain:${chainIndex}:${index}`,
-		chain: title,
+		chain: name,
 		chainIndex,
 		step: index + 1,
-		table: labels[index],
+		table: resolved.labels[index],
 		count,
 		conditions: (Array.isArray(step.conditions) ? step.conditions : []).map(toChainCondition),
 		links: [],
 		keep: [],
 		claim: null,
 	}));
-	for (const link of links) {
+	for (const link of resolved.links) {
 		const child = groups[link.child];
 		const parent = groups[link.parent];
 		child.links.push({ column: link.column, table: parent.table, group: parent.id });
@@ -253,7 +202,7 @@ function resolveChain(
 				parent.conditions.push(condition);
 			}
 		}
-		const carrier = tables[link.child];
+		const carrier = resolved.tables[link.child];
 		if (carrier && outgoingFkColumn(carrier, child.table)?.name.trim() === link.column) {
 			child.claim = link.column;
 		}
@@ -261,43 +210,43 @@ function resolveChain(
 	return { issues, groups };
 }
 
-function resolveChains(project: Project, entries: ChainTableSource[], limit?: number): { issues: ChainIssue[]; groups: ChainGroup[] } {
-	const chains = chainsOf(project);
-	if (chains.length === 0) {
+function resolveProjectChains(
+	project: Project,
+	chains: ChainSource[],
+	tables: ChainTableSource[],
+	limit?: number,
+): { issues: ProjectChainIssue[]; groups: ChainGroup[] } {
+	const selected = chainsOf(project);
+	if (selected.length === 0) {
 		return { issues: [], groups: [] };
 	}
-	// Of two files with the same logical name the first one counts, as everywhere else.
-	const byLabel = new Map<string, ChainTableSource>();
-	for (const entry of entries) {
-		if (entry.table && !byLabel.has(entry.label)) {
-			byLabel.set(entry.label, entry);
-		}
-	}
+	const byName = chainsByName(chains);
+	const byLabel = tablesByLabel(tables);
 	const listed = new Set(project.tables.map((table) => table.path));
-	const issues: ChainIssue[] = [];
+	const issues: ProjectChainIssue[] = [];
 	const groups: ChainGroup[] = [];
-	chains.forEach((chain, index) => {
-		const resolved = resolveChain(chain, index, byLabel, listed, limit);
+	selected.forEach((chain, index) => {
+		const resolved = resolveProjectChain(chain, index, byName, byLabel, listed, limit);
 		issues.push(...resolved.issues);
 		groups.push(...resolved.groups);
 	});
 	return { issues, groups };
 }
 
-/** Everything that keeps the chains of a project from being created, chain by chain and step by step. */
-export function validateChains(project: Project, entries: ChainTableSource[]): ChainIssue[] {
-	return resolveChains(project, entries).issues;
+/** Everything that keeps the chains of a project from being created, entry by entry. */
+export function validateProjectChains(project: Project, chains: ChainSource[], tables: ChainTableSource[]): ProjectChainIssue[] {
+	return resolveProjectChains(project, chains, tables).issues;
 }
 
 /**
  * The groups of records a run creates for the chains of a project, in the
  * order of chains and steps. A chain with a problem contributes nothing: it is
- * reported (validateChains) and a run refuses to start over it.
+ * reported (validateProjectChains) and a run refuses to start over it.
  *
  * @param limit An upper bound for the number of chains (a handful for a preview).
  */
-export function buildChainGroups(project: Project, entries: ChainTableSource[], limit?: number): ChainGroup[] {
-	return resolveChains(project, entries, limit).groups;
+export function buildChainGroups(project: Project, chains: ChainSource[], tables: ChainTableSource[], limit?: number): ChainGroup[] {
+	return resolveProjectChains(project, chains, tables, limit).groups;
 }
 
 /**
@@ -316,20 +265,11 @@ export function chainRecordsByTable(groups: ChainGroup[]): Map<string, number> {
 }
 
 /**
- * The foreign keys that can join a step's table to the table of the step
- * before, for the editor to choose from: every foreign key column of either
- * table that points at the other one, the ones of the step's own table first.
+ * The table files the steps of a chain name, each once, in the order of the
+ * steps — what a project has to list for the chain to be created (selecting a
+ * chain in the project editor adds them).
  */
-export function chainLinkOptions(
-	table: { label: string; table: Table | null },
-	previous: { label: string; table: Table | null },
-): { table: string; column: string }[] {
-	if (!table.label || !previous.label || table.label === previous.label) {
-		return [];
-	}
-	const between = (from: { label: string; table: Table | null }, to: string) =>
-		(from.table?.columns ?? [])
-			.filter((column) => column.fk && column.name.trim() !== '' && column.fkTable.trim() === to)
-			.map((column) => ({ table: from.label, column: column.name.trim() }));
-	return [...between(table, previous.label), ...between(previous, table.label)];
+export function chainTablePaths(chain: Chain, tables: ChainTableSource[]): string[] {
+	const paths = resolveChain(chain, tablesByLabel(tables)).paths.filter((path) => path !== '');
+	return [...new Set(paths)];
 }
