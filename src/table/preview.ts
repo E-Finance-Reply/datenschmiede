@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
 import { parseTableText } from './toml';
-import { listTables } from './repository';
+import { TableEntry, listTables } from './repository';
 import { computeRequiredClosure } from './references';
 import { listGenerators } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
 import { listFileGenerators } from '../filegen/repository';
+import { GeneratorBase } from '../generator/base';
 import { CustomGenerator } from '../generator/custom';
 import { resolveAnyInterpreter } from '../project/python';
 import {
@@ -22,7 +23,7 @@ import { tableLabel, toGeneratorList } from '../workspace/items';
 import { log, showErrorWithDetails } from '../outputChannel';
 
 /** Number of records produced for a table preview. */
-const PREVIEW_LIMIT = 20;
+export const PREVIEW_LIMIT = 20;
 
 /** Column names and generated rows of a preview run. */
 export interface PreviewResult {
@@ -89,14 +90,46 @@ export async function runTablePreview(
 	}
 	const targetLabel = tableLabel(target.table, target.relativePath);
 
-	// Generate the FK/generator closure as well, each table with a fixed count —
-	// the project's cardinalities are irrelevant for a preview.
-	const closure = computeRequiredClosure(new Set([targetPath]), entries, generators);
 	const errors: string[] = [];
 	const usedCustomGenerators = new Map<string, CustomGenerator>();
+	const tables = previewTables([targetPath], entries, generators, errors, usedCustomGenerators);
+
+	if (errors.length > 0) {
+		void vscode.window.showErrorMessage(vscode.l10n.t('Cannot generate test data: {0}', errors[0]));
+		return null;
+	}
+
+	const plan: Plan = {
+		project_dir: vscode.Uri.joinPath(document.uri, '..').fsPath,
+		output_path: '',
+		project_name: '',
+		tables,
+		lookups: toPlanLookups(lookupEntries),
+		custom_generators: toPlanCustomGenerators(usedCustomGenerators),
+		file_generators: toPlanFileGenerators(fileGeneratorEntries),
+		preview: { table: targetLabel, limit: PREVIEW_LIMIT },
+	};
+	return runPreviewPlan(context, document, plan, interpreter.path);
+}
+
+/**
+ * The tables of a preview in plan format: the given ones and everything they
+ * need (the FK/generator closure), each with the fixed count PREVIEW_LIMIT —
+ * the project's cardinalities are irrelevant for a preview. Problems are added
+ * to `errors`.
+ */
+export function previewTables(
+	targetPaths: string[],
+	entries: TableEntry[],
+	generators: GeneratorBase[],
+	errors: string[],
+	usedCustomGenerators: Map<string, CustomGenerator>,
+): PlanTable[] {
+	const byPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+	const closure = computeRequiredClosure(new Set(targetPaths), entries, generators);
 	const tables: PlanTable[] = [];
 	// As a set: where two tables reference each other, the closure leads back to the table itself.
-	for (const path of new Set([targetPath, ...closure])) {
+	for (const path of new Set([...targetPaths, ...closure])) {
 		const entry = byPath.get(path);
 		if (!entry?.table) {
 			continue;
@@ -122,23 +155,24 @@ export async function runTablePreview(
 	// The records a foreign key adds to the table it points at are part of the
 	// preview as well — a handful of them: enough to see the reference at work.
 	attachAdditionalRecords(tables, errors, PREVIEW_LIMIT);
+	return tables;
+}
 
-	if (errors.length > 0) {
-		void vscode.window.showErrorMessage(vscode.l10n.t('Cannot generate test data: {0}', errors[0]));
-		return null;
-	}
-
-	const plan: Plan = {
-		project_dir: vscode.Uri.joinPath(document.uri, '..').fsPath,
-		output_path: '',
-		project_name: '',
-		tables,
-		lookups: toPlanLookups(lookupEntries),
-		custom_generators: toPlanCustomGenerators(usedCustomGenerators),
-		file_generators: toPlanFileGenerators(fileGeneratorEntries),
-		preview: { table: targetLabel, limit: PREVIEW_LIMIT },
-	};
-
+/**
+ * Runs a preview plan (one with `preview` set) through the Python runner and
+ * returns what it reports for the target — or `null` on errors, which this
+ * function shows itself.
+ *
+ * @param document The file the preview is of: its folder is where the runner works.
+ */
+export async function runPreviewPlan(
+	context: vscode.ExtensionContext,
+	document: vscode.TextDocument,
+	plan: Plan,
+	pythonPath: string,
+): Promise<PreviewResult | null> {
+	const targetLabel = plan.preview?.table ?? '';
+	const interpreter = { path: pythonPath };
 	const planUri = await writePlanFile(context, plan, 'preview');
 
 	log(`Preview "${targetLabel}" — ${interpreter.path}`);

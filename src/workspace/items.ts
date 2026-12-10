@@ -14,13 +14,12 @@ import { FileGeneratorFile } from '../filegen/model';
 import { parseFileGeneratorText } from '../filegen/toml';
 import { Project } from '../project/model';
 import { parseProjectText } from '../project/toml';
-import { Chain, chainFileName, chainNameOf } from '../chain/model';
-import { parseChainText } from '../chain/toml';
+import { SetDefinition, SetSourceTable, logicalSetName } from '../setop/model';
+import { parseSetText } from '../setop/toml';
 
 /**
  * The files of a workspace as data: path, raw text and parsed model of every
- * `.td`, `.tdgen`, `.lkp`, `.filegen`, `.tdchain` and `.tdproject` file —
- * without VS Code.
+ * `.td`, `.tdset`, `.tdgen`, `.lkp`, `.filegen` and `.tdproject` file — without VS Code.
  *
  * The extension host reads them through the workspace index and adds the URI
  * (see the `repository.ts` of each folder); the command line reads them from
@@ -42,6 +41,14 @@ export interface WorkspaceItem {
 export interface TableItem extends WorkspaceItem {
 	/** The parsed table, or `null` if the file is not valid TOML (or could not be read). */
 	table: Table | null;
+	/** Logical identity (`schema.name`), falling back to `relativePath` when no name is set or on a parse error. */
+	label: string;
+}
+
+/** A `.tdset` file. */
+export interface SetItem extends WorkspaceItem {
+	/** The parsed set operation, or `null` if the file is not valid TOML (or could not be read). */
+	set: SetDefinition | null;
 	/** Logical identity (`schema.name`), falling back to `relativePath` when no name is set or on a parse error. */
 	label: string;
 }
@@ -74,14 +81,6 @@ export interface ProjectItem extends WorkspaceItem {
 	project: Project | null;
 }
 
-/** A `.tdchain` file. */
-export interface ChainItem extends WorkspaceItem {
-	/** The parsed chain, or `null` if the file is not valid TOML (or could not be read). */
-	chain: Chain | null;
-	/** Referenceable name: the chain's own, otherwise the file name without its extension (see chainNameOf). */
-	name: string;
-}
-
 /** Every file of a workspace, each kind in path order. */
 export interface WorkspaceItems {
 	tables: TableItem[];
@@ -89,15 +88,15 @@ export interface WorkspaceItems {
 	lookups: LookupItem[];
 	projects: ProjectItem[];
 	fileGenerators: FileGeneratorItem[];
-	chains: ChainItem[];
+	sets: SetItem[];
 }
 
 /** File kind by extension. */
-export type WorkspaceFileKind = 'td' | 'tdgen' | 'lkp' | 'tdproject' | 'filegen' | 'tdchain';
+export type WorkspaceFileKind = 'td' | 'tdgen' | 'lkp' | 'tdproject' | 'filegen' | 'tdset';
 
 /** Maps a path to its file kind, or `null` for a file that is none of this extension's. */
 export function fileKindOf(path: string): WorkspaceFileKind | null {
-	const match = /\.(td|tdgen|lkp|tdproject|filegen|tdchain)$/.exec(path);
+	const match = /\.(td|tdgen|lkp|tdproject|filegen|tdset)$/.exec(path);
 	return match ? (match[1] as WorkspaceFileKind) : null;
 }
 
@@ -119,6 +118,19 @@ export function readTableItem(relativePath: string, text: string | null): TableI
 		return { relativePath, text, table, error: null, label: tableLabel(table, relativePath) };
 	} catch (err) {
 		return { relativePath, text, table: null, error: asParseError(err), label: relativePath };
+	}
+}
+
+/** Reads a `.tdset` file from its raw text — see {@link readTableItem}. */
+export function readSetItem(relativePath: string, text: string | null): SetItem {
+	if (text === null) {
+		return { relativePath, text: '', set: null, error: null, label: relativePath };
+	}
+	try {
+		const set = parseSetText(text);
+		return { relativePath, text, set, error: null, label: logicalSetName(set) || relativePath };
+	} catch (err) {
+		return { relativePath, text, set: null, error: asParseError(err), label: relativePath };
 	}
 }
 
@@ -173,20 +185,6 @@ export function readProjectItem(relativePath: string, text: string | null): Proj
 	}
 }
 
-/** Reads a `.tdchain` file from its raw text — see {@link readTableItem}. */
-export function readChainItem(relativePath: string, text: string | null): ChainItem {
-	const fallbackName = chainFileName(relativePath);
-	if (text === null) {
-		return { relativePath, text: '', chain: null, error: null, name: fallbackName };
-	}
-	try {
-		const chain = parseChainText(text);
-		return { relativePath, text, chain, error: null, name: chainNameOf(chain, relativePath) };
-	} catch (err) {
-		return { relativePath, text, chain: null, error: asParseError(err), name: fallbackName };
-	}
-}
-
 /**
  * Sorts workspace entries by their path — in place, and the same way wherever
  * files are listed (the index, a run, a preview, the command line). Where two
@@ -223,6 +221,25 @@ export function toTableOptions(entries: TableItem[]): KnownTableRef[] {
 			foreignKeys: entry.table ? ownForeignKeysOf(entry.table.columns) : {},
 			...(drivingLookup ? { drivingLookup } : {}),
 		});
+	}
+	return Array.from(byLabel.values()).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * Condenses tables into what a set operation needs to know of them: one row
+ * per logical identity (duplicates collapse to the first match, as in
+ * toTableOptions) with the data type of every named column.
+ */
+export function toSetSourceTables(entries: TableItem[]): SetSourceTable[] {
+	const byLabel = new Map<string, SetSourceTable>();
+	for (const entry of entries) {
+		if (byLabel.has(entry.label)) {
+			continue;
+		}
+		const columns = (entry.table?.columns ?? [])
+			.map((column) => ({ name: column.name.trim(), type: column.type || 'string' }))
+			.filter((column) => column.name.length > 0);
+		byLabel.set(entry.label, { label: entry.label, columns });
 	}
 	return Array.from(byLabel.values()).sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -318,7 +335,7 @@ export function toFileGeneratorOptions(entries: FileGeneratorItem[]): FileGenera
 
 /** Sorts raw files into a {@link WorkspaceItems}, each kind in path order. */
 export function buildWorkspaceItems(files: { relativePath: string; text: string | null }[]): WorkspaceItems {
-	const items: WorkspaceItems = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [], chains: [] };
+	const items: WorkspaceItems = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [], sets: [] };
 	for (const { relativePath, text } of sortByPath([...files])) {
 		switch (fileKindOf(relativePath)) {
 			case 'td':
@@ -336,8 +353,8 @@ export function buildWorkspaceItems(files: { relativePath: string; text: string 
 			case 'filegen':
 				items.fileGenerators.push(readFileGeneratorItem(relativePath, text));
 				break;
-			case 'tdchain':
-				items.chains.push(readChainItem(relativePath, text));
+			case 'tdset':
+				items.sets.push(readSetItem(relativePath, text));
 				break;
 		}
 	}

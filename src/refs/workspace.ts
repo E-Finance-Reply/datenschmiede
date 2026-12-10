@@ -26,11 +26,18 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			return { path: entry.relativePath, text: entry.text };
 		});
 
-	const names: ExistingNames = { tables: [], columns: {}, lookups: [], lookupColumns: {}, generators: [], fileGenerators: [], chains: [] };
+	const names: ExistingNames = { tables: [], columns: {}, lookups: [], lookupColumns: {}, generators: [], fileGenerators: [] };
 	for (const entry of snapshot.tables) {
 		if (entry.table) {
 			names.tables.push(entry.label);
 			names.columns[entry.label] = entry.table.columns.map((column) => column.name.trim()).filter((name) => name !== '');
+		}
+	}
+	// A set operation is named like a table: a table must not take its name.
+	for (const entry of snapshot.sets) {
+		if (entry.set && entry.label) {
+			names.tables.push(entry.label);
+			names.columns[entry.label] = entry.set.columns.map((column) => column.trim()).filter((name) => name !== '');
 		}
 	}
 	for (const entry of snapshot.lookups) {
@@ -49,21 +56,14 @@ export async function indexedWorkspace(index: WorkspaceIndex): Promise<IndexedWo
 			names.fileGenerators.push(name);
 		}
 	}
-	for (const entry of snapshot.chains) {
-		// A chain is called by its file where it has no name, like a list.
-		if (entry.chain) {
-			names.chains?.push(entry.name);
-		}
-	}
 
 	return {
 		workspace: {
 			tables: files(snapshot.tables),
+			sets: files(snapshot.sets),
 			lookups: files(snapshot.lookups),
 			generators: files(snapshot.generators),
 			fileGenerators: files(snapshot.fileGenerators),
-			chains: files(snapshot.chains),
-			projects: files(snapshot.projects),
 			generatorList: toGeneratorList(snapshot.generators, snapshot.fileGenerators),
 		},
 		projects: files(snapshot.projects),
@@ -91,14 +91,8 @@ export function replaceLines(edit: vscode.WorkspaceEdit, uri: vscode.Uri, change
 export async function applyRenamePlan(plan: RenamePlan, workspace: IndexedWorkspace): Promise<boolean> {
 	const edit = new vscode.WorkspaceEdit();
 	const texts = new Map<string, string>();
-	for (const file of [
-		...workspace.workspace.tables,
-		...workspace.workspace.lookups,
-		...workspace.workspace.generators,
-		...workspace.workspace.fileGenerators,
-		...(workspace.workspace.chains ?? []),
-		...workspace.projects,
-	]) {
+	const { tables, sets, lookups, generators, fileGenerators } = workspace.workspace;
+	for (const file of [...tables, ...sets, ...lookups, ...generators, ...fileGenerators]) {
 		texts.set(file.path, file.text);
 	}
 	const changed: vscode.Uri[] = [];

@@ -6,10 +6,10 @@ import { withTablePath } from './usages';
 import { applyRenamePlan, indexedWorkspace, replaceLines, skippedList } from './workspace';
 
 /**
- * Following a rename that has already happened: a table, a column, a list or
- * a chain was renamed in its editor, a generator in its notebook, a `.td` file
- * in the explorer — and what refers to it by the old name is offered to be
- * updated.
+ * Following a rename that has already happened: a table, a column or a list
+ * was renamed in its editor, a generator in its notebook, a `.td` or `.tdset`
+ * file in the explorer — and what refers to it by the old name is offered to
+ * be updated.
  *
  * Whether that happens is the user's choice
  * (`datenschmiede.updateReferencesOnRename`): asked each time, always, or
@@ -89,8 +89,6 @@ class ReferenceFollower {
 					return [defined(names.generators, rename.from), defined(names.generators, to)];
 				case 'fileGenerator':
 					return [defined(names.fileGenerators, rename.from), defined(names.fileGenerators, to)];
-				case 'chain':
-					return [defined(names.chains, rename.from), defined(names.chains, to)];
 			}
 		})();
 		if (stillThere > 0 || sharing > 1) {
@@ -171,9 +169,9 @@ class ReferenceFollower {
 	}
 
 	/**
-	 * The edit that keeps the projects in step with `.td` files that are about
-	 * to be renamed or moved (alone or with their folder): a project lists its
-	 * tables by path.
+	 * The edit that keeps the projects in step with `.td` and `.tdset` files
+	 * that are about to be renamed or moved (alone or with their folder): a
+	 * project lists its tables and its set operations by path.
 	 */
 	public async projectPathEdit(files: readonly { oldUri: vscode.Uri; newUri: vscode.Uri }[]): Promise<vscode.WorkspaceEdit> {
 		const edit = new vscode.WorkspaceEdit();
@@ -182,7 +180,7 @@ class ReferenceFollower {
 		}
 		const snapshot = await this.index.snapshot();
 		const relative = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, false);
-		/** Old path -> new path of every table file that moves. */
+		/** Old path -> new path of every table file and every set operation file that moves. */
 		const moved = new Map<string, string>();
 		for (const { oldUri, newUri } of files) {
 			if (!vscode.workspace.getWorkspaceFolder(oldUri) || !vscode.workspace.getWorkspaceFolder(newUri)) {
@@ -190,7 +188,7 @@ class ReferenceFollower {
 			}
 			const from = relative(oldUri);
 			const to = relative(newUri);
-			for (const entry of snapshot.tables) {
+			for (const entry of [...snapshot.tables, ...snapshot.sets]) {
 				if (entry.relativePath === from) {
 					moved.set(from, to);
 				} else if (entry.relativePath.startsWith(`${from}/`)) {

@@ -7,7 +7,6 @@
  */
 
 import { parseDateTimeText } from '../dateText';
-import { ChainStep } from '../chain/model';
 
 /** One of the tables belonging to this project (selected on the tables tab of the project editor). */
 export interface ProjectTable {
@@ -25,34 +24,10 @@ export interface ProjectTable {
 	records?: string;
 }
 
-/**
- * One of the chains of linked records this project has a run create (selected
- * on the chains tab of the project editor). The chain itself — its steps,
- * what joins them and what their records have to meet — is a file of its own
- * (see Chain in chain/model.ts); the project names it and says how often it is
- * created, as it does for its tables.
- */
-export interface ProjectChain {
-	/**
-	 * Name of the chain (see chainNameOf in chain/model.ts). Unlike its tables,
-	 * a project refers to a chain by NAME: the file may move, a rename of the
-	 * chain is followed (see refs/rename.ts).
-	 */
-	name: string;
-	/**
-	 * How many such chains a run creates ON TOP of what the tables get anyway,
-	 * as typed — kept as a string like `ProjectTable.records`, so that
-	 * validation can report what is no number.
-	 */
-	records: string;
-	/**
-	 * The steps of a chain that is still written INTO the project — the form
-	 * chains had before they became files of their own. Only read so that
-	 * nothing is lost and the project editor can move the chain into a file
-	 * (see moveInlineChains in project/editorProvider.ts); a run does not
-	 * create a chain that is still here.
-	 */
-	steps?: ChainStep[];
+/** One of the set operations belonging to this project (selected on the tables tab, next to the tables). */
+export interface ProjectSet {
+	/** Workspace-relative path (POSIX separators) of the associated `.tdset` file. */
+	path: string;
 }
 
 /** The Python interpreter linked to this project (used by the generator run). */
@@ -101,21 +76,15 @@ export interface Project {
 	referenceDate: string;
 	tables: ProjectTable[];
 	/**
-	 * The chains of linked records a run creates on top (see ProjectChain).
-	 * Absent in a project that has none — and in one handed over by a form that
-	 * predates them, hence optional; read it with chainsOf.
+	 * The set operations a run computes once all tables are generated (see
+	 * setop/model.ts). Each needs the tables it combines to be among `tables`.
 	 */
-	chains?: ProjectChain[];
-}
-
-/** The chains of a project, an empty list where it has none. */
-export function chainsOf(project: Pick<Project, 'chains'>): ProjectChain[] {
-	return Array.isArray(project.chains) ? project.chains : [];
+	sets: ProjectSet[];
 }
 
 /** Creates a blank project, used when a new `.tdproject` file is created. */
 export function createEmptyProject(name = ''): Project {
-	return { name, description: '', python: null, outputPath: '', requirements: '', seed: '', referenceDate: '', tables: [] };
+	return { name, description: '', python: null, outputPath: '', requirements: '', seed: '', referenceDate: '', tables: [], sets: [] };
 }
 
 /**

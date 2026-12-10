@@ -4,23 +4,28 @@ import { runTablePreview } from '../preview';
 import { Table, outputExtension } from '../model';
 import { setPreviewContent } from '../previewDocument';
 import { customFormatName, isCustomFormat } from '../../filegen/model';
+import { setAsTable } from '../../setop/model';
+import { runSetPreview } from '../../setop/preview';
+import { parseSetText } from '../../setop/toml';
 import { tableLabel, toFileGeneratorOptions } from '../../workspace/items';
 import { WorkspaceIndex } from '../../workspaceIndex';
 
 /**
- * "Preview File" command (play button in the table editor's title bar, mirroring
- * the run button of the project editor).
+ * "Preview File" command (play button in the title bar of the table editor and
+ * of the set operation editor, mirroring the run button of the project editor).
  *
  * Generates 20 records with the table's current configuration and opens the
  * resulting file as a read-only document (see table/previewDocument.ts) — the
  * real thing the run would write, for every text file type, so it can be read,
  * searched and copied with the normal editor instead of a dialog. Nothing is
- * written to disk.
+ * written to disk. For a set operation (`.tdset`) the tables it combines are
+ * generated that way and the file of their result is shown (see
+ * setop/preview.ts).
  *
- * Which table is meant is resolved in three steps, so the one command covers
+ * Which file is meant is resolved in three steps, so the one command covers
  * both the button and the Command Palette: an explicitly passed resource (the
- * title bar hands one over), otherwise the table editor in front, otherwise the
- * user is asked — with a single `.td` in the workspace that question is skipped
+ * title bar hands one over), otherwise the editor in front, otherwise the user
+ * is asked — with a single such file in the workspace that question is skipped
  * too.
  */
 export async function previewFileCommand(
@@ -34,27 +39,35 @@ export async function previewFileCommand(
 	}
 
 	const document = await vscode.workspace.openTextDocument(uri);
-	let format: string;
+	const isSet = isSetFile(uri);
+	// What is written, as a table: for a set operation its result (the column
+	// types do not matter here — only the name and the output settings do).
+	let table: Table;
 	try {
-		format = (parseTableText(document.getText()).output.format || 'csv').trim().toLowerCase();
+		table = isSet ? setAsTable(parseSetText(document.getText())) : parseTableText(document.getText());
 	} catch {
 		void vscode.window.showErrorMessage(
-			vscode.l10n.t('This .td file contains invalid TOML — fix it before generating a preview.'),
+			isSet
+				? vscode.l10n.t('This .tdset file contains invalid TOML — fix it before generating a preview.')
+				: vscode.l10n.t('This .td file contains invalid TOML — fix it before generating a preview.'),
 		);
 		return;
 	}
+	const format = (table.output.format || 'csv').trim().toLowerCase();
 
 	if (format === 'temp') {
 		// A temporary table writes no file, so there is nothing to preview.
 		void vscode.window.showWarningMessage(
-			vscode.l10n.t('This table is temporary — it generates records but writes no file.'),
+			isSet
+				? vscode.l10n.t('This set operation is temporary — it writes no file.')
+				: vscode.l10n.t('This table is temporary — it generates records but writes no file.'),
 		);
 		return;
 	}
 
-	const result = await runTablePreview(context, document);
+	const result = isSet ? await runSetPreview(context, document) : await runTablePreview(context, document);
 	if (!result) {
-		// runTablePreview already reported the problem.
+		// The preview already reported the problem.
 		return;
 	}
 	if (typeof result.text !== 'string') {
@@ -69,7 +82,6 @@ export async function previewFileCommand(
 	// A virtual, read-only document rather than an untitled one: a preview is
 	// throwaway, and an untitled editor would ask whether to save it on closing
 	// (see table/previewDocument.ts).
-	const table = parseTableText(document.getText());
 	const previewUri = setPreviewContent(await previewFileName(table, format, index), result.text);
 	const preview = await vscode.workspace.openTextDocument(previewUri);
 	await vscode.languages.setTextDocumentLanguage(preview, previewLanguage(format));
@@ -91,28 +103,34 @@ async function previewFileName(table: Table, format: string, index: WorkspaceInd
 	return `${name}.${extension || 'txt'}`;
 }
 
-/** One entry of the table quick pick — carries the `.td` file it stands for. */
+/** A `.tdset` file: the preview of a set operation rather than of a table. */
+function isSetFile(uri: vscode.Uri): boolean {
+	return uri.path.toLowerCase().endsWith('.tdset');
+}
+
+/** One entry of the table quick pick — carries the `.td` or `.tdset` file it stands for. */
 interface TablePickItem extends vscode.QuickPickItem {
 	uri: vscode.Uri;
 }
 
 /**
- * Asks which `.td` of the workspace to preview — used when the command is
- * invoked without a table in front (typically from the Command Palette).
- * Returns `undefined` when there is nothing to pick or the user cancelled.
+ * Asks which table or set operation of the workspace to preview — used when
+ * the command is invoked without one in front (typically from the Command
+ * Palette). Returns `undefined` when there is nothing to pick or the user
+ * cancelled.
  */
 async function pickTable(index: WorkspaceIndex): Promise<vscode.Uri | undefined> {
 	// Read from the shared workspace index rather than scanning again — it
-	// already holds every .td including its parsed model.
-	const tables = (await index.snapshot()).tables;
-	if (tables.length === 0) {
+	// already holds every .td and .tdset including its parsed model.
+	const { tables, sets } = await index.snapshot();
+	if (tables.length + sets.length === 0) {
 		void vscode.window.showErrorMessage(
 			vscode.l10n.t('No table definition (.td) was found in this workspace.'),
 		);
 		return undefined;
 	}
-	if (tables.length === 1) {
-		return tables[0].uri;
+	if (tables.length + sets.length === 1) {
+		return (tables[0] ?? sets[0]).uri;
 	}
 
 	const items: TablePickItem[] = tables.map((entry) => ({
@@ -127,26 +145,37 @@ async function pickTable(index: WorkspaceIndex): Promise<vscode.Uri | undefined>
 				vscode.l10n.t('File type: {0}', (entry.table?.output.format || 'csv').toUpperCase()),
 		uri: entry.uri,
 	}));
+	for (const entry of sets) {
+		items.push({
+			label: entry.label,
+			description: entry.relativePath,
+			detail: entry.set
+				? vscode.l10n.t('Set operation · File type: {0}', (entry.set.output.format || 'csv').toUpperCase())
+				: vscode.l10n.t('This .tdset file contains invalid TOML.'),
+			uri: entry.uri,
+		});
+	}
 
 	const picked = await vscode.window.showQuickPick(items, {
 		title: vscode.l10n.t('Preview File'),
-		placeHolder: vscode.l10n.t('Select the table to preview'),
+		placeHolder: sets.length > 0 ? vscode.l10n.t('Select the table or set operation to preview') : vscode.l10n.t('Select the table to preview'),
 		matchOnDescription: true,
 	});
 	return picked?.uri;
 }
 
-/** URI of the `.td` file in the active table editor, or `undefined`. */
+/** URI of the `.td` or `.tdset` file in the active editor, or `undefined`. */
 function activeTableUri(): vscode.Uri | undefined {
+	const previewable = (uri: vscode.Uri) => uri.path.endsWith('.td') || isSetFile(uri);
 	const active = vscode.window.activeTextEditor?.document.uri;
-	if (active?.path.endsWith('.td')) {
+	if (active && previewable(active)) {
 		return active;
 	}
 	// A custom editor is not an active *text* editor — fall back to the tab.
 	const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
 	if (tab && typeof tab === 'object' && 'uri' in tab) {
 		const uri = (tab as { uri: vscode.Uri }).uri;
-		if (uri.path.endsWith('.td')) {
+		if (previewable(uri)) {
 			return uri;
 		}
 	}

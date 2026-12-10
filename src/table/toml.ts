@@ -101,7 +101,7 @@ function toColumn(raw: unknown): Column {
  * condition. A comparison that is left out is `=`; one nobody knows is kept
  * for validation to report. An entry that is no table is dropped.
  */
-export function toFkConditions(raw: unknown): FkCondition[] {
+function toFkConditions(raw: unknown): FkCondition[] {
 	if (!Array.isArray(raw)) {
 		return [];
 	}
@@ -115,17 +115,6 @@ export function toFkConditions(raw: unknown): FkCondition[] {
 				value: toConditionValue(condition.value),
 			};
 		});
-}
-
-/**
- * One condition as a line of the array it is written in (`fk_conditions` of a
- * column, `conditions` of a chain step in a project): an inline table, which
- * has to stay on its line — hence JSON.stringify for the strings (TOML's
- * escapes are JSON's) rather than tomlString, which would spread a value with
- * a line break over several lines.
- */
-export function fkConditionLine(condition: FkCondition): string {
-	return `\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`;
 }
 
 /**
@@ -143,8 +132,12 @@ function toConditionValue(value: unknown): string {
 	return value instanceof Date ? value.toISOString() : '';
 }
 
-/** Reads the `[output]` block (missing values fall back to the defaults, see createDefaultOutput). */
-function toOutput(raw: unknown): OutputConfig {
+/**
+ * Reads the `[output]` block (missing values fall back to the defaults, see
+ * createDefaultOutput). A set operation (`.tdset`, see setop/toml.ts) carries
+ * the very same block.
+ */
+export function toOutput(raw: unknown): OutputConfig {
 	const output = createDefaultOutput();
 	const o = subTable(raw);
 	output.fileName = toStr(o.file_name);
@@ -446,9 +439,16 @@ export function serializeTable(table: Table): string {
 			const conditions = fkConditionsOf(column);
 			if (conditions.length > 0) {
 				// Only written when there are any — one condition per line, so
-				// that changing one shows as one line of a diff (see fkConditionLine).
+				// that changing one shows as one line of a diff. An inline table
+				// has to stay on its line, hence JSON.stringify for the strings
+				// (TOML's escapes are JSON's) rather than tomlString, which would
+				// spread a value with a line break over several lines.
 				lines.push('fk_conditions = [');
-				lines.push(...conditions.map(fkConditionLine));
+				for (const condition of conditions) {
+					lines.push(
+						`\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`,
+					);
+				}
 				lines.push(']');
 				// How many records that meet them a run adds to the referenced
 				// table — a bare number where it is one, otherwise as typed, so
@@ -495,8 +495,11 @@ export function serializeTable(table: Table): string {
  * changed from their defaults, so a plain CSV table keeps the same lean file it
  * has always had while a table that was configured for Excel/JSON/XML and later
  * switched back does not silently lose that configuration.
+ *
+ * Shared with the set operations (`.tdset`, see setop/toml.ts), whose file is
+ * written the same way.
  */
-function serializeOutput(output: OutputConfig): string[] {
+export function serializeOutput(output: OutputConfig): string[] {
 	const lines: string[] = [];
 	lines.push('');
 	lines.push('[output]');

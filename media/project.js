@@ -25,7 +25,6 @@
 		renderAutoSizeColumnsButton,
 		debounce,
 		renderTabButton: renderTabButtonCommon,
-		renderToolbarButton,
 		renderTextField: renderTextFieldCommon,
 		renderLabeledMarkdownField,
 		renderErrorState,
@@ -41,15 +40,12 @@
 
 	/** @typedef {{path:string,records?:string}} ProjectTable */
 	/** @typedef {{path:string,id?:string}} PythonLink */
-	/** @typedef {{name:string,records:string,steps?:unknown[]}} ProjectChain `steps`: a chain that is still written into the project (see ProjectChain in src/project/model.ts). */
-	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,seed:string,referenceDate:string,tables:ProjectTable[],chains?:ProjectChain[]}} Project */
-	/** @typedef {import('../src/project/chainsView').ProjectChainOption} ProjectChainOption */
-	/** @typedef {import('../src/project/chainsView').ProjectChainProblem} ProjectChainProblem */
+	/** @typedef {{name:string,description:string,python:PythonLink|null,outputPath:string,requirements:string,seed:string,referenceDate:string,tables:ProjectTable[]}} Project */
 	/** @typedef {{kind:'group',segment:string,children:ProjectPickerNode[]}} ProjectPickerGroupNode */
-	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string}} ProjectPickerTableNode */
+	/** @typedef {{kind:'table',path:string,label:string,found:boolean,checked:boolean,locked:boolean,secondary:boolean,lookupDriven?:boolean,drivingLookup?:string,referencedTable?:string,set?:boolean,operands?:{table:string,operation:string}[]}} ProjectPickerTableNode */
 	/** @typedef {ProjectPickerGroupNode | ProjectPickerTableNode} ProjectPickerNode */
 	/** @typedef {{path:string,label:string,resolved:boolean,ok:boolean}} PythonStatus */
-	/** @typedef {{path:string,label:string,fileName:string,ext:string,records?:string,estimatedMin?:number,estimatedMax?:number,lastRunRecords?:number,found:boolean,secondary:boolean,temporary?:boolean,referencedTable?:string}} OutputFileRow */
+	/** @typedef {{path:string,label:string,fileName:string,ext:string,records?:string,estimatedMin?:number,estimatedMax?:number,lastRunRecords?:number,found:boolean,secondary:boolean,temporary?:boolean,referencedTable?:string,set?:boolean}} OutputFileRow */
 	/** @typedef {import('../src/project/diagram').ProjectDiagram} ProjectDiagram */
 	/** @typedef {import('../src/project/webviewStrings').ProjectWebviewStrings} ProjectWebviewStrings */
 
@@ -59,7 +55,7 @@
 	let project = { name: '', description: '', python: null, outputPath: '', requirements: '', seed: '', referenceDate: '', tables: [] };
 	/** @type {string | null} */
 	let parseError = null;
-	/** @type {'overview' | 'tables' | 'chains' | 'diagram'} */
+	/** @type {'overview' | 'tables' | 'diagram'} */
 	let activeTab = 'overview';
 	/** @type {ProjectPickerNode[]} */
 	let pickerTree = [];
@@ -82,21 +78,6 @@
 	const diagramView = { scale: 1, tx: 0, ty: 0, fitted: true, allColumns: false };
 	/** @type {PythonStatus | null} */
 	let pythonStatus = null;
-	/**
-	 * The chains of the workspace the project can select — each a `.tdchain`
-	 * file — with the tables of their steps (see buildProjectChainOptions in
-	 * src/project/chainsView.ts), supplied by the extension host.
-	 * @type {ProjectChainOption[]}
-	 */
-	let chainOptions = [];
-	/**
-	 * What is wrong with the chains the project selects as the extension host
-	 * last read them, each problem placed (the entry of the project) and worded
-	 * (see buildProjectChainProblems in src/project/chainsView.ts). The rules
-	 * live there alone; the chains tab only shows what arrives.
-	 * @type {ProjectChainProblem[]}
-	 */
-	let chainProblems = [];
 	/** Current search text of the tables tab (purely client-side, no extension host round trip needed). */
 	let tablesFilterText = '';
 	/**
@@ -245,11 +226,6 @@
 		switch (activeTab) {
 			case 'tables':
 				return JSON.stringify(pickerTree);
-			case 'chains':
-				// The problems of the chains are not part of it: they are written
-				// into the tab as it stands (see applyChainProblems), so that an
-				// answer to a keystroke does not rebuild the count being typed.
-				return JSON.stringify(chainOptions);
 			case 'diagram':
 				// Only here: the diagram carries every column of every table, and
 				// a column renamed in a `.td` is no reason to rebuild the overview.
@@ -326,13 +302,7 @@
 		}
 		app.appendChild(renderTabs());
 		content.appendChild(
-			activeTab === 'overview'
-				? renderOverviewTab()
-				: activeTab === 'tables'
-					? renderTablesTab()
-					: activeTab === 'chains'
-						? renderChainsTab()
-						: renderDiagramTab(),
+			activeTab === 'overview' ? renderOverviewTab() : activeTab === 'tables' ? renderTablesTab() : renderDiagramTab(),
 		);
 		app.appendChild(content);
 		restoreScroll(content);
@@ -349,12 +319,11 @@
 		bar.setAttribute('role', 'tablist');
 		bar.appendChild(renderTabButton('overview', strings.tabOverview));
 		bar.appendChild(renderTabButton('tables', `${strings.tabTables} (${countCheckedTables(pickerTree)})`));
-		bar.appendChild(renderTabButton('chains', `${strings.tabChains} (${chainsOf().length})`));
 		bar.appendChild(renderTabButton('diagram', strings.tabDiagram));
 		return bar;
 	}
 
-	/** @param {'overview'|'tables'|'chains'|'diagram'} tab @param {string} label */
+	/** @param {'overview'|'tables'|'diagram'} tab @param {string} label */
 	function renderTabButton(tab, label) {
 		return renderTabButtonCommon(
 			label,
@@ -774,7 +743,7 @@
 			const nameTd = el('td', { className: 'tree-name-cell' });
 			const nameRow = el('span', { className: 'tree-row' });
 			if (treeIcons) {
-				nameRow.appendChild(renderThemedIcon(row.found ? treeIcons.normal : treeIcons.invalid, 'tree-file-icon'));
+				nameRow.appendChild(renderThemedIcon(!row.found ? treeIcons.invalid : row.set ? treeIcons.set : treeIcons.normal, 'tree-file-icon'));
 			}
 			nameRow.appendChild(el('span', { className: 'tree-table-label', text: row.label }));
 			if (!row.found) {
@@ -941,13 +910,35 @@
 		return field;
 	}
 
-	/** Number of tables in the tree that belong to the project. @param {ProjectPickerNode[]} nodes */
+	/**
+	 * Number of tables in the tree that belong to the project. A set operation
+	 * sits in the tree like a table but is none: it adds no records of its own.
+	 * @param {ProjectPickerNode[]} nodes
+	 */
 	function countCheckedTables(nodes) {
 		let count = 0;
 		for (const node of nodes) {
-			count += node.kind === 'table' ? (node.checked ? 1 : 0) : countCheckedTables(node.children);
+			count += node.kind === 'table' ? (node.checked && !node.set ? 1 : 0) : countCheckedTables(node.children);
 		}
 		return count;
+	}
+
+	/** SQL keyword of a set operation, as a row of the tree spells it out. */
+	const SET_OPERATION_WORDS = { union: 'UNION', union_all: 'UNION ALL', intersect: 'INTERSECT', minus: 'MINUS' };
+
+	/**
+	 * What a set operation computes, in one line: `customers UNION suppliers`.
+	 * @param {ProjectPickerTableNode} node
+	 * @param {boolean} full Logical names as they are; otherwise without their schema, to keep the line short.
+	 */
+	function setExpression(node, full) {
+		return (node.operands || [])
+			.map((operand, index) => {
+				const table = full ? operand.table : operand.table.slice(operand.table.lastIndexOf('.') + 1);
+				// What nobody knows is shown as written — the Problems view says what is wrong with it.
+				return index === 0 ? table : `${SET_OPERATION_WORDS[operand.operation] || operand.operation.toUpperCase()} ${table}`;
+			})
+			.join(' ');
 	}
 
 	/**
@@ -1169,7 +1160,7 @@
 		if (!treeIcons) {
 			return el('span', { className: 'tree-file-icon' });
 		}
-		const pair = !node.found ? treeIcons.invalid : node.locked ? treeIcons.required : treeIcons.normal;
+		const pair = !node.found ? treeIcons.invalid : node.set ? treeIcons.set : node.locked ? treeIcons.required : treeIcons.normal;
 		return renderThemedIcon(pair, 'tree-file-icon');
 	}
 
@@ -1474,6 +1465,20 @@
 			recordsTd.appendChild(el('span', { className: 'missing-file-note', text: strings.tablesMissingFileText }));
 		} else if (!node.checked) {
 			// Not part of the project yet -> no record count to show.
+		} else if (node.set) {
+			// A set operation has no count to enter: what it holds follows from
+			// the tables it combines. The cell says which, and how.
+			const iconTitle = strings.tablesSetIconTooltip.replace('{0}', setExpression(node, true));
+			const icon = el('i', { className: 'codicon codicon-combine records-type-icon' });
+			icon.title = iconTitle;
+			icon.setAttribute('role', 'img');
+			icon.setAttribute('aria-label', iconTitle);
+			const wrap = el('span', { className: 'records-cell-row' });
+			wrap.appendChild(icon);
+			const note = el('span', { className: 'records-set-note', text: setExpression(node, false) });
+			note.title = iconTitle;
+			wrap.appendChild(note);
+			recordsTd.appendChild(wrap);
 		} else {
 			// The icon in front of the value marks the kind of table: primary (a
 			// fixed total), referenced/secondary (a count per record of the
@@ -1643,268 +1648,6 @@
 		return input;
 	}
 
-	// "Chains" tab: which chains of linked records a run creates on top of
-	// everything else, and how often. A chain itself is a file of its own
-	// (.tdchain, see Chain in src/chain/model.ts) with an editor of its own — the
-	// tab lists the chains of the workspace, ticks the ones the project wants
-	// (`project.chains`) and holds their count. What is wrong with a selected
-	// chain is decided by the extension host alone (validateProjectChains in
-	// src/project/chains.ts) and arrives worded as `chainProblems`.
-
-	/** The chains the project selects, an empty list where it has none. @returns {ProjectChain[]} */
-	function chainsOf() {
-		return Array.isArray(project.chains) ? project.chains : [];
-	}
-
-	/**
-	 * Takes over what the extension host says about the chains (see
-	 * buildDerivedState in src/project/editorProvider.ts). A message that
-	 * carries none of it (the tree alone, after a refused deselection) leaves
-	 * both as they are.
-	 * @param {any} message
-	 */
-	function readChainState(message) {
-		if (Array.isArray(message.chainOptions)) {
-			chainOptions = message.chainOptions;
-		}
-		if (Array.isArray(message.chainProblems)) {
-			chainProblems = message.chainProblems;
-		}
-	}
-
-	/**
-	 * Writes the problems of the selected chains into the tab as it stands: the
-	 * count a problem is about is marked (and carries the message as its
-	 * tooltip, like every other field of the editors), and the message itself
-	 * is listed under its chain. Nothing is rebuilt for this, so it can run on
-	 * every answer of the extension host — also while a count is being typed.
-	 * @param {Element | null} [root] The chains tab, while it is not in the document yet.
-	 */
-	function applyChainProblems(root) {
-		const section = root || app.querySelector('.chains-section');
-		if (!(section instanceof HTMLElement)) {
-			return;
-		}
-		// The same problems are not written twice: the list arrives after every keystroke.
-		const signature = JSON.stringify(chainProblems);
-		if (section.dataset.problems === signature) {
-			return;
-		}
-		section.dataset.problems = signature;
-		section.querySelectorAll('[data-problem-field]').forEach((control) => {
-			updateFieldError(/** @type {HTMLElement} */ (control), '', false);
-		});
-		section.querySelectorAll('[data-problem-box]').forEach((box) => {
-			box.textContent = '';
-			/** @type {HTMLElement} */ (box).hidden = true;
-		});
-		for (const problem of chainProblems) {
-			if (String(problem.kind || '').startsWith('chain-records-')) {
-				const control = section.querySelector(`[data-problem-field="${problem.chain}"]`);
-				if (control instanceof HTMLElement) {
-					updateFieldError(control, problem.message, true);
-				}
-			}
-			const box = section.querySelector(`[data-problem-box="${problem.chain}"]`);
-			if (box instanceof HTMLElement) {
-				const line = el('div', { className: 'chain-problem' });
-				line.appendChild(el('i', { className: 'codicon codicon-error' }));
-				line.appendChild(el('span', { text: problem.message }));
-				box.appendChild(line);
-				box.hidden = false;
-			}
-		}
-	}
-
-	/**
-	 * Rebuilds the tab after the selection changed and puts the focus back on
-	 * the box that was ticked — the rebuild would otherwise leave it nowhere.
-	 * @param {string} [focusKey] `data-focus-key` of the control to focus.
-	 */
-	function renderChains(focusKey) {
-		render();
-		const target = focusKey ? app.querySelector(`[data-focus-key="${focusKey}"]`) : null;
-		if (target instanceof HTMLElement) {
-			target.focus();
-		}
-	}
-
-	/**
-	 * The rows of the tab: every chain of the workspace, each with the entry of
-	 * the project that selects it (the first of that name), and after them the
-	 * entries of the project that select nothing the workspace has — a chain
-	 * that was deleted or renamed, an entry without a name, a chain that is
-	 * still written into the project, the same chain selected a second time.
-	 * @returns {{name:string, option?: ProjectChainOption, index: number}[]} `index`: position of the entry in the project, -1 for a chain it does not select.
-	 */
-	function chainRows() {
-		const selected = chainsOf();
-		const used = new Set();
-		const rows = chainOptions.map((option) => {
-			const index = selected.findIndex(
-				(entry, position) => !used.has(position) && !Array.isArray(entry.steps) && (entry.name || '').trim() === option.name,
-			);
-			if (index >= 0) {
-				used.add(index);
-			}
-			return { name: option.name, option, index };
-		});
-		selected.forEach((entry, index) => {
-			if (!used.has(index)) {
-				rows.push({ name: (entry.name || '').trim() || `#${index + 1}`, option: undefined, index });
-			}
-		});
-		return rows;
-	}
-
-	function renderChainsTab() {
-		const section = el('section', { className: 'tab-panel chains-section' });
-
-		const intro = el('div', { className: 'chains-intro' });
-		intro.appendChild(el('h2', { className: 'chains-title', text: strings.chainsTitle }));
-		intro.appendChild(el('p', { className: 'hint', text: strings.chainsIntro }));
-		section.appendChild(intro);
-
-		const inline = chainsOf().filter((entry) => Array.isArray(entry.steps)).length;
-		if (inline > 0) {
-			// Chains from before they were files of their own: offered to be moved.
-			const notice = el('div', { className: 'chains-notice' });
-			notice.appendChild(el('i', { className: 'codicon codicon-info' }));
-			notice.appendChild(el('span', { text: strings.chainsInlineNotice }));
-			notice.appendChild(
-				renderToolbarButton('arrow-right', strings.chainsInlineMoveButton, () => vscode.postMessage({ type: 'moveInlineChains' })),
-			);
-			section.appendChild(notice);
-		}
-
-		const rows = chainRows();
-		if (rows.length === 0) {
-			const empty = el('div', { className: 'empty-state' });
-			empty.appendChild(el('i', { className: 'codicon codicon-link' }));
-			empty.appendChild(el('p', { text: strings.chainsEmptyText }));
-			section.appendChild(empty);
-		} else {
-			const list = el('div', { className: 'chain-picker' });
-			list.setAttribute('role', 'list');
-			rows.forEach((row, position) => list.appendChild(renderChainRow(row, position)));
-			section.appendChild(list);
-		}
-
-		const newChain = renderToolbarButton('add', strings.chainNewButton, () => vscode.postMessage({ type: 'newChain' }));
-		const actions = el('div', { className: 'chains-actions' });
-		actions.appendChild(newChain);
-		section.appendChild(actions);
-
-		applyChainProblems(section);
-		return section;
-	}
-
-	/**
-	 * One chain as a row: the box that selects it, its name with the tables of
-	 * its steps, how often it is created, and the button that opens it.
-	 * @param {{name:string, option?: ProjectChainOption, index: number}} row
-	 * @param {number} position Position of the row in the list.
-	 */
-	function renderChainRow(row, position) {
-		const entry = row.index >= 0 ? chainsOf()[row.index] : undefined;
-		const item = el('div', { className: 'chain-pick' + (entry ? ' chain-pick-selected' : '') });
-		item.setAttribute('role', 'listitem');
-		const main = el('div', { className: 'chain-pick-main' });
-
-		const checkbox = /** @type {HTMLInputElement} */ (el('input', { className: 'tree-checkbox' }));
-		checkbox.type = 'checkbox';
-		checkbox.checked = !!entry;
-		checkbox.id = `chain-pick-${position}`;
-		checkbox.dataset.focusKey = `pick-${position}`;
-		checkbox.addEventListener('change', () => {
-			if (checkbox.checked) {
-				project.chains = [...chainsOf(), { name: row.name, records: '1' }];
-				// The extension host adds the tables the chain needs (see
-				// withChainTables in src/project/editorProvider.ts).
-				vscode.postMessage({ type: 'edit', project, selectChain: row.name });
-			} else {
-				project.chains = chainsOf().filter((_, index) => index !== row.index);
-				// The entries behind it move up: no message at the wrong chain
-				// until the extension host has answered the edit.
-				chainProblems = chainProblems.flatMap((problem) =>
-					problem.chain === row.index ? [] : [problem.chain > row.index ? { ...problem, chain: problem.chain - 1 } : problem],
-				);
-				postEdit();
-			}
-			// An entry without a chain file has no row once it is unticked.
-			renderChains(`pick-${Math.min(position, chainRows().length - 1)}`);
-		});
-		main.appendChild(checkbox);
-
-		const text = /** @type {HTMLLabelElement} */ (el('label', { className: 'chain-pick-text' }));
-		text.htmlFor = checkbox.id;
-		text.appendChild(el('span', { className: 'chain-pick-name', text: row.name }));
-		if (row.option) {
-			if (row.option.description) {
-				text.title = row.option.description;
-			}
-			const steps = row.option.steps;
-			text.appendChild(
-				el('span', {
-					className: 'chain-pick-steps',
-					text: steps.length === 0 ? strings.chainNoStepsText : steps.map((step) => step || '?').join(' → '),
-				}),
-			);
-			text.appendChild(el('span', { className: 'chain-pick-path', text: row.option.path }));
-		} else if (entry && Array.isArray(entry.steps)) {
-			text.appendChild(el('span', { className: 'chain-pick-steps', text: strings.chainInlineNote }));
-		}
-		main.appendChild(text);
-
-		if (entry) {
-			// How many such chains a run creates — kept as typed, like the record
-			// counts of the tables tab: whether it is a number the extension host says.
-			const count = el('div', { className: 'chain-pick-count' });
-			count.title = strings.chainCountTitle;
-			const countInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input records-input' }));
-			countInput.type = 'text';
-			countInput.inputMode = 'numeric';
-			countInput.placeholder = strings.chainCountPlaceholder;
-			countInput.value = entry.records || '';
-			countInput.setAttribute('aria-label', `${row.name}: ${strings.chainCountLabel}`);
-			countInput.dataset.focusKey = `count-${position}`;
-			countInput.dataset.problemField = String(row.index);
-			countInput.addEventListener('input', () => {
-				// A plain count loses its leading zeros ("05" -> "5"), as in the file.
-				entry.records = stripLeadingZeros(countInput.value.trim());
-				postEditDebounced();
-			});
-			countInput.addEventListener('blur', () => {
-				postEdit();
-				countInput.value = entry.records || '';
-			});
-			count.appendChild(countInput);
-			count.appendChild(el('span', { className: 'chain-pick-times', text: '×' }));
-			main.appendChild(count);
-		}
-
-		const option = row.option;
-		if (option) {
-			const openBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'icon-button' }));
-			openBtn.type = 'button';
-			openBtn.title = strings.chainOpenLabel;
-			openBtn.setAttribute('aria-label', `${row.name}: ${strings.chainOpenLabel}`);
-			openBtn.appendChild(el('i', { className: 'codicon codicon-go-to-file' }));
-			openBtn.addEventListener('click', () => vscode.postMessage({ type: 'openChain', path: option.path }));
-			main.appendChild(openBtn);
-		}
-		item.appendChild(main);
-
-		if (entry) {
-			// Where the messages of the chain are listed, see applyChainProblems.
-			const box = el('div', { className: 'chain-problems' });
-			box.dataset.problemBox = String(row.index);
-			box.hidden = true;
-			item.appendChild(box);
-		}
-		return item;
-	}
-
 	// "ER Diagram" tab: read-only ER diagram of the selected tables (automatic
 	// layout and SVG rendering live in media/diagram.js)
 
@@ -1942,7 +1685,6 @@
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				readLastRun(message);
-				readChainState(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
 				treeIcons = message.icons || null;
@@ -1953,21 +1695,16 @@
 				}
 				render();
 				break;
-			case 'update': {
+			case 'update':
 				parseError = null;
 				project = message.project;
 				pickerTree = Array.isArray(message.pickerTree) ? message.pickerTree : [];
 				outputFiles = Array.isArray(message.outputFiles) ? message.outputFiles : [];
 				readLastRun(message);
-				readChainState(message);
 				diagram = message.diagram || null;
 				pythonStatus = message.pythonStatus || null;
-				// A chain ticked on the chains tab comes back from the extension
-				// host with its tables added: the box that was ticked keeps the focus.
-				const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
-				renderChains(focused);
+				render();
 				break;
-			}
 			case 'parseError':
 				parseError = message.message;
 				render();
@@ -1986,7 +1723,6 @@
 				if (message.diagram) {
 					diagram = message.diagram;
 				}
-				readChainState(message);
 				// Drawn only if the visible tab would look different (see
 				// hostViewKey) — the other tabs pick the new state up when they
 				// are switched to — and then deferred while an input has focus
@@ -1997,9 +1733,6 @@
 				if (!parseError && hostViewKey() !== renderedHostView) {
 					deferredRender.renderSoon();
 				}
-				// The problems of the chains go into the form as it stands: no
-				// field is rebuilt for them, so typing goes on undisturbed.
-				applyChainProblems();
 				break;
 			}
 		}

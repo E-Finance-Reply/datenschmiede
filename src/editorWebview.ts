@@ -3,9 +3,9 @@ import { ParseError } from './tomlUtil';
 import { fullDocumentRange, getNonce, uiLanguage } from './util';
 
 /**
- * What the custom editors (.td, .tdproject, .lkp, .tdchain) do identically
- * around their webview: the HTML shell, turning a parse error into a message
- * and writing the state of the form back into the document.
+ * What the four custom editors (.td, .tdset, .tdproject, .lkp) do identically around
+ * their webview: the HTML shell, turning a parse error into a message and
+ * writing the state of the form back into the document.
  */
 
 /** Localized "Line x, column y: message" text of a parse error; anything else as its plain text. */

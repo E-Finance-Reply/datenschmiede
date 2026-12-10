@@ -2,8 +2,8 @@
 name = "Webshop"
 description = """
 **Das relationale Beispiel**: ein kleiner Webshop mit sieben Tabellen in zwei
-Namensräumen, fünf Nachschlagelisten, sieben eigenen Generatoren und einer
-Verknüpfungskette. Hier geht es um **Beziehungen** — Fremdschlüssel,
+Namensräumen, fünf Nachschlagelisten, sieben eigenen Generatoren und zwei
+Mengenoperationen. Hier geht es um **Beziehungen** — Fremdschlüssel,
 Kardinalitäten, Erzeugungsreihenfolge. Die Ausgabeformate zeigt das
 Schwesterprojekt [Exportformate](exporte.tdproject).
 
@@ -36,11 +36,12 @@ das vorab aus und stellt es neben die Zahlen des letzten Laufs.
   FK-Ketten oder Generator-Parameter mitgenommene bleiben gesperrt — so
   wird `shop.core.adressen` automatisch mitgezogen, weil ein Generator der
   Bestellungen daraus liest
-- der Tab **Ketten** wählt die Verknüpfungskette
-  [Zugestellte Lieferung in die Schweiz](chains/lieferung_schweiz.tdchain)
-  aus und erzeugt sie 25-mal: ein Schweizer Kunde, eine seiner Bestellungen
-  mit dem Status `GELIEFERT` und deren zugestellte Lieferung — drei
-  Datensätze, die garantiert zusammengehören
+- zwei **Mengenoperationen** verknüpfen die erzeugten Tabellen nach dem
+  Lauf zu eigenen Dateien:
+  [`shop.sales.offene_bestellungen`](sets/offene_bestellungen.tdset)
+  (Bestellungen `MINUS` Lieferungen) und
+  [`shop.core.laender`](sets/laender.tdset) (`UNION` über drei Tabellen).
+  Sie stehen im Tab **Tabellen** neben den Tabellen, die sie lesen
 - die **Datei-Vorschau** im Table Editor erzeugt 20 Datensätze und öffnet
   die fertige Datei schreibgeschützt — ganz ohne Projektlauf
 - **Seed** und **Stichtag** sind gesetzt: jeder Lauf erzeugt dieselben
@@ -84,6 +85,8 @@ records = "1..4"
 path = "tables/sales/lieferungen.td"
 records = 1
 
-[[chains]]
-name = "Zugestellte Lieferung in die Schweiz"
-records = 25
+[[sets]]
+path = "sets/laender.tdset"
+
+[[sets]]
+path = "sets/offene_bestellungen.tdset"

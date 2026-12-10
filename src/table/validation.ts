@@ -439,8 +439,11 @@ function validateNullShare(column: Column, columnIndex: number, isDrivingFk: boo
  *
  * Only runs for the file type actually selected; a structure left over from a
  * different file type is not written and therefore not reported.
+ *
+ * Also what a set operation (`.tdset`) checks its output settings with: it
+ * hands over its result columns as a table (see setAsTable in setop/model.ts).
  */
-function validateOutputStructure(
+export function validateOutputStructure(
 	table: Table,
 	knownFileGenerators: string[] = [],
 	knownTables: KnownTableRef[] = [],

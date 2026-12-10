@@ -6,8 +6,8 @@ import { validateWorkspace } from './workspace/validate';
 import { WorkspaceIndex } from './workspaceIndex';
 
 /**
- * Workspace-wide background validation: validates *all* `.td`, `.tdproject`,
- * `.lkp`, `.tdgen`, `.filegen` and `.tdchain` files of the workspace and reports problems in the
+ * Workspace-wide background validation: validates *all* `.td`, `.tdset`,
+ * `.tdproject`, `.lkp`, `.tdgen` and `.filegen` files of the workspace and reports problems in the
  * Problems view — including files that are not open in any editor. The webviews
  * still surface the same rules inline on the respective field.
  *
@@ -71,10 +71,10 @@ export class WorkspaceDiagnostics implements vscode.Disposable {
 			const results: [vscode.Uri, vscode.Diagnostic[]][] = [];
 			for (const entry of [
 				...snapshot.tables,
+				...snapshot.sets,
 				...snapshot.generators,
 				...snapshot.fileGenerators,
 				...snapshot.lookups,
-				...snapshot.chains,
 				...snapshot.projects,
 			]) {
 				results.push([entry.uri, (findings.get(entry) ?? []).map(toDiagnostic)]);

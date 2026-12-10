@@ -1,0 +1,48 @@
+# Datenschmiede Mengenoperation
+schema = "shop.sales"
+name = "offene_bestellungen"
+description = """
+**Bestellungen ohne Lieferung** — die Mengenoperation `MINUS`: alle
+Bestellnummern aus `shop.sales.bestellungen`, die in
+`shop.sales.lieferungen` **nicht** vorkommen.
+
+**Was hier zu sehen ist**
+
+- eine Mengenoperation rechnet **nach** dem Lauf mit den erzeugten
+  Tabellen — sie hat keine eigene Datensatzanzahl, ihr Ergebnis folgt aus
+  den Tabellen
+- [`lieferungen`](../tables/sales/lieferungen.td) entstehen nur für
+  versandte und gelieferte Bestellungen (eine Bedingung am
+  Fremdschlüssel). Was übrig bleibt, sind die neuen, bezahlten und
+  stornierten — genau diese Datei
+- das Ergebnis wird als **eigene Datei** geschrieben, mit denselben
+  Einstellungen wie eine Tabelle (Tab **Übersicht**, Karte *Dateityp*)
+- im Projekt [Webshop](../webshop.tdproject) steht sie im Tab
+  **Tabellen** neben den Tabellen, die sie liest; die beiden bleiben
+  dort gesperrt, solange die Mengenoperation ausgewählt ist
+"""
+
+[output]
+file_name = "offene_bestellungen_{date}"
+format = "csv"
+
+[output.csv]
+delimiter = ";"
+quote_all = true
+decimal = "."
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%d %H:%M:%S"
+include_header = true
+encoding = "utf-8"
+
+[[columns]]
+name = "bestell_nr"
+
+[[operands]]
+table = "shop.sales.bestellungen"
+columns = ["bestell_nr"]
+
+[[operands]]
+operation = "minus"
+table = "shop.sales.lieferungen"
+columns = ["bestell_nr"]

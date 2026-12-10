@@ -1,12 +1,4 @@
-import {
-	formatChainIssueMessage,
-	formatFileGeneratorIssueMessage,
-	formatProjectChainIssueMessage,
-	formatProjectIssueMessage,
-	formatTableIssueMessage,
-} from '../diagnosticMessages';
-import { findStepLines } from '../chain/toml';
-import { validateChain } from '../chain/validation';
+import { formatFileGeneratorIssueMessage, formatProjectIssueMessage, formatSetIssueMessage, formatSetOutputIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { validateFileGenerator } from '../filegen/validation';
 import { GeneratorBase } from '../generator/base';
@@ -15,32 +7,34 @@ import { GeneratorParameter } from '../generator/types';
 import { KnownLookupRef, KnownTableRef } from '../generator/types';
 import { findLookupLineInfo } from '../lookup/csv';
 import { parseWeight } from '../lookup/model';
-import { chainTitle, validateProjectChains } from '../project/chains';
-import { chainsOf } from '../project/model';
-import { findChainLines, findProjectKeyLine, findTableLineInfo } from '../project/toml';
-import { buildTableRows, validateProjectRecords, validateProjectSettings, validateRequiredTables } from '../project/validation';
+import { findLegacyChainsLine, findProjectKeyLine, findTableLineInfo } from '../project/toml';
+import { buildTableRows, validateProjectRecords, validateProjectSets, validateProjectSettings, validateRequiredTables } from '../project/validation';
+import { SetSourceTable, logicalSetName, setAsTable } from '../setop/model';
+import { findOperandLineInfo } from '../setop/toml';
+import { validateSet } from '../setop/validation';
 import { logicalTableName } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
 import { findColumnLineInfo, findOutputLine, findOutputParamLine, findTableNameLine } from '../table/toml';
-import { OUTPUT_ISSUE_INDEX, findColumnCycle, findTableCycle, validateTable } from '../table/validation';
+import { OUTPUT_ISSUE_INDEX, findColumnCycle, findTableCycle, validateOutputStructure, validateTable } from '../table/validation';
 import { Finding, WorkspaceFindings, lineFinding, parseErrorFindings } from './findings';
 import {
-	ChainItem,
 	FileGeneratorItem,
 	GeneratorItem,
 	LookupItem,
 	ProjectItem,
+	SetItem,
 	TableItem,
 	WorkspaceItem,
 	WorkspaceItems,
 	toGeneratorList,
 	toLookupRefs,
+	toSetSourceTables,
 	toTableOptions,
 } from './items';
 
 /**
- * The validation of a whole workspace: every `.td`, `.tdproject`, `.lkp`,
- * `.tdgen`, `.filegen` and `.tdchain` file, including what only shows across files
+ * The validation of a whole workspace: every `.td`, `.tdset`, `.tdproject`,
+ * `.lkp`, `.tdgen` and `.filegen` file, including what only shows across files
  * (references, duplicate names, cycles). Without VS Code: the Problems view
  * (src/diagnostics.ts) and the `validate` command of the command line report
  * exactly these findings.
@@ -67,6 +61,12 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 	// Only possible across files, so not part of checkTable.
 	checkDuplicateTables(items.tables, findings);
 
+	const sourceTables = toSetSourceTables(items.tables);
+	for (const entry of items.sets) {
+		findings.set(entry, checkSet(entry, context, sourceTables));
+	}
+	checkDuplicateSets(items.sets, items.tables, findings);
+
 	for (const entry of items.generators) {
 		findings.set(entry, checkGenerator(entry));
 	}
@@ -76,12 +76,9 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 	for (const entry of items.lookups) {
 		findings.set(entry, checkLookup(entry));
 	}
-	for (const entry of items.chains) {
-		findings.set(entry, checkChain(entry, items.tables));
-	}
 
 	// A name that two files claim: everything refers to generators, file
-	// generators, lookup lists and chains by name, exactly as to tables.
+	// generators and lookup lists by name, exactly as to tables.
 	checkDuplicateNames(
 		items.generators,
 		findings,
@@ -124,23 +121,8 @@ export function validateWorkspace(items: WorkspaceItems): WorkspaceFindings {
 			),
 	);
 
-	checkDuplicateNames(
-		items.chains,
-		findings,
-		// As with the lists: a file that does not parse is no rival to one that does.
-		(entry) => (entry.chain ? entry.name : ''),
-		(lines) => findTableNameLine(lines),
-		'duplicate-chain',
-		(name, others) =>
-			l10n.t(
-				'The chain name "{0}" is also used by {1}. A project refers to a chain by name — which of the files applies is a matter of their paths.',
-				name,
-				others,
-			),
-	);
-
 	for (const entry of items.projects) {
-		findings.set(entry, checkProject(entry, items.tables, generators, items.chains));
+		findings.set(entry, checkProject(entry, items.tables, generators, items.sets));
 	}
 	return findings;
 }
@@ -271,6 +253,100 @@ function checkDuplicateTables(entries: TableItem[], findings: WorkspaceFindings)
 }
 
 /**
+ * Validates one set operation: its result columns, its tables and the columns
+ * it takes from them, and its output settings — the latter by the very checks
+ * of a table, which is handed the result columns as its own (see setAsTable).
+ */
+function checkSet(entry: SetItem, ctx: TableContext, sourceTables: SetSourceTable[]): Finding[] {
+	const lines = entry.text.split('\n');
+	if (entry.error) {
+		return parseErrorFindings(entry.error, lines);
+	}
+	const set = entry.set;
+	if (!set) {
+		return [];
+	}
+
+	const findings: Finding[] = [];
+	const columnLines = findColumnLineInfo(entry.text);
+	const operandLines = findOperandLineInfo(entry.text);
+	for (const issue of validateSet(set, sourceTables)) {
+		// A problem of a table sits on the line that names what is wrong with
+		// it, one of a result column on that column, anything else on the name.
+		const operand = issue.operandIndex !== undefined ? operandLines[issue.operandIndex] : undefined;
+		const column = issue.columnIndex !== undefined ? columnLines[issue.columnIndex] : undefined;
+		let line: number;
+		if (operand) {
+			const own =
+				issue.kind === 'set-operand-operation-invalid'
+					? operand.operationLine
+					: issue.columnIndex !== undefined
+						? operand.columnsLine
+						: operand.tableLine;
+			line = own ?? operand.operandLine;
+		} else if (column) {
+			line = column.nameLine ?? column.columnsLine;
+		} else {
+			line = findTableNameLine(lines);
+		}
+		findings.push(lineFinding(lines, line, formatSetIssueMessage(issue, set), issue.kind, !!issue.warning));
+	}
+
+	let outputLine: number | null = null;
+	const output = validateOutputStructure(setAsTable(set, sourceTables), ctx.fileGeneratorNames, ctx.tableOptions, ctx.generators, ctx.lookups);
+	for (const issue of output) {
+		outputLine ??= findOutputLine(entry.text);
+		const line = (issue.paramName ? findOutputParamLine(entry.text, issue.paramName) : null) ?? outputLine;
+		findings.push(lineFinding(lines, line, formatSetOutputIssueMessage(issue), issue.kind, !!issue.warning));
+	}
+	return findings;
+}
+
+/**
+ * A set operation that shares its `schema.name` with another one, or with a
+ * table: a project and the files of a run name both by it and cannot tell them
+ * apart. Reported in every set operation involved, each naming the others.
+ */
+function checkDuplicateSets(sets: SetItem[], tables: TableItem[], findings: WorkspaceFindings): void {
+	const pathsByLabel = new Map<string, string[]>();
+	const add = (label: string, path: string) => pathsByLabel.set(label, [...(pathsByLabel.get(label) ?? []), path]);
+	for (const entry of tables) {
+		if (entry.table && entry.table.name.trim() !== '') {
+			add(logicalTableName(entry.table), entry.relativePath);
+		}
+	}
+	for (const entry of sets) {
+		if (entry.set && entry.set.name.trim() !== '') {
+			add(logicalSetName(entry.set), entry.relativePath);
+		}
+	}
+	for (const entry of sets) {
+		if (!entry.set || entry.set.name.trim() === '') {
+			continue;
+		}
+		const label = logicalSetName(entry.set);
+		const others = (pathsByLabel.get(label) ?? []).filter((path) => path !== entry.relativePath);
+		if (others.length === 0) {
+			continue;
+		}
+		const lines = entry.text.split('\n');
+		findings.get(entry)?.push(
+			lineFinding(
+				lines,
+				findTableNameLine(lines),
+				l10n.t(
+					'"{0}" is also defined in {1}. Schema and name together identify a table or a set operation — a project and the files of a run cannot tell duplicates apart.',
+					label,
+					others.join(', '),
+				),
+				'duplicate-set',
+				false,
+			),
+		);
+	}
+}
+
+/**
  * Reports a name that several files of one kind claim, in EVERY file involved,
  * each naming the others (see checkDuplicateTables for why that is a problem).
  * Files without a name are left out: there is nothing to collide.
@@ -325,34 +401,8 @@ function checkFileGenerator(entry: FileGeneratorItem): Finding[] {
 	return findings;
 }
 
-/**
- * Validates one chain file: its steps, what joins them and their conditions.
- * A problem of a step sits on the line that opens the step, one of the chain
- * as a whole on the line of its name.
- */
-function checkChain(entry: ChainItem, tableEntries: TableItem[]): Finding[] {
-	const lines = entry.text.split('\n');
-	if (entry.error) {
-		return parseErrorFindings(entry.error, lines);
-	}
-	if (!entry.chain) {
-		return [];
-	}
-	const stepLines = findStepLines(entry.text);
-	const nameLine = findTableNameLine(lines);
-	return validateChain(entry.chain, tableEntries).map((issue) =>
-		lineFinding(
-			lines,
-			(issue.step !== undefined ? stepLines[issue.step] : undefined) ?? nameLine,
-			formatChainIssueMessage(issue, entry.name),
-			issue.kind,
-			false,
-		),
-	);
-}
-
-/** Validates one project file (settings, record counts, missing table files, tables it needs but does not list, its chains). */
-function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators: GeneratorBase[], chainEntries: ChainItem[]): Finding[] {
+/** Validates one project file (settings, record counts, missing table files, tables it needs but does not list, its set operations, entries left of link chains). */
+function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators: GeneratorBase[], setEntries: SetItem[] = []): Finding[] {
 	const lines = entry.text.split('\n');
 	if (entry.error) {
 		return parseErrorFindings(entry.error, lines);
@@ -366,8 +416,10 @@ function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators:
 		...validateProjectSettings(entry.project),
 		...validateProjectRecords(rows),
 		...validateRequiredTables(entry.project, tableEntries, generators),
+		...validateProjectSets(entry.project, setEntries, tableEntries, generators),
 	];
-	const lineInfoByPath = findTableLineInfo(entry.text);
+	// The paths of tables and set operations differ by their extension, so one map holds both.
+	const lineInfoByPath = new Map([...findTableLineInfo(entry.text), ...findTableLineInfo(entry.text, 'sets')]);
 
 	const findings = issues.map((issue) => {
 		// A problem of a project setting sits on that setting's own line, one
@@ -376,22 +428,19 @@ function checkProject(entry: ProjectItem, tableEntries: TableItem[], generators:
 		return lineFinding(lines, line ?? 0, formatProjectIssueMessage(issue), issue.kind, !!issue.warning);
 	});
 
-	// The chains the project selects: a problem sits on the line that opens the
-	// entry. What is wrong with a chain itself is reported in its own file.
-	const chains = chainsOf(entry.project);
-	if (chains.length > 0) {
-		const chainLines = findChainLines(entry.text);
-		for (const issue of validateProjectChains(entry.project, chainEntries, tableEntries)) {
-			findings.push(
-				lineFinding(
-					lines,
-					chainLines[issue.chain] ?? 0,
-					formatProjectChainIssueMessage(issue, chainTitle(chains[issue.chain], issue.chain)),
-					issue.kind,
-					false,
-				),
-			);
-		}
+	// What a project from the time of link chains still carries: said once, on
+	// the first of its entries.
+	const legacyChainsLine = findLegacyChainsLine(entry.text);
+	if (legacyChainsLine !== null) {
+		findings.push(
+			lineFinding(
+				lines,
+				legacyChainsLine,
+				l10n.t('Link chains are no longer supported: the [[chains]] entries of this project are ignored, and they are removed the next time the project is saved.'),
+				'legacy-chains',
+				true,
+			),
+		);
 	}
 	return findings;
 }

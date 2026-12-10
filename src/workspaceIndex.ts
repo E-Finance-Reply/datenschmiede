@@ -3,11 +3,11 @@ import { TableEntry, buildTableEntry, readFileText } from './table/repository';
 import { GeneratorEntry, buildGeneratorEntry } from './generator/repository';
 import { LookupEntry, buildLookupEntry } from './lookup/repository';
 import { FileGeneratorEntry, buildFileGeneratorEntry } from './filegen/repository';
-import { ChainEntry, buildChainEntry } from './chain/repository';
+import { SetEntry, buildSetEntry } from './setop/repository';
 import { ProjectItem, WorkspaceFileKind, fileKindOf, readProjectItem, sortByPath } from './workspace/items';
 
 /** Every file type of this extension that the index watches. */
-const WATCH_PATTERN = '**/*.{td,tdproject,lkp,tdgen,filegen,tdchain}';
+const WATCH_PATTERN = '**/*.{td,tdproject,lkp,tdgen,filegen,tdset}';
 
 /** File kind derived from the extension — lets consumers be notified selectively. */
 export type IndexedFileKind = WorkspaceFileKind;
@@ -34,15 +34,15 @@ export interface WorkspaceSnapshot {
 	lookups: LookupEntry[];
 	projects: ProjectEntry[];
 	fileGenerators: FileGeneratorEntry[];
-	chains: ChainEntry[];
+	sets: SetEntry[];
 }
 
 /**
- * Shared workspace index for all `.td`, `.tdgen`, `.lkp`, `.filegen`,
- * `.tdchain` and `.tdproject` files: ONE set of watchers, ONE (batched,
- * debounced) change event and ONE cached read (raw text + parsed model per
- * file) — instead of diagnostics, table editor and project editor each keeping
- * their own watchers and re-reading the workspace independently.
+ * Shared workspace index for all `.td`, `.tdset`, `.tdgen`, `.lkp`, `.filegen`
+ * and `.tdproject` files: ONE set of watchers, ONE (batched, debounced) change
+ * event and ONE cached read (raw text + parsed model per file) — instead of
+ * diagnostics, table editor and project editor each keeping their own
+ * watchers and re-reading the workspace independently.
  *
  * Invalidation is triggered by file changes on disk (watcher), by typing in
  * open editors (onDidChangeTextDocument — the current buffer contents are
@@ -130,7 +130,7 @@ export class WorkspaceIndex implements vscode.Disposable {
 		);
 		sortByPath(read);
 
-		const snapshot: WorkspaceSnapshot = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [], chains: [] };
+		const snapshot: WorkspaceSnapshot = { tables: [], generators: [], lookups: [], projects: [], fileGenerators: [], sets: [] };
 		for (const { uri, kind, relativePath, text } of read) {
 			switch (kind) {
 				case 'td':
@@ -148,8 +148,8 @@ export class WorkspaceIndex implements vscode.Disposable {
 				case 'filegen':
 					snapshot.fileGenerators.push(buildFileGeneratorEntry(uri, relativePath, text));
 					break;
-				case 'tdchain':
-					snapshot.chains.push(buildChainEntry(uri, relativePath, text));
+				case 'tdset':
+					snapshot.sets.push(buildSetEntry(uri, relativePath, text));
 					break;
 			}
 		}

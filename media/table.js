@@ -95,7 +95,13 @@
 	/** @typedef {{dialect:string,tableName:string,createTable:string,constraints:boolean,batchSize:number,transaction:boolean,lineEnding:string,encoding:string}} SqlOptions */
 	/** @typedef {{compression:string,timestampUnit:string,decimalScale:string}} ParquetOptions */
 	/** @typedef {{fileName:string,format:string,params:Record<string,string>,csv:CsvOptions,xlsx:XlsxOptions,json:JsonOptions,xml:XmlOptions,fixed:FixedOptions,sql:SqlOptions,parquet:ParquetOptions}} OutputConfig */
-	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig}} Table */
+	/**
+	 * One table of a set operation (counterpart to SetOperand in src/setop/model.ts): how it is combined with the ones
+	 * before it, and the column it supplies each result column from, by position.
+	 * @typedef {{operation:string,table:string,columns:string[]}} SetOperand
+	 */
+	/** @typedef {{label:string,columns:{name:string,type:string}[]}} SetTable A table of the workspace as a set operation sees it. */
+	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig,operands?:SetOperand[]}} Table */
 	/** @typedef {{label:string,columns:string[],drivingLookup?:string}} TableOption */
 	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string,atMost?:string}} GeneratorParameter */
 	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,orderedPairs?:[string,string][],custom:boolean,fkOnly:boolean}} GeneratorOption */
@@ -124,6 +130,14 @@
 	 * @type {{name:string,description:string,extension:string,structure:string,parameters?:GeneratorParameter[],orderedPairs?:[string,string][],missing?:boolean}[]}
 	 */
 	let fileGeneratorOptions = [];
+	/**
+	 * `true` in the editor of a set operation (`.tdset`), which shares this
+	 * webview: the form then holds the result columns as its columns and the
+	 * tables it combines as `state.operands` (see the set tab below).
+	 */
+	let setMode = false;
+	/** @type {SetTable[]} The tables of the workspace with the data types of their columns (set operations only). */
+	let setTables = [];
 	/**
 	 * Manually dragged grid column widths (px), per column key. It arrives
 	 * initially from the extension host (remembered per machine across all .td
@@ -331,6 +345,9 @@
 		if (typeof state.drivingLookup !== 'string') {
 			state.drivingLookup = '';
 		}
+		if (setMode) {
+			syncSetColumns();
+		}
 	}
 
 	/**
@@ -535,7 +552,8 @@
 		// content area scrolls (.tab-content, see main.css).
 		const content = el('div', { className: 'tab-content' });
 		if (parseError) {
-			content.appendChild(renderErrorState(strings, parseError));
+			// The same view for both editors; only the file it speaks of differs.
+			content.appendChild(renderErrorState(setMode ? { ...strings, errorBody: strings.setErrorBody } : strings, parseError));
 			app.appendChild(content);
 			return;
 		}
@@ -565,7 +583,10 @@
 		const bar = el('div', { className: 'tabbar' });
 		bar.setAttribute('role', 'tablist');
 		bar.appendChild(renderTabButton('overview', strings.tabOverview));
-		bar.appendChild(renderTabButton('columns', `${strings.tabColumns} (${state.columns.length})`));
+		// A set operation has its tables and result columns where a table has its columns.
+		bar.appendChild(
+			renderTabButton('columns', setMode ? `${strings.tabSet} (${setOperands().length})` : `${strings.tabColumns} (${state.columns.length})`),
+		);
 		if (isStructuredFormat()) {
 			// The target structure only exists for the record-shaped file types
 			// (JSON/XML) — CSV and Excel write the columns as they are. The tab
@@ -596,7 +617,7 @@
 			case 'fixed':
 				return renderFixedLayoutTab();
 			default:
-				return renderColumnsTab();
+				return setMode ? renderSetTab() : renderColumnsTab();
 		}
 	}
 
@@ -658,7 +679,10 @@
 		);
 		stack.appendChild(section);
 
-		stack.appendChild(renderDrivingLookupCard());
+		if (!setMode) {
+			// The records of a set operation follow from its tables: no list leads it.
+			stack.appendChild(renderDrivingLookupCard());
+		}
 		stack.appendChild(renderOutputCard());
 		stack.appendChild(renderFormatCard());
 
@@ -4649,11 +4673,545 @@
 		}
 	}
 
+	// --- Set operation (.tdset) -------------------------------------------------
+	// The editor of a set operation shares this webview (see
+	// setop/editorProvider.ts). Its form is a table without generators — the
+	// result columns, as `state.columns` — plus the tables it combines, as
+	// `state.operands`. The overview with the file name and the file type card,
+	// the structure tabs and the preview are the table editor's own; only the
+	// columns tab is replaced by the one below.
+
+	/** Operations a table can be combined by — the counterpart to SET_OPERATIONS in src/setop/model.ts. */
+	const SET_OPERATIONS = ['union', 'union_all', 'intersect', 'minus'];
+
+	/** Fixed column widths (px) of the two grids of the set tab — see STRUCTURE_COLUMN_WIDTHS. */
+	const SET_OPERAND_WIDTHS = { operation: 380, table: 340, actions: 118 };
+	const SET_COLUMN_WIDTHS = { name: 220, type: 110, actions: 118 };
+	const SET_SOURCE_WIDTH = 230;
+
+	/** @returns {SetOperand[]} The tables of the set operation, in the order they are combined. */
+	function setOperands() {
+		if (!Array.isArray(state.operands)) {
+			state.operands = [];
+		}
+		return state.operands;
+	}
+
+	/**
+	 * The operation of an operand as one of SET_OPERATIONS, or `null` for one
+	 * nobody knows — the counterpart to setOperationOf in src/setop/model.ts.
+	 * @param {SetOperand} operand
+	 */
+	function setOperationOf(operand) {
+		const raw = String(operand.operation || '').trim().toLowerCase();
+		if (raw === '') {
+			return 'union';
+		}
+		const name = raw === 'except' ? 'minus' : raw.replace(/[\s-]+/g, '_');
+		return SET_OPERATIONS.includes(name) ? name : null;
+	}
+
+	/** @param {string} label */
+	function setTableByLabel(label) {
+		return setTables.find((table) => table.label === (label || '').trim());
+	}
+
+	/**
+	 * Data type of the column an operand supplies a result column from — empty
+	 * while that cannot be told (no table, no column, column not found).
+	 * @param {SetOperand} operand
+	 * @param {number} index Position of the result column.
+	 */
+	function setSourceType(operand, index) {
+		const table = setTableByLabel(operand.table);
+		const source = ((operand.columns || [])[index] || '').trim();
+		const column = table && source ? table.columns.find((c) => c.name === source) : undefined;
+		return column ? column.type : '';
+	}
+
+	/**
+	 * Gives every result column the data type of the column the FIRST table
+	 * supplies it from, as in SQL (see resultColumnTypes in src/setop/model.ts)
+	 * — and every operand one entry per result column.
+	 */
+	function syncSetColumns() {
+		const operands = setOperands();
+		for (const operand of operands) {
+			const columns = Array.isArray(operand.columns) ? operand.columns : [];
+			operand.columns = state.columns.map((_column, index) => columns[index] || '');
+		}
+		state.columns.forEach((column, index) => {
+			column.type = (operands[0] && setSourceType(operands[0], index)) || 'string';
+		});
+	}
+
+	/** @param {string} name @returns {Column} A result column: nothing but a name (see resultColumn in src/setop/model.ts). */
+	function createSetColumn(name) {
+		return {
+			name,
+			type: 'string',
+			pk: false,
+			fk: false,
+			fkTable: '',
+			fkColumn: '',
+			description: '',
+			hidden: false,
+			unique: false,
+			nullPercent: '',
+		};
+	}
+
+	/**
+	 * Fills the columns an operand names from its table: where it names none
+	 * (or one the table does not have), the table's column called like the
+	 * result column is taken.
+	 * @param {SetOperand} operand
+	 */
+	function matchSetOperandColumns(operand) {
+		const table = setTableByLabel(operand.table);
+		const names = table ? table.columns.map((c) => c.name) : [];
+		operand.columns = state.columns.map((column, index) => {
+			const current = ((operand.columns || [])[index] || '').trim();
+			if (current && names.includes(current)) {
+				return current;
+			}
+			const wanted = (column.name || '').trim();
+			return names.includes(wanted) ? wanted : table ? '' : current;
+		});
+	}
+
+	/** Replaces the result columns with the columns of the first table; every other table takes its columns of the same name. */
+	function setColumnsFromFirst() {
+		const operands = setOperands();
+		const first = operands[0] ? setTableByLabel(operands[0].table) : undefined;
+		if (!first) {
+			return;
+		}
+		state.columns = first.columns.map((column) => createSetColumn(column.name));
+		operands.forEach((operand, index) => {
+			operand.columns = index === 0 ? first.columns.map((column) => column.name) : [];
+			if (index > 0) {
+				matchSetOperandColumns(operand);
+			}
+		});
+		commitSetChange();
+	}
+
+	/** Writes a change of the set tab into the document and redraws the tab. */
+	function commitSetChange() {
+		syncSetColumns();
+		postEdit();
+		render();
+	}
+
+	function addSetOperand() {
+		const operands = setOperands();
+		operands.push({ operation: operands.length === 0 ? '' : 'union', table: '', columns: state.columns.map(() => '') });
+		commitSetChange();
+		const selects = app.querySelectorAll('select[data-role="set-table"]');
+		const last = selects[selects.length - 1];
+		if (last instanceof HTMLSelectElement) {
+			last.focus();
+		}
+	}
+
+	function addSetColumn() {
+		state.columns.push(createSetColumn(''));
+		commitSetChange();
+		const inputs = app.querySelectorAll('input[data-role="set-column-name"]');
+		const last = inputs[inputs.length - 1];
+		if (last instanceof HTMLInputElement) {
+			last.focus();
+		}
+	}
+
+	/**
+	 * A result column got another name: what the output settings say about it
+	 * follows — the leaves of the JSON/XML structure and the fields of the
+	 * record layout that read it, and a `{column:…}` variable of the file name.
+	 * @param {string} from
+	 * @param {string} to
+	 */
+	function renameSetColumnRefs(from, to) {
+		if (!from || !to || from === to) {
+			return;
+		}
+		/** @param {StructureNode[]} nodes */
+		const walk = (nodes) => {
+			for (const node of nodes || []) {
+				if ((node.sourceKind || 'column') === 'column' && (node.source || '').trim() === from) {
+					node.source = to;
+				}
+				walk(node.children);
+			}
+		};
+		walk(state.output.json.nodes);
+		walk(state.output.xml.nodes);
+		for (const field of state.output.fixed.fields) {
+			if ((field.column || '').trim() === from) {
+				field.column = to;
+			}
+		}
+		state.output.fileName = (state.output.fileName || '').split(`{column:${from}}`).join(`{column:${to}}`);
+	}
+
+	function renderSetTab() {
+		const section = el('section', { className: 'tab-panel columns-section set-section' });
+		const operands = setOperands();
+		const firstTable = operands[0] ? setTableByLabel(operands[0].table) : undefined;
+
+		const toolbar = el('div', { className: 'toolbar' });
+		toolbar.appendChild(renderToolbarButton('add', strings.setAddTableButton, addSetOperand));
+		toolbar.appendChild(renderToolbarButton('add', strings.setAddColumnButton, addSetColumn));
+		const fromFirst = renderToolbarButton('list-tree', strings.setColumnsFromFirstButton, setColumnsFromFirst, strings.setColumnsFromFirstTitle);
+		fromFirst.disabled = !firstTable;
+		toolbar.appendChild(fromFirst);
+		toolbar.appendChild(renderPreviewButton());
+		section.appendChild(toolbar);
+		section.appendChild(el('p', { className: 'hint', text: strings.setHint }));
+
+		if (operands.length === 0) {
+			section.appendChild(renderStructureEmptyState('combine', strings.setTablesEmptyText, strings.setTablesEmptyAction, addSetOperand));
+			return section;
+		}
+
+		section.appendChild(el('h3', { className: 'card-title set-title', text: strings.setTablesTitle }));
+		section.appendChild(renderSetOperandsGrid());
+		if (operands.length < 2) {
+			section.appendChild(el('p', { className: 'hint has-warning-text', text: strings.setNeedsTwoTablesHint }));
+		}
+
+		section.appendChild(el('h3', { className: 'card-title set-title', text: strings.setColumnsTitle }));
+		if (state.columns.length === 0) {
+			section.appendChild(
+				firstTable
+					? renderStructureEmptyState('symbol-field', strings.setColumnsEmptyText, strings.setColumnsEmptyAction, setColumnsFromFirst)
+					: renderStructureEmptyState('symbol-field', strings.setColumnsEmptyText, strings.setAddColumnButton, addSetColumn),
+			);
+			return section;
+		}
+		section.appendChild(renderSetColumnsGrid());
+		return section;
+	}
+
+	/** The tables of the set operation: one row each, with how it is combined with the ones above it. */
+	function renderSetOperandsGrid() {
+		const operands = setOperands();
+		const wrap = el('div', { className: 'columns-table-wrap' });
+		const table = el('table', { className: 'columns-table structure-table set-operands-table' });
+		table.appendChild(buildColGroup(['num', 'operation', 'table', 'actions'], SET_OPERAND_WIDTHS).colgroup);
+
+		const thead = el('thead');
+		const headRow = el('tr');
+		headRow.appendChild(el('th', { className: 'col-num' }));
+		headRow.appendChild(el('th', { text: strings.setColHeaderOperation }));
+		headRow.appendChild(el('th', { text: strings.setColHeaderTable }));
+		headRow.appendChild(el('th', { className: 'col-actions col-actions-wide' }));
+		headRow.appendChild(el('th', { className: 'col-spacer' }));
+		thead.appendChild(headRow);
+		table.appendChild(thead);
+
+		const tbody = el('tbody');
+		operands.forEach((operand, index) => tbody.appendChild(renderSetOperandRow(operand, index)));
+		table.appendChild(tbody);
+		wrap.appendChild(table);
+		return wrap;
+	}
+
+	/**
+	 * @param {SetOperand} operand
+	 * @param {number} index
+	 */
+	function renderSetOperandRow(operand, index) {
+		const operands = setOperands();
+		const row = el('tr');
+		row.appendChild(el('td', { className: 'col-num', text: String(index + 1) }));
+
+		// --- Operation: the first table is what the others are combined with ---
+		const operationTd = el('td');
+		if (index === 0) {
+			operationTd.appendChild(el('span', { className: 'set-first-operand', text: strings.setFirstOperandLabel }));
+		} else {
+			const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
+			select.setAttribute('data-role', 'set-operation');
+			select.setAttribute('aria-label', strings.setColHeaderOperation);
+			const labels = {
+				union: strings.setOperationUnion,
+				union_all: strings.setOperationUnionAll,
+				intersect: strings.setOperationIntersect,
+				minus: strings.setOperationMinus,
+			};
+			const current = setOperationOf(operand);
+			const raw = String(operand.operation || '').trim();
+			// An operation written by hand that nobody knows is still shown,
+			// instead of being silently replaced.
+			const values = current === null ? [raw, ...SET_OPERATIONS] : SET_OPERATIONS;
+			for (const value of values) {
+				const opt = /** @type {HTMLOptionElement} */ (el('option', { text: labels[value] || `${value}${strings.setOperationUnknownSuffix}` }));
+				opt.value = value;
+				select.appendChild(opt);
+			}
+			select.value = current === null ? raw : current;
+			updateFieldError(select, strings.setOperationUnknownError, current === null);
+			select.addEventListener('change', () => {
+				operand.operation = select.value;
+				commitSetChange();
+			});
+			operationTd.appendChild(wrapSelectWithChevron(select));
+		}
+		row.appendChild(operationTd);
+
+		// --- Table ---
+		const tableTd = el('td');
+		const tableSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
+		tableSelect.setAttribute('data-role', 'set-table');
+		tableSelect.setAttribute('aria-label', strings.setColHeaderTable);
+		const labels = setTables.map((table) => table.label);
+		const chosen = (operand.table || '').trim();
+		populateSelectOptions(tableSelect, labels, chosen, strings.setTableEmptyOption, strings.mappingColumnNotFoundSuffix);
+		updateFieldError(
+			tableSelect,
+			chosen ? strings.setTableNotFoundError : strings.setTableRequiredError,
+			!chosen || !labels.includes(chosen),
+		);
+		tableSelect.addEventListener('change', () => {
+			operand.table = tableSelect.value;
+			if (index === 0 && state.columns.length === 0) {
+				// The first table of a new set operation: its columns are the
+				// obvious result columns to start from.
+				setColumnsFromFirst();
+				return;
+			}
+			matchSetOperandColumns(operand);
+			commitSetChange();
+		});
+		tableTd.appendChild(wrapSelectWithChevron(tableSelect));
+		row.appendChild(tableTd);
+
+		// --- Actions ---
+		const actionsTd = el('td', { className: 'col-actions col-actions-wide' });
+		const actions = el('div', { className: 'row-actions' });
+		/** @param {number} delta */
+		const move = (delta) => {
+			const target = index + delta;
+			const [moved] = operands.splice(index, 1);
+			operands.splice(target, 0, moved);
+			// Whatever is first now is what the others are combined with; the
+			// one that was first needs an operation of its own.
+			operands.forEach((entry, position) => {
+				entry.operation = position === 0 ? '' : entry.operation || 'union';
+			});
+			commitSetChange();
+		};
+		actions.appendChild(renderRowActionButton('chevron-up', strings.setMoveTableUpLabel, () => move(-1), { disabled: index === 0 }));
+		actions.appendChild(
+			renderRowActionButton('chevron-down', strings.setMoveTableDownLabel, () => move(1), { disabled: index === operands.length - 1 }),
+		);
+		actions.appendChild(
+			renderRowActionButton(
+				'trash',
+				strings.setRemoveTableLabel,
+				() => {
+					operands.splice(index, 1);
+					if (operands[0]) {
+						operands[0].operation = '';
+					}
+					commitSetChange();
+				},
+				{ danger: true },
+			),
+		);
+		actionsTd.appendChild(actions);
+		row.appendChild(actionsTd);
+		row.appendChild(el('td', { className: 'col-spacer' }));
+		return row;
+	}
+
+	/** Re-checks the name of every result column (see renderSetColumnRow). @type {(() => void)[]} */
+	let setNameRefreshers = [];
+
+	/** The result columns: one row each, with the column every table supplies it from. */
+	function renderSetColumnsGrid() {
+		const operands = setOperands();
+		setNameRefreshers = [];
+		const order = ['num', 'name', 'type', ...operands.map((_operand, index) => `source${index}`), 'actions'];
+		/** @type {Record<string, number>} */
+		const widths = Object.assign({}, SET_COLUMN_WIDTHS);
+		operands.forEach((_operand, index) => {
+			widths[`source${index}`] = SET_SOURCE_WIDTH;
+		});
+
+		const wrap = el('div', { className: 'columns-table-wrap' });
+		const table = el('table', { className: 'columns-table structure-table set-columns-table' });
+		table.appendChild(buildColGroup(order, widths).colgroup);
+
+		const thead = el('thead');
+		const headRow = el('tr');
+		headRow.appendChild(el('th', { className: 'col-num' }));
+		headRow.appendChild(el('th', { text: strings.setColHeaderResult }));
+		const thType = el('th', { text: strings.setColHeaderType });
+		thType.title = strings.setTypeTitle;
+		headRow.appendChild(thType);
+		operands.forEach((operand, index) => {
+			const label = (operand.table || '').trim() || strings.setUnnamedTableHeader.replace('{0}', String(index + 1));
+			const th = el('th', { className: 'set-source-head', text: label });
+			th.title = label;
+			headRow.appendChild(th);
+		});
+		headRow.appendChild(el('th', { className: 'col-actions col-actions-wide' }));
+		headRow.appendChild(el('th', { className: 'col-spacer' }));
+		thead.appendChild(headRow);
+		table.appendChild(thead);
+
+		const tbody = el('tbody');
+		state.columns.forEach((column, index) => tbody.appendChild(renderSetColumnRow(column, index)));
+		table.appendChild(tbody);
+		wrap.appendChild(table);
+		return wrap;
+	}
+
+	/**
+	 * @param {Column} column
+	 * @param {number} index
+	 */
+	function renderSetColumnRow(column, index) {
+		const operands = setOperands();
+		const row = el('tr');
+		row.appendChild(el('td', { className: 'col-num', text: String(index + 1) }));
+
+		// --- Name ---
+		const nameTd = el('td');
+		const nameInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input cell-input' }));
+		nameInput.type = 'text';
+		nameInput.setAttribute('data-role', 'set-column-name');
+		nameInput.setAttribute('aria-label', strings.setColHeaderResult);
+		nameInput.placeholder = strings.setColumnNamePlaceholder;
+		nameInput.value = column.name || '';
+		// The name the output settings know the column by: they follow a new
+		// one when the field is left.
+		let before = (column.name || '').trim();
+		const refreshNameError = () => {
+			const name = nameInput.value.trim();
+			const duplicate = !!name && state.columns.some((other, position) => position !== index && (other.name || '').trim() === name);
+			updateFieldError(
+				nameInput,
+				name ? strings.setColumnNameDuplicateError : strings.setColumnNameRequiredError,
+				!name || duplicate,
+			);
+		};
+		setNameRefreshers.push(refreshNameError);
+		bindText(
+			nameInput,
+			(value) => {
+				column.name = value;
+				// A name typed here can collide with the one of another row, or
+				// stop doing so.
+				for (const refresh of setNameRefreshers) {
+					refresh();
+				}
+			},
+			postEditDebounced,
+			() => {
+				const now = (column.name || '').trim();
+				// Only a name nothing else carries can be followed: with two
+				// columns of the old name it is not clear which one was meant.
+				if (now !== before && !state.columns.some((other, position) => position !== index && (other.name || '').trim() === before)) {
+					renameSetColumnRefs(before, now);
+				}
+				before = now;
+				// Deliberately without redrawing the tab: leaving the field by a
+				// click on a button must not take that button away.
+				postEdit();
+			},
+		);
+		refreshNameError();
+		nameTd.appendChild(nameInput);
+		row.appendChild(nameTd);
+
+		// --- Data type (derived from the first table) ---
+		const typeTd = el('td', { className: 'set-type-cell', text: column.type || 'string' });
+		typeTd.title = strings.setTypeTitle;
+		row.appendChild(typeTd);
+
+		// --- The column of every table ---
+		const firstType = operands[0] ? setSourceType(operands[0], index) : '';
+		operands.forEach((operand, position) => {
+			const td = el('td');
+			const select = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input cell-input' }));
+			select.setAttribute('data-role', 'set-source');
+			const label = (operand.table || '').trim();
+			select.setAttribute('aria-label', label || strings.setUnnamedTableHeader.replace('{0}', String(position + 1)));
+			const table = setTableByLabel(label);
+			const names = table ? table.columns.map((c) => c.name) : [];
+			const current = ((operand.columns || [])[index] || '').trim();
+			populateSelectOptions(select, names, current, strings.setSourceEmptyOption, table ? strings.mappingColumnNotFoundSuffix : '');
+			// Nothing to choose from while the table itself is missing — that is
+			// what the row above reports.
+			select.disabled = !table;
+			if (table) {
+				const type = setSourceType(operand, index);
+				const notFound = !!current && !names.includes(current);
+				updateFieldError(select, current ? strings.setSourceNotFoundError : strings.setSourceRequiredError, !current || notFound);
+				if (current && !notFound && position > 0 && firstType && type && type !== firstType) {
+					select.classList.add('has-warning');
+					select.title = strings.setSourceTypeWarning.replace('{0}', type).replace('{1}', firstType);
+				}
+			}
+			select.addEventListener('change', () => {
+				operand.columns[index] = select.value;
+				commitSetChange();
+			});
+			td.appendChild(wrapSelectWithChevron(select));
+			row.appendChild(td);
+		});
+
+		// --- Actions ---
+		const actionsTd = el('td', { className: 'col-actions col-actions-wide' });
+		const actions = el('div', { className: 'row-actions' });
+		/** @param {number} delta */
+		const move = (delta) => {
+			const target = index + delta;
+			const [moved] = state.columns.splice(index, 1);
+			state.columns.splice(target, 0, moved);
+			for (const operand of operands) {
+				const [source] = operand.columns.splice(index, 1);
+				operand.columns.splice(target, 0, source);
+			}
+			commitSetChange();
+		};
+		actions.appendChild(renderRowActionButton('chevron-up', strings.setMoveColumnUpLabel, () => move(-1), { disabled: index === 0 }));
+		actions.appendChild(
+			renderRowActionButton('chevron-down', strings.setMoveColumnDownLabel, () => move(1), {
+				disabled: index === state.columns.length - 1,
+			}),
+		);
+		actions.appendChild(
+			renderRowActionButton(
+				'trash',
+				strings.setRemoveColumnLabel,
+				() => {
+					state.columns.splice(index, 1);
+					for (const operand of operands) {
+						operand.columns.splice(index, 1);
+					}
+					commitSetChange();
+				},
+				{ danger: true },
+			),
+		);
+		actionsTd.appendChild(actions);
+		row.appendChild(actionsTd);
+		row.appendChild(el('td', { className: 'col-spacer' }));
+		return row;
+	}
+
 	window.addEventListener('message', (event) => {
 		const message = event.data;
 		switch (message.type) {
 			case 'init':
 				strings = message.strings;
+				setMode = message.mode === 'set';
+				setTables = Array.isArray(message.setTables) ? message.setTables : [];
 				tableOptions = Array.isArray(message.tableOptions) ? message.tableOptions : [];
 				generatorOptions = Array.isArray(message.generatorOptions) ? message.generatorOptions : [];
 				lookupOptions = Array.isArray(message.lookupOptions) ? message.lookupOptions : [];
@@ -4663,6 +5221,7 @@
 					message.generatorOptions,
 					message.lookupOptions,
 					message.fileGeneratorOptions,
+					message.setTables,
 				]);
 				columnWidths = message.columnWidths && typeof message.columnWidths === 'object' ? message.columnWidths : {};
 				parseError = 'parseError' in message ? message.parseError : null;
@@ -4720,7 +5279,9 @@
 					message.generatorOptions,
 					message.lookupOptions,
 					message.fileGeneratorOptions,
+					message.setTables,
 				]);
+				setTables = Array.isArray(message.setTables) ? message.setTables : [];
 				tableOptions = Array.isArray(message.tableOptions) ? message.tableOptions : [];
 				generatorOptions = Array.isArray(message.generatorOptions) ? message.generatorOptions : [];
 				lookupOptions = Array.isArray(message.lookupOptions) ? message.lookupOptions : [];
@@ -4729,6 +5290,10 @@
 					break;
 				}
 				lastOptionsJson = optionsJson;
+				if (setMode && !parseError) {
+					// The data types of the result columns follow the tables they come from.
+					syncSetColumns();
+				}
 				if (!parseError) {
 					deferredRender.renderSoon();
 				}

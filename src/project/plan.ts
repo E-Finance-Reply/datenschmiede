@@ -1,7 +1,6 @@
-import { ChainGroup, ChainSource, buildChainGroups, chainTitle, validateProjectChains } from './chains';
-import { Project, chainsOf, parseReferenceDate, parseSeed } from './model';
-import { validateProjectSettings, validateRequiredTables } from './validation';
-import { formatProjectIssueMessage, formatTableIssueMessage, projectChainIssueRunMessages } from '../diagnosticMessages';
+import { Project, parseReferenceDate, parseSeed } from './model';
+import { validateProjectSets, validateProjectSettings, validateRequiredTables } from './validation';
+import { formatProjectIssueMessage, formatSetIssueMessage, formatTableIssueMessage } from '../diagnosticMessages';
 import { l10n } from '../l10n';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import {
@@ -23,6 +22,8 @@ import { LookupList } from '../lookup/model';
 import { FileGeneratorFile } from '../filegen/model';
 import { outputGeneratorConfig, outputParamTableLabels } from '../table/references';
 import { tableLabel } from '../workspace/items';
+import { SetDefinition, SetSourceTable, logicalSetName, operandColumn, setAsTable, setOperationOf } from '../setop/model';
+import { validateSet } from '../setop/validation';
 
 /**
  * The plan of a run: everything python/generate.py needs to know, as one JSON
@@ -69,33 +70,16 @@ export interface PlanColumn {
 }
 
 /**
- * Records a table gets on top of its own count: `count` records that meet
- * `conditions`, appended to the others. Either a foreign key of another table
- * asks for them (see Column.fkAdditionalRecords), or they are one step of a
- * chain of linked records (see Chain in chain/model.ts) — then the group
- * also says which of its foreign keys point at the records of which other
- * group.
+ * Records a table gets on top of its own count because a foreign key of another
+ * table asks for them (see Column.fkAdditionalRecords): `count` records that
+ * meet `conditions`, appended to the others.
  */
 export interface PlanAdditionalRecords {
 	count: number;
 	conditions: { column: string; operator: string; value: string }[];
-	/** The foreign key that asks for them — its table and column, for the messages of a run. Empty for a step of a chain. */
+	/** The foreign key that asks for them — its table and column, for the messages of a run. */
 	table: string;
 	column: string;
-	/** A step of a chain only (see ChainGroup): what identifies the group in the plan, and what the messages of a run call it. */
-	id?: string;
-	chain?: string;
-	step?: number;
-	/** Foreign key columns of this table that point at the records of another group — of the same chain, record by record. */
-	links?: { column: string; table: string; group: string }[];
-	/** Columns of this table that the links of other groups read: never left empty. */
-	keep?: string[];
-	/**
-	 * Name of the table's deciding foreign key when a link runs over it: the
-	 * records are then taken from the ones the linked parent gets anyway instead
-	 * of being added (see ChainGroup.claim).
-	 */
-	claim?: string | null;
 }
 
 /** One table of the plan, including its record count and output settings. */
@@ -116,6 +100,23 @@ export interface PlanTable {
 	/** What foreign keys of other tables add to this one (see attachAdditionalRecords); empty for most. */
 	additional_records: PlanAdditionalRecords[];
 	columns: PlanColumn[];
+	output: PlanOutput;
+}
+
+/**
+ * One set operation of the plan (see SetDefinition): computed once every table
+ * is generated, and written like a table — `columns` and `output` are those
+ * of a table for that reason (see Runner.set_frame in python/generate.py).
+ */
+export interface PlanSet {
+	path: string;
+	schema: string;
+	name: string;
+	label: string;
+	/** The result columns: nothing but a name and the data type of the first table's column. */
+	columns: PlanColumn[];
+	/** The tables, combined from the first to the last; `columns` names the source column per result column. */
+	operands: { table: string; operation: string; columns: string[] }[];
 	output: PlanOutput;
 }
 
@@ -237,7 +238,9 @@ export interface Plan {
 	}[];
 	/** Custom file generators (.filegen) used by the plan's tables. */
 	file_generators: { name: string; extension: string; structure: string; parameters: { name: string; type: string }[]; write: string }[];
-	/** Preview mode (see table/preview.ts): write nothing, report this table's rows back instead. */
+	/** The set operations to compute from the generated tables, in the order the project lists them; left out when there are none. */
+	sets?: PlanSet[];
+	/** Preview mode (see table/preview.ts): write nothing, report this table's (or set operation's) rows back instead. */
 	preview?: { table: string; limit: number };
 	/**
 	 * Seed all random values derive from (see Project.seed). Left out, the
@@ -260,6 +263,12 @@ export interface PlanLookupSource {
 	lookup: LookupList | null;
 }
 
+/** A set operation file as the plan building needs it (see SetItem). */
+export interface PlanSetSource {
+	relativePath: string;
+	set: SetDefinition | null;
+}
+
 /** A file generator as the plan building needs it (see FileGeneratorItem). */
 export interface PlanFileGeneratorSource {
 	file: FileGeneratorFile | null;
@@ -272,8 +281,8 @@ export interface PlanSources {
 	generators: GeneratorBase[];
 	lookups: PlanLookupSource[];
 	fileGenerators: PlanFileGeneratorSource[];
-	/** The chain files (see ChainItem) — what the chains a project selects are read from. */
-	chains: ChainSource[];
+	/** The `.tdset` files of the workspace; only needed for a project that selects set operations. */
+	sets?: PlanSetSource[];
 }
 
 /**
@@ -371,6 +380,64 @@ export function toPlanOutput(table: Table, ownLabel = '', generators: readonly G
 			timestamp_unit: parquet.timestampUnit || 'us',
 			decimal_scale: /^\d+$/.test(decimalScale) ? Number(decimalScale) : null,
 		},
+	};
+}
+
+/**
+ * A set operation in plan format — or its problems, added to `errors`, in the
+ * words of the Problems view. Only what would make the run fail stops it;
+ * warnings (differing data types, a single table) do not.
+ *
+ * @param sourceTables The tables of the workspace with their column types (see
+ * toSetSourceTables): the first operand's give the result columns theirs.
+ */
+export function toPlanSet(
+	relativePath: string,
+	set: SetDefinition,
+	sourceTables: readonly SetSourceTable[],
+	generators: readonly GeneratorBase[],
+	errors: string[],
+): PlanSet | null {
+	const label = logicalSetName(set) || relativePath;
+	const before = errors.length;
+	if (set.operands.length === 0 || set.columns.length === 0) {
+		errors.push(l10n.t('Set operation "{0}" has no tables or no result columns yet — there is nothing to write.', label));
+	}
+	for (const issue of validateSet(set, sourceTables)) {
+		if (!issue.warning) {
+			errors.push(l10n.t('Set operation "{0}": {1}', label, formatSetIssueMessage(issue, set)));
+		}
+	}
+	if (errors.length > before) {
+		return null;
+	}
+	const table = setAsTable(set, sourceTables);
+	return {
+		path: relativePath,
+		schema: set.schema.trim(),
+		name: set.name.trim() || relativePath,
+		label,
+		columns: table.columns.map((column) => ({
+			name: column.name.trim(),
+			type: column.type,
+			pk: false,
+			fk: false,
+			fk_table: '',
+			fk_column: '',
+			fk_conditions: [],
+			fk_additional_records: 0,
+			fk_deferred: false,
+			hidden: false,
+			unique: false,
+			null_percent: 0,
+			generator: null,
+		})),
+		operands: set.operands.map((operand, index) => ({
+			table: operand.table.trim(),
+			operation: index === 0 ? '' : (setOperationOf(operand) ?? 'union'),
+			columns: set.columns.map((_name, position) => operandColumn(operand, position)),
+		})),
+		output: toPlanOutput(table, label, generators),
 	};
 }
 
@@ -562,29 +629,6 @@ export function attachAdditionalRecords(tables: PlanTable[], errors: string[], l
 }
 
 /**
- * Hands every table the records the chains of the project ask of it (see
- * buildChainGroups): one group per step, in the list the records asked for by
- * foreign keys are in — the runner creates both the same way.
- */
-export function attachChainGroups(tables: PlanTable[], groups: ChainGroup[]): void {
-	const byLabel = new Map(tables.map((table) => [table.label, table] as const));
-	for (const group of groups) {
-		byLabel.get(group.table)?.additional_records.push({
-			count: group.count,
-			conditions: group.conditions,
-			table: '',
-			column: '',
-			id: group.id,
-			chain: group.chain,
-			step: group.step,
-			links: group.links,
-			keep: group.keep,
-			claim: group.claim,
-		});
-	}
-}
-
-/**
  * Builds the plan for python/generate.py — or a list of errors if the project
  * is not runnable yet (missing files, missing or invalid record counts,
  * unresolvable generators). The errors mirror the editors' diagnostics; here
@@ -593,7 +637,7 @@ export function attachChainGroups(tables: PlanTable[], groups: ChainGroup[]): vo
  * @param projectDir Folder of the project file — the anchor of a relative output folder.
  */
 export function buildPlan(projectDir: string, project: Project, sources: PlanSources): { plan: Plan } | { errors: string[] } {
-	const { tables: entries, generators, lookups: lookupEntries, fileGenerators: fileGeneratorEntries, chains: chainEntries } = sources;
+	const { tables: entries, generators, lookups: lookupEntries, fileGenerators: fileGeneratorEntries } = sources;
 	// A seed or reference date that cannot be used stops the run with the
 	// message the Problems view shows for it — silently generating with another
 	// one would defeat what they are for.
@@ -674,13 +718,40 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 		});
 	}
 	attachAdditionalRecords(tables, errors);
-	// A chain that cannot be created stops the run with the message the
-	// Problems view shows for it — leaving it out would look like success.
-	const chains = chainsOf(project);
-	for (const issue of validateProjectChains(project, chainEntries, labelled)) {
-		errors.push(...projectChainIssueRunMessages(issue, chainTitle(chains[issue.chain], issue.chain)));
+
+	// The set operations the project selects: every table one of them reads
+	// has to be generated by this run, and none may be called like a table.
+	const setEntries = sources.sets ?? [];
+	// A file that is gone is a warning to the Problems view and said once, below.
+	errors.push(
+		...validateProjectSets(project, setEntries, labelled, generators)
+			.filter((issue) => !issue.warning)
+			.map(formatProjectIssueMessage),
+	);
+	const setsByPath = new Map(setEntries.map((entry) => [entry.relativePath, entry] as const));
+	const sourceTables: SetSourceTable[] = labelled
+		.filter((entry) => entry.table)
+		.map((entry) => ({
+			label: entry.label,
+			columns: (entry.table?.columns ?? []).map((column) => ({ name: column.name.trim(), type: column.type || 'string' })),
+		}));
+	const sets: PlanSet[] = [];
+	for (const { path } of project.sets ?? []) {
+		const entry = setsByPath.get(path);
+		if (!entry?.set) {
+			errors.push(l10n.t('"{0}" was not found.', path));
+			continue;
+		}
+		const planSet = toPlanSet(entry.relativePath, entry.set, sourceTables, generators, errors);
+		if (!planSet) {
+			continue;
+		}
+		if (tables.some((table) => table.label === planSet.label) || sets.some((other) => other.label === planSet.label)) {
+			errors.push(l10n.t('Set operation "{0}" is called like a table or another set operation of this project.', planSet.label));
+			continue;
+		}
+		sets.push(planSet);
 	}
-	attachChainGroups(tables, buildChainGroups(project, chainEntries, labelled));
 
 	if (errors.length > 0) {
 		return { errors };
@@ -692,6 +763,7 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 			output_path: project.outputPath,
 			project_name: project.name.trim(),
 			tables,
+			...(sets.length > 0 ? { sets } : {}),
 			lookups: toPlanLookups(lookupEntries),
 			custom_generators: toPlanCustomGenerators(usedCustomGenerators),
 			file_generators: toPlanFileGenerators(fileGeneratorEntries),
@@ -720,12 +792,17 @@ export function planTableSummary(table: PlanTable): string {
 			? `${table.records} records`
 			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
 	// What foreign keys of other tables add on top, each named with who asks for it.
-	// A step of a chain that takes its records from the ones a parent gets anyway adds none.
-	const additional = table.additional_records
-		.filter((group) => !group.claim)
-		.map((group) => `, plus ${group.count} for ${group.chain !== undefined ? `chain "${group.chain}"` : `${group.table}.${group.column}`}`)
-		.join('');
+	const additional = table.additional_records.map((group) => `, plus ${group.count} for ${group.table}.${group.column}`).join('');
 	return `${table.label}: ${records}${additional}`;
+}
+
+/**
+ * What a plan's set operation will compute, as one line for the run log:
+ * `shop.export.alle_partner: shop.core.kunden union shop.core.lieferanten`.
+ */
+export function planSetSummary(set: PlanSet): string {
+	const parts = set.operands.map((operand, index) => (index === 0 ? operand.table : `${operand.operation.replace(/_/g, ' ')} ${operand.table}`));
+	return `${set.label}: ${parts.join(' ')}`;
 }
 
 /**

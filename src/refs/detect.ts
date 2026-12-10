@@ -73,13 +73,3 @@ export function detectLookupRenames(beforeName: string, before: LookupList, afte
 	}
 	return renames;
 }
-
-/**
- * The rename between two states of a chain: its name, as projects refer to it.
- *
- * @param beforeName The name the chain was referenced by before — its own name, or the file's where it has none.
- * @param afterName The same for the chain as it is now.
- */
-export function detectChainRenames(beforeName: string, afterName: string): Rename[] {
-	return beforeName !== '' && afterName !== '' && beforeName !== afterName ? [{ kind: 'chain', from: beforeName, to: afterName }] : [];
-}

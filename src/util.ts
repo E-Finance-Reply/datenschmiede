@@ -38,7 +38,8 @@ export async function fileExists(uri: vscode.Uri): Promise<boolean> {
  * showing the description, so `../../lookups/laender.lkp` works exactly as
  * written — a webview cannot do this itself, as it knows neither the document
  * nor the file system. Each file opens in its own editor, which for `.td`,
- * `.tdproject`, `.lkp`, `.tdgen` and `.filegen` is the matching visual one.
+ * `.tdset`, `.tdproject`, `.lkp`, `.tdgen` and `.filegen` is the matching
+ * visual one.
  *
  * A missing target is reported instead of being swallowed: a typo in a
  * description would otherwise look like a link that simply does nothing.

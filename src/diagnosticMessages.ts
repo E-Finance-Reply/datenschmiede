@@ -1,9 +1,9 @@
 import { l10n } from './l10n';
 import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
 import { ProjectIssue } from './project/validation';
-import { ChainIssue } from './chain/validation';
-import { ProjectChainIssue } from './project/chains';
 import { FileGeneratorIssue } from './filegen/validation';
+import { SetDefinition } from './setop/model';
+import { SetIssue } from './setop/validation';
 
 /**
  * The texts of the Problems view: the vscode-free checks report a problem as a
@@ -265,6 +265,76 @@ export function formatFileGeneratorIssueMessage(issue: FileGeneratorIssue): stri
 	}
 }
 
+/**
+ * The message for a problem with the output settings of a set operation: the
+ * one a table gets (see formatTableIssueMessage), except where that would call
+ * the set operation a table.
+ */
+export function formatSetOutputIssueMessage(issue: Issue): string {
+	switch (issue.kind) {
+		case 'output-filegen-not-found':
+			return l10n.t(
+				'This set operation is written by file generator "{0}", which was not found. Its .filegen file may have been deleted, or the generator was renamed.',
+				issue.detail ?? '',
+			);
+		case 'output-format-unknown':
+			return l10n.t('Unknown file type "{0}" — a run cannot write this set operation.', issue.detail ?? '');
+		default:
+			return formatTableIssueMessage(issue);
+	}
+}
+
+/**
+ * Turns a {@link SetIssue} into the localized message shown in the Problems
+ * view. The set operation itself supplies the names the message uses: a result
+ * column and a table are named, not numbered, wherever they have a name.
+ */
+export function formatSetIssueMessage(issue: SetIssue, set: SetDefinition): string {
+	const columnIndex = issue.columnIndex ?? 0;
+	const operandIndex = issue.operandIndex ?? 0;
+	const column = (set.columns[columnIndex] ?? '').trim() || l10n.t('column {0}', columnIndex + 1);
+	const table = (set.operands[operandIndex]?.table ?? '').trim() || l10n.t('table {0}', operandIndex + 1);
+	switch (issue.kind) {
+		case 'set-operands-missing':
+			return l10n.t('A set operation combines two or more tables — add the tables to combine.');
+		case 'set-columns-missing':
+			return l10n.t('This set operation has no result columns — its file would hold no values.');
+		case 'set-column-unnamed':
+			return l10n.t('Result column {0} has no name.', columnIndex + 1);
+		case 'set-column-duplicate':
+			return l10n.t('Result column name "{0}" is used more than once.', issue.detail ?? '');
+		case 'set-operand-table-missing':
+			return l10n.t('Table {0} of the set operation is not selected yet.', operandIndex + 1);
+		case 'set-operand-table-not-found':
+			return l10n.t(
+				'The set operation reads table "{0}", which was not found. It may have been deleted, renamed, or moved.',
+				issue.detail ?? '',
+			);
+		case 'set-operand-operation-invalid':
+			return l10n.t('Table "{0}": unknown operation "{1}" — use union, union_all, intersect or minus.', table, issue.detail ?? '');
+		case 'set-operand-column-missing':
+			return l10n.t('Table "{0}" has no column selected for result column "{1}".', table, column);
+		case 'set-operand-column-not-found':
+			return l10n.t(
+				'Result column "{0}": column "{1}" was not found in table "{2}". It may have been renamed or removed.',
+				column,
+				issue.detail ?? '',
+				table,
+			);
+		case 'set-operand-type-mismatch':
+			return l10n.t(
+				'Result column "{0}": column "{1}" of table "{2}" has the data type {3}, the first table supplies {4} — two records only count as the same where their values are equal as generated.',
+				column,
+				issue.detail ?? '',
+				table,
+				issue.types?.[0] ?? '',
+				issue.types?.[1] ?? '',
+			);
+		default:
+			return issue.kind;
+	}
+}
+
 /** Turns a {@link ProjectIssue} into the localized message shown in the Problems view. */
 export function formatProjectIssueMessage(issue: ProjectIssue): string {
 	switch (issue.kind) {
@@ -290,6 +360,14 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 				issue.label,
 				issue.detail ?? '',
 			);
+		case 'set-missing':
+			return l10n.t('Set operation file "{0}" was not found. It may have been deleted, renamed, or moved.', issue.path);
+		case 'set-table-missing':
+			return l10n.t(
+				'Set operation "{0}" reads table "{1}", but "{1}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
+				issue.label,
+				issue.detail ?? '',
+			);
 		case 'unique-fk-cardinality':
 			return l10n.t(
 				'Table "{0}": the foreign key that decides its records must be unique, so every referenced record can have one record here at most — use "1" or "0..1" instead of "{1}".',
@@ -306,115 +384,4 @@ export function formatProjectIssueMessage(issue: ProjectIssue): string {
 		default:
 			return issue.kind;
 	}
-}
-
-/**
- * Turns a {@link ChainIssue} into the localized message shown in the Problems
- * view and under the step in the chain editor.
- *
- * @param title What the chain is called (see chainNameOf in chain/model.ts).
- */
-export function formatChainIssueMessage(issue: ChainIssue, title: string): string {
-	const step = (issue.step ?? 0) + 1;
-	const detail = issue.detail ?? '';
-	switch (issue.kind) {
-		case 'chain-no-steps':
-			return l10n.t('Chain "{0}" has no steps yet.', title);
-		case 'chain-table-missing':
-			return l10n.t('Chain "{0}", step {1}: no table is selected.', title, step);
-		case 'chain-table-not-found':
-			return l10n.t('Chain "{0}", step {1}: table "{2}" was not found. It may have been deleted, renamed, or moved.', title, step, detail);
-		case 'chain-table-lookup-led':
-			return l10n.t(
-				'Chain "{0}", step {1}: table "{2}" gets exactly one record per row of lookup list "{3}", so no record can be created in it for a chain.',
-				title,
-				step,
-				detail,
-				issue.detail2 ?? '',
-			);
-		case 'chain-link-missing':
-			return l10n.t('Chain "{0}", step {1}: choose the foreign key that joins this step to the one before.', title, step);
-		case 'chain-link-not-found':
-			return l10n.t('Chain "{0}", step {1}: "{2}" is not a foreign key column. It may have been renamed or removed.', title, step, detail);
-		case 'chain-link-unrelated':
-			return l10n.t('Chain "{0}", step {1}: foreign key "{2}" does not join the table of this step to the one of the step before.', title, step, detail);
-		case 'chain-link-self':
-			return l10n.t(
-				'Chain "{0}", step {1}: this step and the one before both use table "{2}" — a reference of a table to itself cannot be part of a chain.',
-				title,
-				step,
-				detail,
-			);
-		case 'chain-link-twice':
-			return l10n.t(
-				'Chain "{0}", step {1}: foreign key "{2}" already joins the step before to the one before that — one column cannot point at two records.',
-				title,
-				step,
-				detail,
-			);
-		case 'chain-condition-column-missing':
-			return l10n.t('Chain "{0}", step {1}: a condition has no column selected.', title, step);
-		case 'chain-condition-column-not-found':
-			return l10n.t(
-				'Chain "{0}", step {1}: a condition looks at column "{2}", which table "{3}" does not have. It may have been renamed or removed.',
-				title,
-				step,
-				detail,
-				issue.detail2 ?? '',
-			);
-		case 'chain-condition-operator-invalid':
-			return l10n.t('Chain "{0}", step {1}: a condition uses the unknown comparison "{2}" — use =, !=, <, <=, >, >= or in.', title, step, detail);
-		case 'chain-condition-value-missing':
-			return l10n.t('Chain "{0}", step {1}: the condition on column "{2}" has no value to compare with.', title, step, detail);
-		default:
-			return issue.kind;
-	}
-}
-
-/**
- * Turns a {@link ProjectChainIssue} into the localized message shown in the
- * Problems view and under the chain in the project editor.
- *
- * @param title What the chain is called (see chainTitle in project/chains.ts).
- */
-export function formatProjectChainIssueMessage(issue: ProjectChainIssue, title: string): string {
-	const detail = issue.detail ?? '';
-	switch (issue.kind) {
-		case 'chain-name-missing':
-			return l10n.t('Chain {0} of this project has no name, so it is not known which chain is meant.', title);
-		case 'chain-not-found':
-			return l10n.t('Chain "{0}" was not found. It may have been deleted or renamed.', title);
-		case 'chain-inline':
-			return l10n.t(
-				'Chain "{0}" is still written into the project. Chains are files of their own now — open the project in its editor to move it into one.',
-				title,
-			);
-		case 'chain-records-missing':
-			return l10n.t('Chain "{0}" has no number of chains to create.', title);
-		case 'chain-records-invalid':
-			return l10n.t('Chain "{0}": "{1}" is not a number of chains — use a whole number from 1 on.', title, detail);
-		case 'chain-table-not-in-project':
-			return l10n.t(
-				'Chain "{0}", step {1}: table "{2}" is not part of this project, so a run would not generate it. Select it on the Tables tab.',
-				title,
-				(issue.step ?? 0) + 1,
-				detail,
-			);
-		case 'chain-invalid':
-			return l10n.t('Chain "{0}" cannot be created: its definition has problems (see {1}).', title, detail);
-		default:
-			return issue.kind;
-	}
-}
-
-/**
- * The messages of a problem as a run reports them: a chain whose definition
- * has problems is named with each of them, instead of the pointer to its file
- * the Problems view shows (which lists them there).
- */
-export function projectChainIssueRunMessages(issue: ProjectChainIssue, title: string): string[] {
-	if (issue.kind === 'chain-invalid' && issue.issues && issue.issues.length > 0) {
-		return issue.issues.map((own) => formatChainIssueMessage(own, title));
-	}
-	return [formatProjectChainIssueMessage(issue, title)];
 }

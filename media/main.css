@@ -2479,21 +2479,6 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	fill: var(--vscode-descriptionForeground);
 }
 
-/* What a row says in place of the type: the conditions of a chain's step. */
-.er-col-type.er-col-note {
-	font-weight: 600;
-	fill: var(--vscode-textLink-foreground);
-}
-
-/* A box without a file behind it (a step whose table is not there). */
-.er-table.er-table-missing {
-	cursor: default;
-}
-
-.er-table.er-table-missing .er-box {
-	stroke-dasharray: 4 3;
-}
-
 .er-col-hidden {
 	opacity: 0.55;
 }
@@ -2817,267 +2802,41 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .er-table {
 	cursor: default;
 }
 
-/* ---------- Chains: the form of the chain editor (see renderChainTab in chain.js)
-   and the "Chains" tab of the project editor (see renderChainsTab in project.js) ---------- */
+/* ---------- Set operation (.tdset): the set tab of the table webview ---------- */
+/* See renderSetTab in table.js: two grids below each other, the tables with
+   how they are combined, and the result columns with the column every table
+   supplies. */
 
-.chains-section {
-	display: flex;
-	flex-direction: column;
-	gap: 16px;
-	max-width: 920px;
+.set-title {
+	margin: 18px 0 6px;
 }
 
-.chains-title {
-	font-size: 1.15em;
-	margin-bottom: 4px;
+.set-section .hint + .set-title {
+	margin-top: 10px;
 }
 
-.chains-intro .hint,
-.chains-note {
-	margin: 0;
-	max-width: 76ch;
-	line-height: 1.45;
-}
-
-.chains-actions {
-	display: flex;
-}
-
-/* The steps of a chain, in the chain editor. */
-.chain-card {
-	gap: 14px;
-}
-
-/* The buttons of the form and of the list are always there to see (the
-   icon-button base only shows them on the hover of a grid row). */
-.chains-section .icon-button {
-	flex: none;
-	opacity: 1;
-}
-
-/* The chains of the workspace, in the project editor: one row per chain. */
-.chain-picker {
-	display: flex;
-	flex-direction: column;
-	border: 1px solid var(--card-border);
-	border-radius: var(--radius-md);
-}
-
-.chain-pick {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	padding: 8px 12px;
-}
-
-.chain-pick + .chain-pick {
-	border-top: 1px solid var(--card-border);
-}
-
-.chain-pick-main {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-height: 28px;
-}
-
-.chain-pick-main .tree-checkbox {
-	flex: none;
-	margin: 0;
-}
-
-.chain-pick-text {
-	flex: 1 1 auto;
-	min-width: 0;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	column-gap: 10px;
-	row-gap: 2px;
-	cursor: pointer;
-}
-
-/* The name has a line of its own; the steps and the path of the file follow
-   below it, the path on a line of its own where the two do not fit. */
-.chain-pick-name {
-	flex: 0 0 100%;
-	font-weight: 600;
-}
-
-.chain-pick:not(.chain-pick-selected) .chain-pick-name {
-	font-weight: 400;
-}
-
-.chain-pick-steps,
-.chain-pick-path {
-	font-size: 0.9em;
-	color: var(--vscode-descriptionForeground);
-	overflow-wrap: anywhere;
-}
-
-.chain-pick-path {
-	opacity: 0.85;
-}
-
-.chain-pick-count {
-	flex: none;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-}
-
-.chain-pick-count .text-input {
-	width: 84px;
-	min-width: 0;
-}
-
-.chain-pick-times {
+/* The first table has no operation: it is what the others are combined with. */
+.set-first-operand,
+.columns-table td.set-type-cell {
 	color: var(--vscode-descriptionForeground);
 }
 
-.chain-pick .chain-problems {
-	padding-left: 26px;
+.set-first-operand {
+	font-style: italic;
+	padding: 0 6px;
 }
 
-/* Chains that are still written into the project (see moveInlineChains in
-   project/editorProvider.ts). */
-.chains-notice {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 10px;
-	padding: 8px 12px;
-	border: 1px solid var(--card-border);
-	border-radius: var(--radius-md);
-}
-
-.chains-notice .codicon-info {
-	flex: none;
-	color: var(--vscode-editorInfo-foreground, var(--vscode-descriptionForeground));
-}
-
-.chains-notice span {
-	flex: 1 1 240px;
-}
-
-.chain-steps {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: flex;
-	flex-direction: column;
-}
-
-.chain-steps:empty {
-	display: none;
-}
-
-/* What joins a step to the one before sits between the two boxes, its arrow
-   under the number of the step above. */
-.chain-link {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
-	padding: 6px 0 6px 16px;
-	color: var(--vscode-descriptionForeground);
-}
-
-.chain-link-label {
-	font-size: 0.9em;
+/* A table label can be long (schema.name): cut it, the tooltip has it in full. */
+.columns-table th.set-source-head {
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.chain-link .select-wrap,
-.chain-step-head .select-wrap {
-	flex: 0 1 440px;
-	width: auto;
-	min-width: 0;
-}
-
-.chain-link .text-input,
-.chain-step-head .text-input {
-	min-width: 0;
-}
-
-.chain-step-body {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	border: 1px solid var(--card-border);
-	border-radius: var(--radius-md);
-	padding: 10px 12px;
-}
-
-.chain-step-head {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-}
-
-.chain-step-head .icon-button {
-	margin-left: auto;
-}
-
-.chain-step-number {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	border-radius: 50%;
-	font-size: 0.85em;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
-	color: var(--vscode-badge-foreground);
-	background-color: var(--vscode-badge-background);
-}
-
-/* The conditions of a step look like those of a foreign key (.fk-conditions)
-   but stand in no dialog: all of them show, nothing scrolls. They start below
-   the table, not below the number. */
-.chain-conditions {
-	padding-left: 32px;
-}
-
-.chain-conditions .fk-conditions-list {
-	max-width: 640px;
-	max-height: none;
-	overflow: visible;
-}
-
-.chain-conditions .fk-conditions-list[hidden] {
-	display: none;
-}
-
-/* What the extension host found wrong with a chain or one of its steps (see
-   applyProblems in chain.js and applyChainProblems in project.js). */
-.chain-problems {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-
-.chain-problems[hidden] {
-	display: none;
-}
-
-.chain-step-body .chain-problems {
-	padding-left: 32px;
-}
-
-.chain-problem {
-	display: flex;
-	align-items: flex-start;
-	gap: 6px;
-	font-size: 0.92em;
-	line-height: 1.4;
-	color: var(--vscode-errorForeground);
-}
-
-.chain-problem .codicon {
-	flex: none;
-	margin-top: 1px;
-	font-size: 14px;
+/* The row of a set operation on the project's tables tab says what it combines instead of asking for a count. */
+.records-set-note {
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }

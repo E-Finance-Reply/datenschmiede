@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChainSource } from './chains';
 import { buildOutputFiles } from './outputFiles';
 import { createEmptyProject } from './model';
 import { Column, FkCondition, Table, createEmptyTable } from '../table/model';
@@ -77,33 +76,4 @@ test('a number that is none, or records nobody can create, add nothing to the es
 	assert.deepEqual(estimates(asking('0')), [[100, 100], [0, 500]]);
 	// Without conditions the number does not count: every customer has orders.
 	assert.deepEqual(estimates(asking('10', [])), [[100, 100], [200, 500]]);
-});
-
-// Chains of linked records (see Chain in chain/model.ts) add one record per
-// step, as often as the project asks for the chain.
-
-test('a chain adds its records to the tables of its steps, and none where a step takes a record its parent gets anyway', () => {
-	const project = createEmptyProject('Shop');
-	project.tables = [{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '0..2' }];
-	const chain = (name: string, steps: { table: string; link?: { table: string; column: string } }[]): ChainSource => ({
-		relativePath: `${name}.tdchain`,
-		name,
-		chain: { name, description: '', steps: steps.map((step) => ({ ...step, conditions: [] })) },
-	});
-	const alone = chain('alone', [{ table: 'shop.customers' }]);
-	const pair = chain('pair', [{ table: 'shop.customers' }, { table: 'shop.orders', link: { table: 'shop.orders', column: 'customer' } }]);
-	const estimatesWith = (selected: { name: string; records: string }[], orderItem = orders()) =>
-		buildOutputFiles({ ...project, chains: selected }, [CUSTOMERS, orderItem], [], null, [], [alone, pair]).map((row) => [row.estimatedMin, row.estimatedMax]);
-
-	// A chain nobody selects adds nothing.
-	assert.deepEqual(estimatesWith([]), [[100, 100], [0, 200]]);
-	// Customers only: seven more of them, each with the orders any customer gets.
-	assert.deepEqual(estimatesWith([{ name: 'alone', records: '7' }]), [[107, 107], [0, 214]]);
-	// Customer and order: the order is one of that customer's — there for certain, but not on top.
-	assert.deepEqual(estimatesWith([{ name: 'pair', records: '7' }]), [[107, 107], [7, 214]]);
-	// With conditions on that foreign key only the customers of the chain are certain to have orders.
-	assert.deepEqual(estimatesWith([{ name: 'pair', records: '7' }], orders([{ column: 'status', operator: '=', value: 'active' }])), [[107, 107], [7, 214]]);
-	// A chain with a problem, and one that is not there, create nothing.
-	assert.deepEqual(estimatesWith([{ name: 'pair', records: 'x' }]), [[100, 100], [0, 200]]);
-	assert.deepEqual(estimatesWith([{ name: 'gone', records: '7' }]), [[100, 100], [0, 200]]);
 });

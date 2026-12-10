@@ -14,6 +14,56 @@ export interface WebviewStrings {
 	tabStructure: string;
 	/** Only shown for the fixed-length file type. */
 	tabFixedLayout: string;
+
+	// --- Set operation (.tdset): the editor shares this webview, see setop/editorProvider.ts ---
+	/** Tab of a set operation (.tdset): takes the place of the columns tab. */
+	tabSet: string;
+	setHint: string;
+	setTablesTitle: string;
+	setColumnsTitle: string;
+	setAddTableButton: string;
+	setAddColumnButton: string;
+	setColumnsFromFirstButton: string;
+	setColumnsFromFirstTitle: string;
+	setColHeaderOperation: string;
+	setColHeaderTable: string;
+	setFirstOperandLabel: string;
+	setOperationUnion: string;
+	setOperationUnionAll: string;
+	setOperationIntersect: string;
+	setOperationMinus: string;
+	setOperationUnknownSuffix: string;
+	setOperationUnknownError: string;
+	setTableEmptyOption: string;
+	setTableRequiredError: string;
+	setTableNotFoundError: string;
+	setColHeaderResult: string;
+	setColHeaderType: string;
+	setTypeTitle: string;
+	/** `{0}` = position of a table that is not selected yet. */
+	setUnnamedTableHeader: string;
+	setColumnNamePlaceholder: string;
+	setColumnNameRequiredError: string;
+	setColumnNameDuplicateError: string;
+	setSourceEmptyOption: string;
+	setSourceRequiredError: string;
+	setSourceNotFoundError: string;
+	/** `{0}` = data type of this column, `{1}` = data type of the first table's column. */
+	setSourceTypeWarning: string;
+	setTablesEmptyText: string;
+	setTablesEmptyAction: string;
+	setNeedsTwoTablesHint: string;
+	setColumnsEmptyText: string;
+	setColumnsEmptyAction: string;
+	setMoveTableUpLabel: string;
+	setMoveTableDownLabel: string;
+	setRemoveTableLabel: string;
+	setMoveColumnUpLabel: string;
+	setMoveColumnDownLabel: string;
+	setRemoveColumnLabel: string;
+	/** Replaces `errorBody` in the set operation editor, whose file is a `.tdset`. */
+	setErrorBody: string;
+
 	/** Custom file generators (.filegen) in the file type picker. */
 	outputCustomGroupLabel: string;
 	outputCustomSectionLabel: string;
@@ -369,6 +419,49 @@ const en: WebviewStrings = {
 	tabColumns: 'Columns',
 	tabStructure: '{0} Structure',
 	tabFixedLayout: 'Record Layout',
+	tabSet: 'Set Operation',
+	setHint: 'The tables are combined from top to bottom. Two records are the same when they agree in all result columns.',
+	setTablesTitle: 'Tables',
+	setColumnsTitle: 'Result columns',
+	setAddTableButton: 'Add Table',
+	setAddColumnButton: 'Add Column',
+	setColumnsFromFirstButton: 'Columns of the First Table',
+	setColumnsFromFirstTitle: 'Replaces the result columns with the columns of the first table; the other tables take theirs of the same name.',
+	setColHeaderOperation: 'Operation',
+	setColHeaderTable: 'Table',
+	setFirstOperandLabel: 'Starting table',
+	setOperationUnion: 'UNION — the records of both, each once',
+	setOperationUnionAll: 'UNION ALL — the records of both, duplicates kept',
+	setOperationIntersect: 'INTERSECT — only records this table holds too',
+	setOperationMinus: 'MINUS — without the records this table holds',
+	setOperationUnknownSuffix: ' (unknown)',
+	setOperationUnknownError: 'Unknown operation — use UNION, UNION ALL, INTERSECT or MINUS.',
+	setTableEmptyOption: '— select table —',
+	setTableRequiredError: 'Select the table to combine.',
+	setTableNotFoundError: 'This table was not found. It may have been deleted, renamed, or moved.',
+	setColHeaderResult: 'Result column',
+	setColHeaderType: 'Data type',
+	setTypeTitle: 'The data type of the column the first table supplies.',
+	setUnnamedTableHeader: 'Table {0}',
+	setColumnNamePlaceholder: 'column_name',
+	setColumnNameRequiredError: 'A result column needs a name.',
+	setColumnNameDuplicateError: 'This name is used more than once.',
+	setSourceEmptyOption: '— select column —',
+	setSourceRequiredError: 'Select the column of this table that supplies the result column.',
+	setSourceNotFoundError: 'This column was not found in the table. It may have been renamed or removed.',
+	setSourceTypeWarning: 'Data type {0}, the first table supplies {1} — two records only count as the same where their values are equal as generated.',
+	setTablesEmptyText: 'No tables yet. A set operation combines two or more generated tables.',
+	setTablesEmptyAction: 'Add the first table',
+	setNeedsTwoTablesHint: 'Add at least one more table: there is nothing to combine yet.',
+	setColumnsEmptyText: 'No result columns yet.',
+	setColumnsEmptyAction: 'Take the columns of the first table',
+	setMoveTableUpLabel: 'Move table up',
+	setMoveTableDownLabel: 'Move table down',
+	setRemoveTableLabel: 'Remove table',
+	setMoveColumnUpLabel: 'Move column up',
+	setMoveColumnDownLabel: 'Move column down',
+	setRemoveColumnLabel: 'Remove column',
+	setErrorBody: 'This .tdset file contains invalid TOML and cannot be shown in the visual editor.',
 	outputCustomGroupLabel: 'Custom file generators',
 	outputCustomSectionLabel: 'Custom file generator',
 	outputCustomParamsLabel: 'Parameters',
@@ -689,6 +782,49 @@ const de: WebviewStrings = {
 	tabColumns: 'Spalten',
 	tabStructure: '{0}-Struktur',
 	tabFixedLayout: 'Satzaufbau',
+	tabSet: 'Mengenoperation',
+	setHint: 'Die Tabellen werden von oben nach unten verknüpft. Zwei Datensätze gelten als gleich, wenn sie in allen Ergebnisspalten übereinstimmen.',
+	setTablesTitle: 'Tabellen',
+	setColumnsTitle: 'Ergebnisspalten',
+	setAddTableButton: 'Tabelle hinzufügen',
+	setAddColumnButton: 'Spalte hinzufügen',
+	setColumnsFromFirstButton: 'Spalten der ersten Tabelle',
+	setColumnsFromFirstTitle: 'Ersetzt die Ergebnisspalten durch die Spalten der ersten Tabelle; die übrigen Tabellen übernehmen ihre gleichnamigen Spalten.',
+	setColHeaderOperation: 'Operation',
+	setColHeaderTable: 'Tabelle',
+	setFirstOperandLabel: 'Ausgangstabelle',
+	setOperationUnion: 'UNION – die Datensätze beider, jeden einmal',
+	setOperationUnionAll: 'UNION ALL – die Datensätze beider, Duplikate bleiben',
+	setOperationIntersect: 'INTERSECT – nur Datensätze, die auch diese Tabelle enthält',
+	setOperationMinus: 'MINUS – ohne die Datensätze, die diese Tabelle enthält',
+	setOperationUnknownSuffix: ' (unbekannt)',
+	setOperationUnknownError: 'Unbekannte Operation – möglich sind UNION, UNION ALL, INTERSECT und MINUS.',
+	setTableEmptyOption: '— Tabelle wählen —',
+	setTableRequiredError: 'Wähle die Tabelle, die verknüpft werden soll.',
+	setTableNotFoundError: 'Diese Tabelle wurde nicht gefunden. Sie wurde möglicherweise gelöscht, umbenannt oder verschoben.',
+	setColHeaderResult: 'Ergebnisspalte',
+	setColHeaderType: 'Datentyp',
+	setTypeTitle: 'Der Datentyp der Spalte, die die erste Tabelle liefert.',
+	setUnnamedTableHeader: 'Tabelle {0}',
+	setColumnNamePlaceholder: 'spaltenname',
+	setColumnNameRequiredError: 'Eine Ergebnisspalte braucht einen Namen.',
+	setColumnNameDuplicateError: 'Dieser Name wird mehrfach verwendet.',
+	setSourceEmptyOption: '— Spalte wählen —',
+	setSourceRequiredError: 'Wähle die Spalte dieser Tabelle, die die Ergebnisspalte liefert.',
+	setSourceNotFoundError: 'Diese Spalte wurde in der Tabelle nicht gefunden. Sie wurde möglicherweise umbenannt oder entfernt.',
+	setSourceTypeWarning: 'Datentyp {0}, die erste Tabelle liefert {1} – zwei Datensätze gelten nur als gleich, wenn ihre Werte so übereinstimmen, wie sie generiert wurden.',
+	setTablesEmptyText: 'Noch keine Tabellen. Eine Mengenoperation verknüpft zwei oder mehr generierte Tabellen.',
+	setTablesEmptyAction: 'Erste Tabelle hinzufügen',
+	setNeedsTwoTablesHint: 'Füge mindestens eine weitere Tabelle hinzu: Bisher gibt es nichts zu verknüpfen.',
+	setColumnsEmptyText: 'Noch keine Ergebnisspalten.',
+	setColumnsEmptyAction: 'Spalten der ersten Tabelle übernehmen',
+	setMoveTableUpLabel: 'Tabelle nach oben',
+	setMoveTableDownLabel: 'Tabelle nach unten',
+	setRemoveTableLabel: 'Tabelle entfernen',
+	setMoveColumnUpLabel: 'Spalte nach oben',
+	setMoveColumnDownLabel: 'Spalte nach unten',
+	setRemoveColumnLabel: 'Spalte entfernen',
+	setErrorBody: 'Diese .tdset-Datei enthält kein gültiges TOML und kann im visuellen Editor nicht dargestellt werden.',
 	outputCustomGroupLabel: 'Eigene Dateigeneratoren',
 	outputCustomSectionLabel: 'Eigener Dateigenerator',
 	outputCustomParamsLabel: 'Parameter',

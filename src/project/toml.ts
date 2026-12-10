@@ -1,5 +1,4 @@
-import { Project, ProjectChain, ProjectTable, PythonLink, chainsOf, createEmptyProject } from './model';
-import { chainStepLines, toChainSteps } from '../chain/toml';
+import { Project, ProjectSet, ProjectTable, PythonLink, createEmptyProject } from './model';
 import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
 
 /** Parses the TOML text of a .tdproject file into our project model. */
@@ -21,10 +20,18 @@ export function parseProjectText(text: string): Project {
 		}
 	}
 
-	// Every `[[chains]]` block is kept, one without a name included: the Problems
-	// view finds a chain's line by its position in the text (see findChainLines).
-	const chains = Array.isArray(data.chains) ? data.chains.map(toProjectChain) : [];
+	// One `[[sets]]` block per selected set operation; an entry without a path
+	// names none and is skipped, like a table's.
+	const sets: ProjectSet[] = [];
+	for (const raw of Array.isArray(data.sets) ? data.sets : []) {
+		const path = toStr(subTable(raw).path);
+		if (path && !sets.some((entry) => entry.path === path)) {
+			sets.push({ path });
+		}
+	}
 
+	// The `[[chains]]` blocks of a project from the time of link chains are not
+	// read: link chains are gone (see findLegacyChainsLine for the warning).
 	return {
 		name: toStr(data.name),
 		description: toStr(data.description),
@@ -34,23 +41,7 @@ export function parseProjectText(text: string): Project {
 		seed: toScalarText(data.seed),
 		referenceDate: toScalarText(data.reference_date),
 		tables,
-		...(chains.length > 0 ? { chains } : {}),
-	};
-}
-
-/**
- * Reads one `[[chains]]` block: the name of the chain and how often a run
- * creates it. A block that still carries `[[chains.steps]]` is a chain from
- * before chains were files of their own — its steps are kept (see
- * ProjectChain.steps).
- */
-function toProjectChain(raw: unknown): ProjectChain {
-	const c = subTable(raw);
-	return {
-		name: toStr(c.name).trim(),
-		// A number as the editor writes it, or whatever was typed (see ProjectTable.records).
-		records: toScalarText(c.records),
-		...(Array.isArray(c.steps) ? { steps: toChainSteps(c.steps) } : {}),
+		sets,
 	};
 }
 
@@ -97,7 +88,7 @@ function toProjectTable(raw: unknown): ProjectTable | null {
 	return records !== undefined ? { path, records } : { path };
 }
 
-/** Line position of a `[[tables]]` block in the raw text, used for diagnostics. */
+/** Line position of a `[[tables]]` (or `[[sets]]`) block in the raw text, used for diagnostics. */
 export interface ProjectTableLineInfo {
 	/** 0-based line of this block's `[[tables]]` marker. */
 	tablesLine: number;
@@ -111,16 +102,23 @@ export interface ProjectTableLineInfo {
  * findColumnLineInfo in table/toml.ts, `parseProjectText` may skip blocks
  * without a (readable) path, so text order and `Project.tables` order could
  * drift apart — a lookup by path stays correct regardless.
+ *
+ * @param block Which blocks to look at: `tables`, or `sets` for the selected set operations.
  */
-export function findTableLineInfo(text: string): Map<string, ProjectTableLineInfo> {
+export function findTableLineInfo(text: string, block: 'tables' | 'sets' = 'tables'): Map<string, ProjectTableLineInfo> {
 	const lines = text.split('\n');
 	const result = new Map<string, ProjectTableLineInfo>();
 	let currentTablesLine: number | null = null;
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		if (/^\s*\[\[tables\]\]/.test(line)) {
+		if (new RegExp(`^\\s*\\[\\[\\s*${block}\\s*\\]\\]`).test(line)) {
 			currentTablesLine = i;
+			continue;
+		}
+		if (/^\s*\[/.test(line)) {
+			// Any other section: its `path` is not one of these blocks'.
+			currentTablesLine = null;
 			continue;
 		}
 		if (currentTablesLine === null) {
@@ -139,17 +137,15 @@ export function findTableLineInfo(text: string): Map<string, ProjectTableLineInf
 }
 
 /**
- * 0-based line of every `[[chains]]` marker, in text order — which is the
- * order of `Project.chains`, since parseProjectText keeps every block.
+ * 0-based line of the first `[[chains]]` marker, or `null` when the text has
+ * none. Link chains are no longer supported: parseProjectText does not read
+ * these blocks and serializeProject does not write them, so they are gone the
+ * next time the project is saved — which is what the Problems view says on
+ * this line (see checkProject in workspace/validate.ts).
  */
-export function findChainLines(text: string): number[] {
-	const result: number[] = [];
-	text.split('\n').forEach((line, index) => {
-		if (/^\s*\[\[chains\]\]/.test(line)) {
-			result.push(index);
-		}
-	});
-	return result;
+export function findLegacyChainsLine(text: string): number | null {
+	const index = text.split('\n').findIndex((line) => /^\s*\[\[\s*chains\s*\]\]/.test(line));
+	return index < 0 ? null : index;
 }
 
 /** Deliberately only the simple cases serializeProject itself ever writes (`"..."`) plus TOML literal strings (`'...'`); anything else returns `null` rather than guessing. */
@@ -236,21 +232,11 @@ export function serializeProject(project: Project): string {
 		}
 	}
 
-	// The chains of linked records a run creates on top (see ProjectChain): the
-	// name of the chain and how often — the chain itself is a file of its own.
-	for (const chain of chainsOf(project)) {
+	// May be missing altogether: the project also arrives from the webview.
+	for (const set of project.sets ?? []) {
 		lines.push('');
-		lines.push('[[chains]]');
-		lines.push(`name = ${tomlString(chain.name ?? '')}`);
-		const records = (chain.records ?? '').trim();
-		if (records) {
-			lines.push(`records = ${tomlInteger(records) ?? tomlString(records)}`);
-		}
-		if (Array.isArray(chain.steps)) {
-			// A chain that is still written into the project keeps its steps
-			// until it is moved into a file (see ProjectChain.steps).
-			lines.push(...chainStepLines(chain.steps, '[[chains.steps]]'));
-		}
+		lines.push('[[sets]]');
+		lines.push(`path = ${tomlString(set.path)}`);
 	}
 
 	lines.push('');

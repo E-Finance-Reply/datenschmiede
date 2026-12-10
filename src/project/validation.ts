@@ -16,6 +16,8 @@ import { GeneratorBase } from '../generator/base';
 import { parseCardinality, parseCount } from '../table/cardinality';
 import { Table, logicalTableName, outgoingFkColumn, uniqueColumns } from '../table/model';
 import { buildRequiredEdges } from '../table/references';
+import { SetSource, addSetEdges } from '../setop/references';
+import { logicalSetName } from '../setop/model';
 
 export type ProjectIssueKind =
 	| 'missing-records'
@@ -27,6 +29,10 @@ export type ProjectIssueKind =
 	| 'unique-fk-cardinality'
 	/** A table the selected one needs (`detail`: its label) is not part of the project, so a run would not generate it. */
 	| 'required-table-missing'
+	/** The `.tdset` file of a selected set operation is gone (a warning, like `table-missing`). */
+	| 'set-missing'
+	/** A table a selected set operation reads (`detail`: its label) is not part of the project. */
+	| 'set-table-missing'
 	| ProjectSettingIssueKind;
 
 /** Problems of the project's own settings rather than of one of its tables. */
@@ -161,6 +167,44 @@ export function validateRequiredTables(project: Project, entries: RequiredTableS
 		for (const target of edges.get(path) ?? []) {
 			if (!listed.has(target)) {
 				issues.push({ path, label: entry.label, kind: 'required-table-missing', detail: byPath.get(target)?.label ?? target });
+			}
+		}
+	}
+	return issues;
+}
+
+/**
+ * Checks the set operations a project selects: the `.tdset` file of each must
+ * still exist, and every table it reads has to be part of the project — a run
+ * generates only what the project lists, and the set operation would find
+ * nothing to combine. Selecting a set operation in the project editor adds its
+ * tables; one goes missing when the set operation gains a table later.
+ */
+export function validateProjectSets(
+	project: Project,
+	sets: SetSource[],
+	entries: RequiredTableSource[],
+	generators: GeneratorBase[],
+): ProjectIssue[] {
+	const selected = project.sets ?? [];
+	if (selected.length === 0) {
+		return [];
+	}
+	const listed = new Set(project.tables.map((table) => table.path));
+	const tablesByPath = new Map(entries.map((entry) => [entry.relativePath, entry] as const));
+	const setsByPath = new Map(sets.map((entry) => [entry.relativePath, entry] as const));
+	const edges = addSetEdges(new Map(), sets, entries, generators);
+	const issues: ProjectIssue[] = [];
+	for (const { path } of selected) {
+		const entry = setsByPath.get(path);
+		if (!entry?.set) {
+			issues.push({ path, label: path, kind: 'set-missing', warning: true });
+			continue;
+		}
+		const label = logicalSetName(entry.set) || path;
+		for (const target of edges.get(path) ?? []) {
+			if (!listed.has(target)) {
+				issues.push({ path, label, kind: 'set-table-missing', detail: tablesByPath.get(target)?.label ?? target });
 			}
 		}
 	}

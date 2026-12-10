@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { serializeChain } from '../chain/toml';
 import { createEmptyGeneratorFile } from '../generator/model';
 import { serializeGenerator } from '../generator/toml';
 import { createEmptyProject } from '../project/model';
 import { serializeProject } from '../project/toml';
+import { SetDefinition, createEmptySet } from '../setop/model';
+import { serializeSet } from '../setop/toml';
 import { Column, Table, createEmptyTable } from '../table/model';
 import { serializeTable } from '../table/toml';
 import { PythonCheckResult, prepareCodeChecks } from './codeChecks';
@@ -202,103 +203,134 @@ test('the circle says how to resolve it', () => {
 	assert.match(findingsOf(items, 'a.td')[0].message, /Circular reference between tables \(shop\.a → shop\.b → shop\.a\).*mark one of the two foreign keys as "Fill in afterwards"/);
 });
 
-// Chains of linked records: a file of their own, which a project selects by name.
+// Link chains are gone: a project that still carries entries of them is told so.
 
-const ORDERS_OF_CUSTOMERS = tableText('orders', [
-	column('id', { pk: true }),
-	column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
-]);
-
-const FINE_CHAIN = serializeChain({
-	name: 'Fine',
-	description: '',
-	steps: [
-		{ table: 'shop.customers', conditions: [] },
-		{ table: 'shop.orders', link: { table: 'shop.orders', column: 'customer' }, conditions: [] },
-	],
-});
-
-const BROKEN_CHAIN = serializeChain({
-	name: 'Broken',
-	description: '',
-	steps: [
-		{ table: 'shop.customers', conditions: [{ column: 'nix', operator: '=', value: '1' }] },
-		{ table: 'shop.orders', conditions: [] },
-	],
-});
-
-/** 1-based lines of the lines of a text that are exactly `marker`. */
-function linesOf(text: string, marker: string): number[] {
-	return text.split('\n').map((line, index) => (line === marker ? index + 1 : 0)).filter((line) => line > 0);
-}
-
-test('the problems of a chain sit in its own file, on the line of the step', () => {
-	const items = workspace({ 'customers.td': CUSTOMERS, 'orders.td': ORDERS_OF_CUSTOMERS, 'fine.tdchain': FINE_CHAIN, 'broken.tdchain': BROKEN_CHAIN });
-	const steps = linesOf(BROKEN_CHAIN, '[[steps]]');
-	assert.deepEqual(report(items), {
-		'broken.tdchain': [`${steps[0]}: chain-condition-column-not-found`, `${steps[1]}: chain-link-missing`],
-	});
+test('a project that still has link chains is warned once, on the line of the first entry', () => {
+	const written = serializeProject({ ...createEmptyProject('Shop'), tables: [{ path: 'customers.td', records: '10' }] });
+	const project = `${written}\n[[chains]]\nname = "Fine"\nrecords = 5\n\n[[chains.steps]]\ntable = "shop.customers"\n\n[[chains]]\nname = "Gone"\nrecords = "many"\n`;
+	const items = workspace({ 'customers.td': CUSTOMERS, 'shop.tdproject': project });
+	assert.deepEqual(report(items), { 'shop.tdproject': [`${lineOf(project, '[[chains]]')}: legacy-chains`] });
+	const [finding] = findingsOf(items, 'shop.tdproject');
+	assert.ok(finding.warning);
 	assert.equal(
-		findingsOf(items, 'broken.tdchain')[0].message,
-		'Chain "Broken", step 1: a condition looks at column "nix", which table "shop.customers" does not have. It may have been renamed or removed.',
+		finding.message,
+		'Link chains are no longer supported: the [[chains]] entries of this project are ignored, and they are removed the next time the project is saved.',
 	);
 });
 
-test('a chain file that cannot be read says so, and one without steps is told to get some', () => {
-	const items = workspace({ 'customers.td': CUSTOMERS, 'torn.tdchain': 'name = "Torn', 'empty.tdchain': serializeChain({ name: '', description: '', steps: [] }) });
-	const found = report(items);
-	assert.deepEqual(Object.keys(found).sort(), ['empty.tdchain', 'torn.tdchain']);
-	assert.deepEqual(found['empty.tdchain'].map((entry) => entry.split(': ')[1]), ['chain-no-steps']);
-	assert.equal(found['torn.tdchain'].length, 1);
+test('a project without such entries is told nothing about link chains', () => {
+	const project = serializeProject({ ...createEmptyProject('Shop'), tables: [{ path: 'customers.td', records: '10' }] });
+	assert.deepEqual(report(workspace({ 'customers.td': CUSTOMERS, 'shop.tdproject': project })), {});
 });
 
-test('the problems of the chains a project selects sit on the line of the entry', () => {
-	const project = serializeProject({
-		...createEmptyProject('Shop'),
-		tables: [{ path: 'customers.td', records: '10' }, { path: 'orders.td', records: '1..2' }],
-		chains: [
-			{ name: 'Fine', records: '5' },
-			{ name: 'Fine', records: 'x' },
-			{ name: 'Gone', records: '1' },
-			{ name: '', records: '1' },
-			{ name: 'Broken', records: '2' },
-			{ name: 'Old', records: '2', steps: [{ table: 'shop.customers', conditions: [] }] },
+// --- set operations ---
+
+const SUPPLIERS = tableText('suppliers', [column('id', { pk: true }), column('since', { type: 'date' })]);
+
+function setText(overrides: Partial<SetDefinition> = {}): string {
+	return serializeSet({
+		...createEmptySet('partners'),
+		schema: 'shop',
+		columns: ['id'],
+		operands: [
+			{ operation: '', table: 'shop.customers', columns: ['id'] },
+			{ operation: 'union', table: 'shop.suppliers', columns: ['id'] },
+		],
+		...overrides,
+	});
+}
+
+test('a set operation over tables that exist has no findings', () => {
+	assert.deepEqual(report(workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': setText() })), {});
+});
+
+test('the problems of a set operation are reported on the lines they are about', () => {
+	const text = setText({
+		columns: ['id', ''],
+		operands: [
+			{ operation: '', table: 'shop.customers', columns: ['id', 'gone'] },
+			{ operation: 'join', table: 'shop.suppliers', columns: ['id', 'since'] },
+			{ operation: 'minus', table: 'shop.nowhere', columns: ['id', 'id'] },
 		],
 	});
-	const items = workspace({
-		'customers.td': CUSTOMERS,
-		'orders.td': ORDERS_OF_CUSTOMERS,
-		'fine.tdchain': FINE_CHAIN,
-		'broken.tdchain': BROKEN_CHAIN,
-		'shop.tdproject': project,
+	const items = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': text });
+	assert.deepEqual(report(items), {
+		'partners.tdset': [
+			// The second result column has no name: on its own `name` line.
+			`${text.split('\n').indexOf('name = ""') + 1}: set-column-unnamed`,
+			`${lineOf(text, 'columns = ["id", "gone"]')}: set-operand-column-not-found`,
+			`${lineOf(text, 'operation = "join"')}: set-operand-operation-invalid`,
+			`${lineOf(text, 'table = "shop.nowhere"')}: set-operand-table-not-found`,
+		],
 	});
-	const entries = linesOf(project, '[[chains]]');
-	assert.deepEqual(report(items)['shop.tdproject'], [
-		`${entries[1]}: chain-records-invalid`,
-		`${entries[2]}: chain-not-found`,
-		`${entries[3]}: chain-name-missing`,
-		`${entries[4]}: chain-invalid`,
-		`${entries[5]}: chain-inline`,
-	]);
-	const messages = findingsOf(items, 'shop.tdproject').map((finding) => finding.message);
-	assert.equal(messages[1], 'Chain "Gone" was not found. It may have been deleted or renamed.');
-	assert.equal(messages[3], 'Chain "Broken" cannot be created: its definition has problems (see broken.tdchain).');
+	assert.match(findingsOf(items, 'partners.tdset')[3].message, /reads table "shop\.nowhere", which was not found/);
 });
 
-test('a chain over a table the project does not hold is a problem of the project', () => {
+test('a set operation with a single table is warned about on its name', () => {
+	const text = setText({ operands: [{ operation: '', table: 'shop.customers', columns: ['id'] }] });
+	const items = workspace({ 'customers.td': CUSTOMERS, 'partners.tdset': text });
+	assert.deepEqual(report(items), { 'partners.tdset': [`${lineOf(text, 'name = "partners"')}: set-operands-missing`] });
+	assert.ok(findingsOf(items, 'partners.tdset')[0].warning);
+});
+
+test('columns of different data types are a warning on the columns of the later table', () => {
+	const text = setText({ operands: [{ operation: '', table: 'shop.customers', columns: ['id'] }, { operation: 'intersect', table: 'shop.suppliers', columns: ['since'] }] });
+	const items = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': text });
+	assert.deepEqual(report(items), { 'partners.tdset': [`${lineOf(text, 'columns = ["since"]')}: set-operand-type-mismatch`] });
+	const [finding] = findingsOf(items, 'partners.tdset');
+	assert.ok(finding.warning);
+	assert.match(finding.message, /data type date, the first table supplies string/);
+});
+
+test('the output settings of a set operation are checked like those of a table', () => {
+	const set = { ...createEmptySet('partners'), schema: 'shop', columns: ['id'], operands: [{ operation: '', table: 'shop.customers', columns: ['id'] }, { operation: 'union', table: 'shop.suppliers', columns: ['id'] }] };
+	set.output.format = 'custom:gone';
+	const text = serializeSet(set);
+	// Reported only where the workspace has file generators at all — as for a table.
+	const other = 'name = "other"\nextension = "txt"\n\n[code]\nwrite = "return \'\'"\n';
+	const items = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': text, 'other.filegen': other });
+	assert.deepEqual(report(items), { 'partners.tdset': [`${lineOf(text, '[output]')}: output-filegen-not-found`] });
+	assert.match(findingsOf(items, 'partners.tdset')[0].message, /^This set operation is written by file generator "gone"/);
+});
+
+test('broken TOML in a set operation is reported where it breaks', () => {
+	const [finding, ...rest] = findingsOf(workspace({ 'broken.tdset': 'name = "x"\nschema = \n' }), 'broken.tdset');
+	assert.equal(finding.code, 'parse-error');
+	assert.equal(finding.line, 1);
+	assert.deepEqual(rest, []);
+});
+
+test('a set operation called like another one, or like a table, is an error that names the other file', () => {
+	const twins = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'a.tdset': setText(), 'b.tdset': setText() });
+	assert.deepEqual(report(twins), { 'a.tdset': ['3: duplicate-set'], 'b.tdset': ['3: duplicate-set'] });
+	assert.match(findingsOf(twins, 'a.tdset')[0].message, /also defined in b\.tdset/);
+
+	const likeATable = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'a.tdset': setText({ name: 'customers' }) });
+	assert.deepEqual(report(likeATable), { 'a.tdset': ['3: duplicate-set'] });
+	assert.match(findingsOf(likeATable, 'a.tdset')[0].message, /also defined in customers\.td/);
+});
+
+test('a project reports a set operation that is gone, and a table of one that it does not list, on the line of that set operation', () => {
 	const project = serializeProject({
 		...createEmptyProject('Shop'),
-		tables: [{ path: 'customers.td', records: '10' }],
-		chains: [{ name: 'Fine', records: '5' }],
+		tables: [{ path: 'customers.td', records: '100' }],
+		sets: [{ path: 'partners.tdset' }, { path: 'gone.tdset' }],
 	});
-	const items = workspace({ 'customers.td': CUSTOMERS, 'orders.td': ORDERS_OF_CUSTOMERS, 'fine.tdchain': FINE_CHAIN, 'shop.tdproject': project });
-	assert.deepEqual(report(items), { 'shop.tdproject': [`${linesOf(project, '[[chains]]')[0]}: chain-table-not-in-project`] });
+	const items = workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': setText(), 'shop.tdproject': project });
+	assert.deepEqual(report(items), {
+		'shop.tdproject': [`${lineOf(project, 'path = "partners.tdset"')}: set-table-missing`, `${lineOf(project, 'path = "gone.tdset"')}: set-missing`],
+	});
+	const [missingTable, missingFile] = findingsOf(items, 'shop.tdproject');
+	assert.equal(missingTable.warning, false);
+	assert.match(missingTable.message, /Set operation "shop\.partners" reads table "shop\.suppliers"/);
+	assert.equal(missingFile.warning, true);
 });
 
-test('two chain files of one name are told apart by nobody', () => {
-	const items = workspace({ 'customers.td': CUSTOMERS, 'orders.td': ORDERS_OF_CUSTOMERS, 'a/fine.tdchain': FINE_CHAIN, 'b/fine.tdchain': FINE_CHAIN });
-	const found = report(items);
-	assert.deepEqual(Object.keys(found).sort(), ['a/fine.tdchain', 'b/fine.tdchain']);
-	assert.deepEqual(found['a/fine.tdchain'].map((entry) => entry.split(': ')[1]), ['duplicate-chain']);
-	assert.match(findingsOf(items, 'a/fine.tdchain')[0].message, /^The chain name "Fine" is also used by b\/fine\.tdchain\./);
+test('a project that lists the tables of its set operations has no findings', () => {
+	const project = serializeProject({
+		...createEmptyProject('Shop'),
+		tables: [{ path: 'customers.td', records: '100' }, { path: 'suppliers.td', records: '10' }],
+		sets: [{ path: 'partners.tdset' }],
+	});
+	assert.deepEqual(report(workspace({ 'customers.td': CUSTOMERS, 'suppliers.td': SUPPLIERS, 'partners.tdset': setText(), 'shop.tdproject': project })), {});
 });

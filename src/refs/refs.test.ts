@@ -7,14 +7,12 @@ import { BUILTIN_GENERATORS } from '../generator/builtins';
 import { CustomGenerator } from '../generator/custom';
 import { parseGeneratorText } from '../generator/toml';
 import { parseLookupText } from '../lookup/csv';
-import { Chain } from '../chain/model';
-import { parseChainText, serializeChain } from '../chain/toml';
-import { Project, chainsOf, createEmptyProject } from '../project/model';
-import { parseProjectText, serializeProject } from '../project/toml';
+import { SetDefinition, createEmptySet } from '../setop/model';
+import { parseSetText, serializeSet } from '../setop/toml';
 import { Column, Table, createEmptyTable, logicalTableName } from '../table/model';
 import { parseTableText, serializeTable } from '../table/toml';
 import { ExistingNames, RefWorkspace, Rename, checkRename, lineEdits, planRename } from './rename';
-import { ReferenceSite, referenceSites } from './sites';
+import { ReferenceSite, referenceSites, setReferenceSites } from './sites';
 import { findUsages, projectsListing, withTablePath } from './usages';
 
 /** The sample files of the repository as a workspace: real files, written by the editors. */
@@ -27,6 +25,7 @@ function sampleWorkspace(): RefWorkspace {
 	const generators = read('.tdgen');
 	return {
 		tables: read('.td'),
+		sets: read('.tdset'),
 		lookups: read('.lkp'),
 		generators,
 		fileGenerators: read('.filegen'),
@@ -309,7 +308,13 @@ test('a rename nobody refers to changes the definition only', () => {
 test('renaming a table follows it into the file that nests its records', () => {
 	const workspace = sampleWorkspace();
 	const { paths, after } = apply(workspace, { kind: 'table', from: 'shop.sales.lieferungen', schema: 'shop.sales', name: 'sendungen' });
-	assert.deepEqual(paths, ['samples/tables/sales/bestellungen.td:1', 'samples/tables/sales/lieferungen.td:1']);
+	assert.deepEqual(paths, [
+		'samples/tables/sales/bestellungen.td:1',
+		'samples/tables/sales/lieferungen.td:1',
+		// The set operations that combine it with other tables.
+		'samples/sets/laender.tdset:1',
+		'samples/sets/offene_bestellungen.tdset:1',
+	]);
 	const nested = after.get('samples/tables/sales/bestellungen.td')?.output.json.nodes.filter((node) => node.kind === 'children');
 	assert.deepEqual(nested?.map((node) => node.table), ['shop.sales.positionen', 'shop.sales.sendungen']);
 });
@@ -334,6 +339,7 @@ function tiny(): RefWorkspace {
 			{ path: 'parents.td', text: serializeTable(parent) },
 			{ path: 'children.td', text: serializeTable(child) },
 		],
+		sets: [],
 		lookups: [],
 		generators: [],
 		fileGenerators: [],
@@ -374,7 +380,6 @@ const NAMES: ExistingNames = {
 	lookupColumns: { countries: ['code', 'name'] },
 	generators: ['ean13'],
 	fileGenerators: ['envelope'],
-	chains: ['Money loop'],
 };
 
 const CHECKS: [name: string, rename: Rename, expected: ReturnType<typeof checkRename>][] = [
@@ -393,9 +398,6 @@ const CHECKS: [name: string, rename: Rename, expected: ReturnType<typeof checkRe
 	['a list column that is taken', { kind: 'lookupColumn', lookup: 'countries', from: 'code', to: 'name' }, 'taken'],
 	['a generator name that is taken', { kind: 'generator', from: 'x', to: 'ean13' }, 'taken'],
 	['a free file generator name', { kind: 'fileGenerator', from: 'envelope', to: 'wrapper' }, null],
-	['a free chain name', { kind: 'chain', from: 'Money loop', to: 'Geldkreislauf' }, null],
-	['a chain name that is taken', { kind: 'chain', from: 'x', to: 'Money loop' }, 'taken'],
-	['a chain without a name', { kind: 'chain', from: 'Money loop', to: ' ' }, 'empty'],
 ];
 
 for (const [name, rename, expected] of CHECKS) {
@@ -428,7 +430,8 @@ test('usages of a table: the foreign keys that point at it, and its name in gene
 	const references = usages.filter((usage) => usage.field !== 'mention');
 	assert.deepEqual(
 		references.map((usage) => `${usage.owner}.${usage.column}:${usage.field}`),
-		['shop.sales.lieferungen.bestell_nr:fk_table', 'shop.sales.positionen.bestell_nr:fk_table'],
+		// The set operation that subtracts the deliveries from it names it, too — in none of its columns.
+		['shop.sales.lieferungen.bestell_nr:fk_table', 'shop.sales.positionen.bestell_nr:fk_table', 'shop.sales.offene_bestellungen.:set_table'],
 	);
 	// The line is the one of the column's name, so jumping there shows the column.
 	const lines = workspace.tables.find((file) => file.path === references[0].path)?.text.split('\n') ?? [];
@@ -486,156 +489,153 @@ test('a moved table file changes one line of the projects that list it', () => {
 	assert.match(withTablePath(commented, 'tables/b.td', 'b2.td') ?? '', /# the children\n\[\[tables\]\]\npath = "b2\.td"/);
 });
 
-/** A workspace of two tables that reference each other, a chain over them, and a project that selects it. */
-function chained(): RefWorkspace {
-	const customers = {
-		...createEmptyTable('kunden'),
-		schema: 'bank',
-		columns: [
-			column('id', { pk: true }),
-			column('segment'),
-			column('hauptkonto', { fk: true, fkTable: 'bank.konten', fkColumn: 'id', fkDeferred: true, generator: { id: 'foreign-key', params: {} } }),
+// --- set operations: they name tables and their columns like a table does ---
+
+/** Customers and suppliers as one list, written by a file generator and named in the file name. */
+function partnerSet(): SetDefinition {
+	const set: SetDefinition = {
+		...createEmptySet('partners'),
+		schema: 'shop',
+		columns: ['partner_no', 'name'],
+		operands: [
+			{ operation: '', table: 'shop.customers', columns: ['customer_no', 'name'] },
+			{ operation: 'minus', table: 'shop.suppliers', columns: ['supplier_no', 'name'] },
+			{ operation: 'union', table: '', columns: ['x', 'y'] },
 		],
 	};
-	const accounts = {
-		...createEmptyTable('konten'),
-		schema: 'bank',
-		columns: [
-			column('id', { pk: true }),
-			// A column of the same name as one of the customers.
-			column('segment'),
-			column('inhaber', { fk: true, fkTable: 'bank.kunden', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
+	set.output.format = 'custom:envelope';
+	set.output.fileName = 'partners_{column:partner_no}';
+	set.output.fixed.fields = [{ column: 'name', width: 10, align: 'left', pad: ' ' }];
+	return set;
+}
+
+/** A site of a set operation as one line: `result column.field(detail) -> symbol`. */
+function setLine(set: SetDefinition, site: ReferenceSite): string {
+	return line({ columns: set.columns.map((name) => column(name)) } as Table, site);
+}
+
+test('every kind of place a set operation names something', () => {
+	const set = partnerSet();
+	assert.deepEqual(
+		setReferenceSites(set, 'shop.partners').map((site) => setLine(set, site)),
+		[
+			'table.set_table(1) -> table shop.customers',
+			'partner_no.set_column(1) -> column shop.customers.customer_no',
+			'name.set_column(1) -> column shop.customers.name',
+			'table.set_table(2) -> table shop.suppliers',
+			'partner_no.set_column(2) -> column shop.suppliers.supplier_no',
+			'name.set_column(2) -> column shop.suppliers.name',
+			// A table that is not chosen yet names nothing, and neither do its columns.
+			'table.format -> fileGenerator envelope',
+			// Its own result columns, where the output settings name them.
+			'table.file_name -> column shop.partners.partner_no',
+			'table.fixed_field(1) -> column shop.partners.name',
 		],
-	};
-	const chain: Chain = {
-		name: 'Kette',
-		description: '',
-		steps: [
-			{ table: 'bank.kunden', conditions: [{ column: 'segment', operator: '=', value: 'segment' }] },
-			{ table: 'bank.konten', link: { table: 'bank.konten', column: 'inhaber' }, conditions: [{ column: 'segment', operator: '=', value: 'DEPOT' }] },
-			{ table: 'bank.kunden', link: { table: 'bank.kunden', column: 'hauptkonto' }, conditions: [] },
-		],
-	};
-	const project: Project = {
-		...createEmptyProject('bank'),
-		tables: [
-			{ path: 'kunden.td', records: '10' },
-			{ path: 'konten.td', records: '1..2' },
-		],
-		chains: [
-			{ name: 'Kette', records: '3' },
-			{ name: 'Andere', records: '1' },
-		],
-	};
+	);
+});
+
+function setWorkspace(): RefWorkspace {
+	const customers = { ...createEmptyTable('customers'), schema: 'shop', columns: [column('customer_no', { pk: true }), column('name')] };
+	const suppliers = { ...createEmptyTable('suppliers'), schema: 'shop', columns: [column('supplier_no', { pk: true }), column('name')] };
 	return {
-		...tiny(),
 		tables: [
-			{ path: 'kunden.td', text: serializeTable(customers) },
-			{ path: 'konten.td', text: serializeTable(accounts) },
+			{ path: 'customers.td', text: serializeTable(customers) },
+			{ path: 'suppliers.td', text: serializeTable(suppliers) },
 		],
-		chains: [{ path: 'kette.tdchain', text: serializeChain(chain) }],
-		projects: [{ path: 'bank.tdproject', text: serializeProject(project) }],
+		sets: [{ path: 'partners.tdset', text: serializeSet(partnerSet()) }],
+		lookups: [],
+		generators: [],
+		fileGenerators: [],
+		generatorList: BUILTIN_GENERATORS,
 	};
 }
 
-const chainAfter = (plan: { edits: { path: string; newText: string }[] }) => {
-	const edit = plan.edits.find((item) => item.path === 'kette.tdchain');
-	return edit ? parseChainText(edit.newText) : undefined;
-};
+const setAfter = (plan: ReturnType<typeof planRename>) => parseSetText(plan.edits.find((edit) => edit.path === 'partners.tdset')?.newText ?? '');
 
-test('usages of a table and of a column list the places in the chains', () => {
-	const workspace = chained();
-	const text = workspace.chains?.[0].text.split('\n') ?? [];
-	const inChains = (usages: ReturnType<typeof findUsages>) => usages.filter((usage) => usage.path === 'kette.tdchain');
+test('renaming a table follows it into the set operations that read it', () => {
+	const plan = planRename(setWorkspace(), { kind: 'table', from: 'shop.suppliers', schema: 'crm', name: 'vendors' }, true);
+	assert.deepEqual(plan.skipped, []);
+	assert.deepEqual(plan.edits.map((edit) => `${edit.path}:${edit.sites}`), ['suppliers.td:1', 'partners.tdset:1']);
+	assert.deepEqual(setAfter(plan).operands.map((operand) => operand.table), ['shop.customers', 'crm.vendors', '']);
+});
 
-	const table = inChains(findUsages(workspace, { kind: 'table', label: 'bank.kunden' }));
+test('renaming a column follows it into the one table of a set operation it belongs to', () => {
+	// Both tables have a column "name": only the customers' is renamed.
+	const plan = planRename(setWorkspace(), { kind: 'column', table: 'shop.customers', from: 'name', to: 'full_name' }, true);
+	assert.deepEqual(plan.edits.map((edit) => `${edit.path}:${edit.sites}`), ['customers.td:1', 'partners.tdset:1']);
+	const set = setAfter(plan);
+	assert.deepEqual(set.operands.map((operand) => operand.columns), [['customer_no', 'full_name'], ['supplier_no', 'name'], ['x', 'y']]);
+	// The result column of the same name is the set operation's own.
+	assert.deepEqual(set.columns, ['partner_no', 'name']);
+	assert.equal(set.output.fixed.fields[0].column, 'name');
+});
+
+test('renaming a file generator follows it into the set operations written with it', () => {
+	const workspace = setWorkspace();
+	const plan = planRename(workspace, { kind: 'fileGenerator', from: 'envelope', to: 'wrapper' }, false);
+	assert.deepEqual(plan.edits.map((edit) => edit.path), ['partners.tdset']);
+	assert.equal(setAfter(plan).output.format, 'custom:wrapper');
+});
+
+test('a set operation is renamed like a table, and its result columns like columns', () => {
+	const workspace = setWorkspace();
+	const renamed = planRename(workspace, { kind: 'table', from: 'shop.partners', schema: 'export', name: 'everyone' }, true);
+	assert.deepEqual(renamed.edits.map((edit) => `${edit.path}:${edit.sites}`), ['partners.tdset:1']);
+	assert.deepEqual([setAfter(renamed).schema, setAfter(renamed).name], ['export', 'everyone']);
+
+	const column = planRename(workspace, { kind: 'column', table: 'shop.partners', from: 'partner_no', to: 'number' }, true);
+	// The column itself and the file name that carries its value.
+	assert.deepEqual(column.edits.map((edit) => `${edit.path}:${edit.sites}`), ['partners.tdset:2']);
+	const set = setAfter(column);
+	assert.deepEqual(set.columns, ['number', 'name']);
+	assert.equal(set.output.fileName, 'partners_{column:number}');
+	// What the tables call their columns is none of its business.
+	assert.deepEqual(set.operands[0].columns, ['customer_no', 'name']);
+});
+
+test('a set operation with hand-written parts is not rewritten, and says so', () => {
+	const workspace = setWorkspace();
+	workspace.sets[0].text = workspace.sets[0].text.replace('[[operands]]', '# the customers first\n[[operands]]');
+	const plan = planRename(workspace, { kind: 'table', from: 'shop.suppliers', schema: 'crm', name: 'vendors' }, true);
+	assert.deepEqual(plan.edits.map((edit) => edit.path), ['suppliers.td']);
+	assert.deepEqual(plan.skipped, [{ path: 'partners.tdset', reason: 'hand-written' }]);
+});
+
+test('usages of a table and of its columns in a set operation, each on its line', () => {
+	const workspace = setWorkspace();
+	const lines = workspace.sets[0].text.split('\n');
+	const [table] = findUsages(workspace, { kind: 'table', label: 'shop.suppliers' });
+	assert.deepEqual({ ...table, line: lines[table.line] }, { path: 'partners.tdset', owner: 'shop.partners', column: '', field: 'set_table', detail: '2', line: 'table = "shop.suppliers"' });
+
+	const [source] = findUsages(workspace, { kind: 'column', table: 'shop.suppliers', column: 'supplier_no' });
+	// Named by the result column it supplies.
+	assert.deepEqual({ ...source, line: lines[source.line] }, { path: 'partners.tdset', owner: 'shop.partners', column: 'partner_no', field: 'set_column', detail: '2', line: 'columns = ["supplier_no", "name"]' });
+
+	const [generator] = findUsages(workspace, { kind: 'fileGenerator', name: 'envelope' });
+	assert.deepEqual({ ...generator, line: lines[generator.line] }, { path: 'partners.tdset', owner: 'shop.partners', column: '', field: 'format', detail: '', line: '[output]' });
+});
+
+test('the sample set operations are usages of the tables they combine', () => {
+	const usages = findUsages(sampleWorkspace(), { kind: 'table', label: 'shop.sales.lieferungen' }).filter((usage) => usage.path.endsWith('.tdset'));
 	assert.deepEqual(
-		table.map((usage) => `${usage.owner} ${usage.field} ${usage.detail}`),
-		['Kette chain_table 1', 'Kette chain_table 3', 'Kette chain_link 3'],
+		usages.map((usage) => `${usage.owner}:${usage.field}(${usage.detail})`),
+		['shop.core.laender:set_table(3)', 'shop.sales.offene_bestellungen:set_table(2)'],
 	);
-	// The line is the one the step starts at.
-	assert.deepEqual(table.map((usage) => text[usage.line]), ['[[steps]]', '[[steps]]', '[[steps]]']);
-	assert.ok(table[0].line < table[1].line);
-
-	const condition = inChains(findUsages(workspace, { kind: 'column', table: 'bank.kunden', column: 'segment' }));
-	assert.deepEqual(condition.map((usage) => `${usage.field} ${usage.detail}`), ['chain_condition 1']);
-	const link = inChains(findUsages(workspace, { kind: 'column', table: 'bank.konten', column: 'inhaber' }));
-	assert.deepEqual(link.map((usage) => `${usage.field} ${usage.detail}`), ['chain_link 2']);
 });
 
-test('renaming a table follows it into the chains', () => {
-	const { plan, paths } = apply(chained(), { kind: 'table', from: 'bank.kunden', schema: 'crm', name: 'customers' });
-	assert.deepEqual(plan.skipped, []);
-	// The table itself, the foreign key of the accounts, and three places in the chain — the project names its tables by path.
-	assert.deepEqual(paths, ['kunden.td:1', 'konten.td:1', 'kette.tdchain:3']);
-	const chain = chainAfter(plan);
-	assert.deepEqual(chain?.steps.map((step) => step.table), ['crm.customers', 'bank.konten', 'crm.customers']);
-	assert.deepEqual(chain?.steps.map((step) => step.link), [undefined, { table: 'bank.konten', column: 'inhaber' }, { table: 'crm.customers', column: 'hauptkonto' }]);
+const PROJECT_WITH_SET = `${PROJECT}\n[[sets]]\npath = "sets/all.tdset"\n`;
+
+test('the projects that list the file of a set operation', () => {
+	const projects = [
+		{ path: 'demo.tdproject', text: PROJECT_WITH_SET },
+		{ path: 'other.tdproject', text: PROJECT },
+	];
+	assert.deepEqual(projectsListing(projects, 'sets/all.tdset'), [{ path: 'demo.tdproject', owner: 'demo', column: '', field: 'project', detail: 'set', line: 13 }]);
+	// A table of the same project is still listed as a table.
+	assert.equal(projectsListing(projects, 'tables/b.td')[0].detail, '');
 });
 
-test('renaming a column follows it into the links and conditions of the chains', () => {
-	const condition = apply(chained(), { kind: 'column', table: 'bank.kunden', from: 'segment', to: 'gruppe' });
-	assert.deepEqual(condition.paths, ['kunden.td:1', 'kette.tdchain:1']);
-	// The condition of the customers changes; its value — the same word — and the column of that name of the accounts stay.
-	assert.deepEqual(chainAfter(condition.plan)?.steps.map((step) => step.conditions), [
-		[{ column: 'gruppe', operator: '=', value: 'segment' }],
-		[{ column: 'segment', operator: '=', value: 'DEPOT' }],
-		[],
-	]);
-
-	const link = apply(chained(), { kind: 'column', table: 'bank.kunden', from: 'hauptkonto', to: 'konto' });
-	assert.deepEqual(link.paths, ['kunden.td:1', 'kette.tdchain:1']);
-	assert.deepEqual(chainAfter(link.plan)?.steps[2].link, { table: 'bank.kunden', column: 'konto' });
-});
-
-test('a chain with hand-written parts is not rewritten, and a project is not touched by the rename of a table', () => {
-	const workspace = chained();
-	const written = workspace.chains?.[0].text ?? '';
-	workspace.chains = [{ path: 'kette.tdchain', text: written.replace('[[steps]]', '# the showcase\n[[steps]]') }];
-	const plan = planRename(workspace, { kind: 'table', from: 'bank.kunden', schema: 'crm', name: 'customers' }, true);
-	assert.deepEqual(plan.edits.map((edit) => edit.path), ['kunden.td', 'konten.td']);
-	assert.deepEqual(plan.skipped, [{ path: 'kette.tdchain', reason: 'hand-written' }]);
-});
-
-// A chain is something with a name, too: the projects that select it refer to it by that name.
-
-test('usages of a chain list the projects that select it, at the line of their entry', () => {
-	const workspace = chained();
-	const usages = findUsages(workspace, { kind: 'chain', name: 'Kette' });
-	assert.deepEqual(usages.map((usage) => `${usage.path} ${usage.owner} ${usage.field}`), ['bank.tdproject bank project_chain']);
-	const text = workspace.projects?.[0].text.split('\n') ?? [];
-	assert.deepEqual([text[usages[0].line], text[usages[0].line + 1]], ['[[chains]]', 'name = "Kette"']);
-	assert.deepEqual(findUsages(workspace, { kind: 'chain', name: 'Niemand' }), []);
-});
-
-test('renaming a chain follows it into the projects that select it, and into its own file', () => {
-	const { plan, paths } = apply(chained(), { kind: 'chain', from: 'Kette', to: 'Kundenkette' });
-	assert.deepEqual(plan.skipped, []);
-	assert.deepEqual(paths, ['bank.tdproject:1', 'kette.tdchain:1']);
-	const project = plan.edits.find((edit) => edit.path === 'bank.tdproject');
-	// The other entry of the project stays what it was.
-	assert.deepEqual(chainsOf(parseProjectText(project?.newText ?? '')), [
-		{ name: 'Kundenkette', records: '3' },
-		{ name: 'Andere', records: '1' },
-	]);
-	assert.equal(chainAfter(plan)?.name, 'Kundenkette');
-	// Renamed in its editor already: only the references follow.
-	assert.deepEqual(apply(chained(), { kind: 'chain', from: 'Kette', to: 'Kundenkette' }, false).paths, ['bank.tdproject:1']);
-});
-
-test('a chain that goes by its file name gets its name written into the file', () => {
-	const workspace = chained();
-	workspace.chains = [{ path: 'Kette.tdchain', text: (workspace.chains?.[0].text ?? '').replace('name = "Kette"', 'name = ""') }];
-	const plan = planRename(workspace, { kind: 'chain', from: 'Kette', to: 'Kundenkette' }, true);
-	assert.deepEqual(plan.edits.map((edit) => edit.path), ['bank.tdproject', 'Kette.tdchain']);
-	assert.equal(parseChainText(plan.edits[1].newText).name, 'Kundenkette');
-});
-
-test('a chain that is still written into a project is no reference to a chain file', () => {
-	const workspace = chained();
-	const project = parseProjectText(workspace.projects?.[0].text ?? '');
-	project.chains = [{ name: 'Kette', records: '2', steps: [{ table: 'bank.kunden', conditions: [] }] }];
-	workspace.projects = [{ path: 'bank.tdproject', text: serializeProject(project) }];
-	assert.deepEqual(findUsages(workspace, { kind: 'chain', name: 'Kette' }), []);
-	assert.deepEqual(planRename(workspace, { kind: 'chain', from: 'Kette', to: 'Neu' }, false).edits, []);
+test('a moved set operation file changes one line of the projects that list it', () => {
+	assert.equal(withTablePath(PROJECT_WITH_SET, 'sets/all.tdset', 'sets/export/all.tdset'), PROJECT_WITH_SET.replace('"sets/all.tdset"', '"sets/export/all.tdset"'));
+	assert.equal(withTablePath(PROJECT, 'sets/all.tdset', 'x.tdset'), null);
 });

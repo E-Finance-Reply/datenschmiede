@@ -1,0 +1,59 @@
+# Datenschmiede Mengenoperation
+schema = "shop.core"
+name = "laender"
+description = """
+**Alle Länder, die im Datenbestand vorkommen** — ein `UNION` über drei
+Tabellen: jedes Land genau einmal, egal in wie vielen Datensätzen und
+in welcher der Tabellen es steht.
+
+**Was hier zu sehen ist**
+
+- die Tabellen werden **von oben nach unten** verknüpft: erst Kunden mit
+  Adressen, das Ergebnis dann mit den Lieferungen
+- die Spalten werden **der Position nach** zugeordnet, nicht dem Namen
+  nach: die Ergebnisspalte `land` kommt bei den Lieferungen aus
+  `empfaenger_land`
+- `shop.core.adressen` ist eine **temporäre Tabelle** ohne eigene Datei —
+  als Quelle einer Mengenoperation taugt sie trotzdem
+- `UNION ALL` behielte die Wiederholungen, `INTERSECT` nur die Länder,
+  die in allen Tabellen stehen
+"""
+
+[output]
+file_name = "laender"
+format = "json"
+
+[output.csv]
+delimiter = ";"
+quote_all = true
+decimal = "."
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%d %H:%M:%S"
+include_header = true
+encoding = "utf-8"
+
+[output.json]
+root_name = ""
+indent = 2
+json_lines = false
+ascii_only = false
+date_format = "%Y-%m-%d"
+datetime_format = "%Y-%m-%dT%H:%M:%S"
+encoding = "utf-8"
+
+[[columns]]
+name = "land"
+
+[[operands]]
+table = "shop.core.kunden"
+columns = ["land"]
+
+[[operands]]
+operation = "union"
+table = "shop.core.adressen"
+columns = ["land"]
+
+[[operands]]
+operation = "union"
+table = "shop.sales.lieferungen"
+columns = ["empfaenger_land"]

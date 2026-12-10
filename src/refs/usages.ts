@@ -1,8 +1,8 @@
 /**
- * Where something is used: the places in the workspace that name a table, a
- * column, a lookup list, a column of a list, a custom generator, a file
- * generator or a chain — for "Show Usages" and for the warning before a file
- * is deleted.
+ * Where something is used: the places in the workspace — in tables and in
+ * set operations — that name a table, a column, a lookup list, a column of a
+ * list, a custom generator or a file generator — for "Show Usages" and for the
+ * warning before a file is deleted.
  *
  * Two kinds of place are told apart:
  *
@@ -17,25 +17,29 @@
  */
 
 import { fileGeneratorsByName, generatorsById } from '../generator/base';
-import { chainNameOf } from '../chain/model';
-import { findStepLines, parseChainText } from '../chain/toml';
-import { findChainLines, parseProjectText } from '../project/toml';
+import { parseProjectText } from '../project/toml';
+import { logicalSetName } from '../setop/model';
+import { findOperandLineInfo, parseSetText } from '../setop/toml';
 import { logicalTableName } from '../table/model';
 import { tomlString } from '../tomlUtil';
 import { findColumnLineInfo, findOutputLine, findOutputParamLine, parseTableText } from '../table/toml';
 import { RefFile, RefWorkspace } from './rename';
-import { ChainSite, RefSymbol, SiteField, chainSites, projectChainSites, referenceSites, sameSymbol } from './sites';
+import { RefSymbol, SiteField, referenceSites, sameSymbol, setReferenceSites } from './sites';
 
 export interface Usage {
 	/** File the usage is in. */
 	path: string;
-	/** What the file defines: the logical name of a table, the name of a chain or a project, or the file itself for code. */
+	/** What the file defines: the logical name of a table or a set operation, or the file itself for code. */
 	owner: string;
-	/** Column of the table the usage belongs to; empty for the table itself and for code. */
+	/** Column of the table the usage belongs to (the result column, in a set operation); empty for the table itself and for code. */
 	column: string;
-	/** What kind of place it is: a field of refs/sites.ts, a line of code, a table or a chain a project lists, or a place in a chain. */
-	field: SiteField | 'mention' | 'project' | 'project_chain' | ChainSite['field'];
-	/** What tells places of one kind apart: a parameter name, the path of a structure node, the number of a step. */
+	/** What kind of place it is: a field of refs/sites.ts, a line of code, or an entry of a project. */
+	field: SiteField | 'mention' | 'project';
+	/**
+	 * What tells places of one kind apart: a parameter name, the path of a
+	 * structure node, the position of a table in a set operation. For an entry
+	 * of a project: `set` where it lists a set operation, empty for a table.
+	 */
 	detail: string;
 	/** 0-based line of the place in the file, as close as a scan of the text gets. */
 	line: number;
@@ -107,53 +111,36 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 		}
 	}
 
-	// The chains: owner is the chain, detail the number of its step.
-	for (const file of workspace.chains ?? []) {
-		let chain;
+	for (const file of workspace.sets) {
+		let set;
 		try {
-			chain = parseChainText(file.text);
+			set = parseSetText(file.text);
 		} catch {
 			continue;
 		}
-		const stepLines = findStepLines(file.text);
-		for (const site of chainSites(chain)) {
+		const ownLabel = logicalSetName(set) || file.path;
+		const operandLines = findOperandLineInfo(file.text);
+		const outputLine = findOutputLine(file.text);
+		for (const site of setReferenceSites(set, ownLabel, fileGenerators)) {
 			if (!sameSymbol(site.symbol, symbol)) {
 				continue;
 			}
+			const operand = site.field === 'set_table' || site.field === 'set_column' ? operandLines[Number(site.detail) - 1] : undefined;
 			usages.push({
 				path: file.path,
-				owner: chainNameOf(chain, file.path),
-				column: '',
+				owner: ownLabel,
+				column: site.columnIndex >= 0 ? (set.columns[site.columnIndex] ?? '').trim() : '',
 				field: site.field,
-				detail: String(site.step + 1),
-				line: stepLines[site.step] ?? 0,
+				detail: site.detail,
+				line:
+					site.field === 'set_table'
+						? (operand?.tableLine ?? operand?.operandLine ?? 0)
+						: site.field === 'set_column'
+							? (operand?.columnsLine ?? operand?.operandLine ?? 0)
+							: site.field === 'output_param'
+								? (findOutputParamLine(file.text, site.detail) ?? outputLine)
+								: outputLine,
 			});
-		}
-	}
-
-	// The projects that select a chain: owner is the project.
-	if (symbol.kind === 'chain') {
-		for (const file of workspace.projects ?? []) {
-			let project;
-			try {
-				project = parseProjectText(file.text);
-			} catch {
-				continue;
-			}
-			const chainLines = findChainLines(file.text);
-			for (const site of projectChainSites(project)) {
-				if (!sameSymbol(site.symbol, symbol)) {
-					continue;
-				}
-				usages.push({
-					path: file.path,
-					owner: project.name.trim() || file.path,
-					column: '',
-					field: 'project_chain',
-					detail: '',
-					line: chainLines[site.chain] ?? 0,
-				});
-			}
 		}
 	}
 
@@ -169,11 +156,11 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 }
 
 /**
- * The projects that list a table file: a project names its tables by path, so
- * these are the usages of the FILE — what breaks when it is deleted or moved,
- * not when the table in it is renamed.
+ * The projects that list a table file or the file of a set operation: a
+ * project names both by path, so these are the usages of the FILE — what
+ * breaks when it is deleted or moved, not when the table in it is renamed.
  *
- * @param path Workspace-relative path of the `.td` file.
+ * @param path Workspace-relative path of the `.td` or `.tdset` file.
  */
 export function projectsListing(projects: RefFile[], path: string): Usage[] {
 	const usages: Usage[] = [];
@@ -184,27 +171,30 @@ export function projectsListing(projects: RefFile[], path: string): Usage[] {
 		} catch {
 			continue;
 		}
-		if (!project.tables.some((table) => table.path === path)) {
+		const asSet = (project.sets ?? []).some((set) => set.path === path);
+		if (!asSet && !project.tables.some((table) => table.path === path)) {
 			continue;
 		}
 		const lines = file.text.split('\n');
 		const line = lines.findIndex((content) => /^\s*path\s*=/.test(content) && content.includes(`"${path}"`));
-		usages.push({ path: file.path, owner: project.name.trim() || file.path, column: '', field: 'project', detail: '', line: Math.max(0, line) });
+		usages.push({ path: file.path, owner: project.name.trim() || file.path, column: '', field: 'project', detail: asSet ? 'set' : '', line: Math.max(0, line) });
 	}
 	return usages;
 }
 
 /**
  * The text of a project with one of its table paths replaced — for a `.td`
- * file that was moved or renamed. `null` if the project does not list the old
- * path, or does not parse.
+ * file that was moved or renamed, and likewise for the `.tdset` file of a set
+ * operation. `null` if the project does not list the old path, or does not
+ * parse.
  *
  * Only the line that holds the path is changed: a project file is short and
  * fixed in its layout, and this way a comment a user wrote into it survives.
  */
 export function withTablePath(text: string, from: string, to: string): string | null {
 	try {
-		if (!parseProjectText(text).tables.some((table) => table.path === from)) {
+		const project = parseProjectText(text);
+		if (!project.tables.some((table) => table.path === from) && !(project.sets ?? []).some((set) => set.path === from)) {
 			return null;
 		}
 	} catch {

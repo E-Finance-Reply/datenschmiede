@@ -1,37 +1,29 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { LookupEntry } from '../lookup/repository';
-import { Project, ProjectChain, ProjectTable, PythonLink, chainsOf } from './model';
-import { chainTablePaths, chainsByName } from './chains';
-import { buildProjectChainOptions, buildProjectChainProblems } from './chainsView';
+import { Project, ProjectSet, ProjectTable, PythonLink } from './model';
 import { buildProjectDiagram } from './diagram';
 import { buildOutputFiles } from './outputFiles';
 import { buildPickerTree } from './pickerTree';
 import { getRunResult, onDidSaveRunResult } from './runResults';
 import { parseProjectText, serializeProject } from './toml';
-import { fileExists, openRelativeLink } from '../util';
-import { encodeUtf8 } from '../encoding';
+import { openRelativeLink } from '../util';
 import { saveDiagram } from '../diagramExport';
 import { SelfEdits, editorHtml, formatParseError, replaceDocumentText } from '../editorWebview';
 import { getProjectWebviewStrings } from './webviewStrings';
 import { TableEntry } from '../table/repository';
-import { computeRequiredClosure } from '../table/references';
+import { buildRequiredEdges, closureOf } from '../table/references';
+import { SetEntry } from '../setop/repository';
+import { addSetEdges } from '../setop/references';
 import { ResolvedPythonStatus, ensurePythonLinked, pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { GeneratorBase } from '../generator/base';
 import { WorkspaceIndex } from '../workspaceIndex';
 import { FileGeneratorEntry } from '../filegen/repository';
-import { ChainEntry } from '../chain/repository';
-import { serializeChain } from '../chain/toml';
 import { tableLabel, toFileGeneratorOptions, toGeneratorList } from '../workspace/items';
 
 type WebviewToExtensionMessage =
 	| { type: 'ready' }
-	// `selectChain`: the edit ticked this chain on the chains tab — the tables it needs come along (see withChainTables).
-	| { type: 'edit'; project: Project; selectChain?: string }
-	| { type: 'openChain'; path: string }
-	| { type: 'newChain' }
-	// Chains that are still written into the project move into files of their own (see moveInlineChains).
-	| { type: 'moveInlineChains' }
+	| { type: 'edit'; project: Project }
 	| { type: 'changePython' }
 	| { type: 'openTable'; path: string }
 	// The ER diagram as the text of an SVG file, to be saved where the user says.
@@ -61,6 +53,8 @@ interface ProjectTreeIcons {
 	required: IconPair;
 	invalid: IconPair;
 	namespace: IconPair;
+	/** A set operation (`.tdset`) — it sits in the tree next to the tables it combines. */
+	set: IconPair;
 }
 
 /** Resolves the icon files (icons/) into webview URIs once per webview panel (see getHtml for the same pattern with media/). */
@@ -71,6 +65,7 @@ function buildTableIcons(webview: vscode.Webview, extensionUri: vscode.Uri): Pro
 		required: { dark: iconUri('td-required-dark.svg'), light: iconUri('td-required-light.svg') },
 		invalid: { dark: iconUri('td-invalid-dark.svg'), light: iconUri('td-invalid-light.svg') },
 		namespace: { dark: iconUri('schema-dark.svg'), light: iconUri('schema-light.svg') },
+		set: { dark: iconUri('tdset-dark.svg'), light: iconUri('tdset-light.svg') },
 	};
 }
 
@@ -98,13 +93,13 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 	/** Open project webviews together with their document, so they can be refreshed when .td files change in the workspace (tables tab). */
 	private readonly panelDocuments = new Map<vscode.WebviewPanel, vscode.TextDocument>();
 	private cachedEntries: TableEntry[] = [];
+	/** Most recent `.tdset` files — the set operations the tables tab offers next to the tables. */
+	private cachedSets: SetEntry[] = [];
 	/** Most recently determined generator list (built-in + `.tdgen` files), used by computeRequiredClosure. */
 	private cachedGenerators: GeneratorBase[] = [];
 	private cachedLookups: LookupEntry[] = [];
 	/** Most recent `.filegen` files — they declare the extension a `format = "custom:…"` table writes. */
 	private cachedFileGenerators: FileGeneratorEntry[] = [];
-	/** Most recent `.tdchain` files — what the chains tab offers, and what the chains a project selects are read against. */
-	private cachedChains: ChainEntry[] = [];
 	private readonly indexSub: vscode.Disposable;
 	private readonly runResultSub: vscode.Disposable;
 	/**
@@ -120,11 +115,11 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		private readonly index: WorkspaceIndex,
 	) {
 		// The shared workspace index already reports changes debounced; the
-		// relevant kinds are .td (the tables themselves), .tdgen (automatic
+		// relevant kinds are .td (the tables themselves) and .tdgen (automatic
 		// table inclusion also accounts for generator references, see
-		// computeRequiredClosure) and .tdchain (the chains a project selects).
+		// computeRequiredClosure).
 		this.indexSub = index.onDidChange((kinds) => {
-			if (kinds.has('td') || kinds.has('tdgen') || kinds.has('tdchain')) {
+			if (kinds.has('td') || kinds.has('tdgen') || kinds.has('tdset')) {
 				void this.broadcastPickerTree();
 			}
 		});
@@ -237,36 +232,11 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 					void webviewPanel.webview.postMessage({ type: 'init', strings, ...derived, pythonStatus, icons, columnWidths, ...state });
 					if ('project' in state) {
 						void this.maybePromptForPython(document, state.project);
-						// Not behind the question above: that one may stay unanswered.
-						void this.maybeOfferChainMove(document);
 					}
 					break;
 				}
 				case 'edit': {
-					const widened =
-						typeof message.selectChain === 'string' ? this.withChainTables(message.project, message.selectChain) : null;
-					if (widened) {
-						// Tables came along that the form does not know of yet: written
-						// as a change of the extension host's, it goes back to the form
-						// as the document now stands.
-						await replaceDocumentText(document, serializeProject(widened));
-					} else {
-						await selfEdits.write(serializeProject(message.project));
-					}
-					break;
-				}
-				case 'openChain': {
-					await this.openChainFile(message.path);
-					break;
-				}
-				case 'newChain': {
-					// Without a target folder: the command offers the folders that
-					// hold chains already (see createNewFile in newFile.ts).
-					await vscode.commands.executeCommand('datenschmiede.newChain');
-					break;
-				}
-				case 'moveInlineChains': {
-					await this.moveInlineChains(document);
+					await selfEdits.write(serializeProject(message.project));
 					break;
 				}
 				case 'changePython': {
@@ -306,7 +276,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 						if ('project' in state) {
 							void webviewPanel.webview.postMessage({
 								type: 'pickerTree',
-								pickerTree: buildPickerTree(state.project, this.cachedEntries, this.cachedGenerators),
+								pickerTree: buildPickerTree(state.project, this.cachedEntries, this.cachedGenerators, this.cachedSets),
 							});
 						}
 					}
@@ -399,12 +369,15 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		});
 	}
 
-	/** Opens a table's `.td` file (button on the tables tab, see media/project.js). */
+	/** Opens a table's `.td` file, or a set operation's `.tdset` file (button on the tables tab, see media/project.js). */
 	private async openTableFile(relativePath: string): Promise<void> {
-		let entry = this.cachedEntries.find((e) => e.relativePath === relativePath);
+		const find = (): { uri: vscode.Uri } | undefined =>
+			this.cachedEntries.find((e) => e.relativePath === relativePath) ?? this.cachedSets.find((e) => e.relativePath === relativePath);
+		let entry = find();
 		if (!entry) {
 			// The cache may be stale (e.g. the file was only just added) -> re-read once.
-			entry = (await this.refreshEntriesCache()).find((e) => e.relativePath === relativePath);
+			await this.refreshEntriesCache();
+			entry = find();
 		}
 		if (!entry) {
 			void vscode.window.showErrorMessage(vscode.l10n.t('"{0}" was not found.', relativePath));
@@ -414,119 +387,6 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		// in the group's preview slot and replace the project editor it was
 		// opened from - which is exactly the editor one wants to go back to.
 		await vscode.commands.executeCommand('vscode.open', entry.uri, { preview: false });
-	}
-
-	/** Opens a chain's `.tdchain` file in the chain editor (button on the chains tab, see media/project.js). */
-	private async openChainFile(relativePath: string): Promise<void> {
-		let entry = this.cachedChains.find((e) => e.relativePath === relativePath);
-		if (!entry) {
-			await this.refreshEntriesCache();
-			entry = this.cachedChains.find((e) => e.relativePath === relativePath);
-		}
-		if (!entry) {
-			void vscode.window.showErrorMessage(vscode.l10n.t('"{0}" was not found.', relativePath));
-			return;
-		}
-		// A tab of its own, so the project editor stays (see openTableFile).
-		await vscode.commands.executeCommand('vscode.open', entry.uri, { preview: false });
-	}
-
-	/**
-	 * The project with the tables a chain needs: selecting a chain on the chains
-	 * tab pulls in the tables of its steps (and, as with a table ticked on the
-	 * tables tab, everything those reference) — a chain whose tables the project
-	 * does not list could not be created.
-	 *
-	 * @returns The widened project, or `null` when it lists all of them already.
-	 */
-	private withChainTables(project: Project, chainName: string): Project | null {
-		const chain = chainsByName(this.cachedChains).get(chainName.trim())?.chain;
-		if (!chain) {
-			return null;
-		}
-		const tables = this.tablesWith(project, chainTablePaths(chain, this.cachedEntries));
-		return tables.length === project.tables.length ? null : { ...project, tables };
-	}
-
-	/**
-	 * Offers, once per opening, to move the chains that are still written into
-	 * the project into files of their own — where chains live since they have
-	 * an editor (see ProjectChain.steps).
-	 */
-	private async maybeOfferChainMove(document: vscode.TextDocument): Promise<void> {
-		const state = this.readState(document);
-		if (!('project' in state)) {
-			return;
-		}
-		const inline = chainsOf(state.project).filter((chain) => Array.isArray(chain.steps)).length;
-		if (inline === 0) {
-			return;
-		}
-		const move = vscode.l10n.t('Move');
-		const choice = await vscode.window.showInformationMessage(
-			inline === 1
-				? vscode.l10n.t('A chain of this project is still written into the project file. Chains are files of their own now (.tdchain) — move it into one?')
-				: vscode.l10n.t('{0} chains of this project are still written into the project file. Chains are files of their own now (.tdchain) — move them?', inline),
-			move,
-		);
-		if (choice === move) {
-			await this.moveInlineChains(document);
-		}
-	}
-
-	/**
-	 * Moves every chain that is still written into the project into a
-	 * `.tdchain` file next to it and makes the project select it by name. The
-	 * chain keeps its name; one without gets the name of its new file, and one
-	 * whose name another chain file carries already gets a number appended, so
-	 * that the project means the chain it had.
-	 */
-	private async moveInlineChains(document: vscode.TextDocument): Promise<void> {
-		const state = this.readState(document);
-		if (!('project' in state)) {
-			return;
-		}
-		const project = state.project;
-		await this.refreshEntriesCache();
-		const taken = new Set(this.cachedChains.filter((entry) => entry.chain).map((entry) => entry.name));
-		const folder = vscode.Uri.joinPath(document.uri, '..');
-		const written: string[] = [];
-		const chains: ProjectChain[] = [];
-		try {
-			for (const [index, selected] of chainsOf(project).entries()) {
-				if (!Array.isArray(selected.steps)) {
-					chains.push(selected);
-					continue;
-				}
-				const wanted = selected.name.trim() || vscode.l10n.t('Chain {0}', index + 1);
-				let name = wanted;
-				for (let n = 2; taken.has(name); n++) {
-					name = `${wanted} ${n}`;
-				}
-				taken.add(name);
-				// What a file name cannot hold becomes a dash; the name itself stays in the file.
-				const base = name.replace(/[\\/:*?"<>|]+/g, '-').replace(/[. ]+$/, '') || `chain-${index + 1}`;
-				let uri = vscode.Uri.joinPath(folder, `${base}.tdchain`);
-				for (let n = 2; await fileExists(uri); n++) {
-					uri = vscode.Uri.joinPath(folder, `${base}-${n}.tdchain`);
-				}
-				await vscode.workspace.fs.writeFile(uri, encodeUtf8(serializeChain({ name, description: '', steps: selected.steps })));
-				written.push(vscode.workspace.asRelativePath(uri, false));
-				chains.push({ name, records: selected.records });
-			}
-		} catch (err) {
-			void vscode.window.showErrorMessage(
-				vscode.l10n.t('The chains could not be moved: {0}', err instanceof Error ? err.message : String(err)),
-			);
-			return;
-		}
-		if (written.length === 0) {
-			return;
-		}
-		await replaceDocumentText(document, serializeProject({ ...project, chains }));
-		void vscode.window.showInformationMessage(
-			vscode.l10n.t('Moved into files of their own: {0}. The project now selects them by name — save it to keep that.', written.join(', ')),
-		);
 	}
 
 	/**
@@ -553,13 +413,24 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			return true;
 		}
 
+		const sets = project.sets ?? [];
+		if (sets.some((s) => s.path === relativePath)) {
+			// Nothing needs a set operation: it can always go. Its tables stay —
+			// they may be wanted for their own sake.
+			await replaceDocumentText(document, serializeProject({ ...project, sets: sets.filter((s) => s.path !== relativePath) }));
+			return true;
+		}
+
 		const remaining = project.tables.filter((t) => t.path !== relativePath);
-		const others = new Set(remaining.map((t) => t.path));
-		if (computeRequiredClosure(others, this.cachedEntries, this.cachedGenerators).has(relativePath)) {
+		const others = new Set([...remaining.map((t) => t.path), ...sets.map((s) => s.path)]);
+		if (this.requiredClosure(others).has(relativePath)) {
 			const entry = this.cachedEntries.find((e) => e.relativePath === relativePath);
 			const label = entry?.table ? tableLabel(entry.table, entry.relativePath) : relativePath;
+			const reader = sets.find((s) => (this.requiredEdges().get(s.path) ?? []).includes(relativePath));
 			void vscode.window.showWarningMessage(
-				vscode.l10n.t('"{0}" is required by another selected table’s foreign key and cannot be removed.', label),
+				reader
+					? vscode.l10n.t('"{0}" is read by a selected set operation and cannot be removed.', label)
+					: vscode.l10n.t('"{0}" is required by another selected table’s foreign key and cannot be removed.', label),
 			);
 			return false;
 		}
@@ -581,33 +452,33 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		}
 		const project = state.project;
 
-		const newText = serializeProject({ ...project, tables: this.tablesWith(project, relativePaths) });
+		const knownPaths = new Set(this.cachedEntries.filter((e) => e.table).map((e) => e.relativePath));
+		const knownSets = new Set(this.cachedSets.filter((e) => e.set).map((e) => e.relativePath));
+		const nextExplicit = new Set(project.tables.map((t) => t.path));
+		// A set operation among the paths is selected with them, and its tables
+		// come along like the ones a table references.
+		const nextSets = new Set((project.sets ?? []).map((s) => s.path));
+		for (const path of relativePaths) {
+			if (knownPaths.has(path)) {
+				nextExplicit.add(path);
+			} else if (knownSets.has(path)) {
+				nextSets.add(path);
+			}
+		}
+		const required = this.requiredClosure(new Set([...nextExplicit, ...nextSets]));
+		const allPaths = new Set([...nextExplicit, ...required]);
+		const sets: ProjectSet[] = [...nextSets].sort().map((path) => ({ path }));
+		const existingRecords = new Map(project.tables.map((t) => [t.path, t.records] as const));
+		const tables: ProjectTable[] = [...allPaths].sort().map((path) => {
+			const records = existingRecords.get(path);
+			return records !== undefined ? { path, records } : { path };
+		});
+
+		const newText = serializeProject({ ...project, tables, sets });
 		if (newText === document.getText()) {
 			return;
 		}
 		await replaceDocumentText(document, newText);
-	}
-
-	/**
-	 * The tables of a project with some more added: those of `relativePaths`
-	 * the workspace knows, and every table they reference (recursively) through
-	 * foreign keys — sorted by path, each keeping the record count it has.
-	 */
-	private tablesWith(project: Project, relativePaths: string[]): ProjectTable[] {
-		const knownPaths = new Set(this.cachedEntries.filter((e) => e.table).map((e) => e.relativePath));
-		const nextExplicit = new Set(project.tables.map((t) => t.path));
-		for (const path of relativePaths) {
-			if (knownPaths.has(path)) {
-				nextExplicit.add(path);
-			}
-		}
-		const required = computeRequiredClosure(nextExplicit, this.cachedEntries, this.cachedGenerators);
-		const allPaths = new Set([...nextExplicit, ...required]);
-		const existingRecords = new Map(project.tables.map((t) => [t.path, t.records] as const));
-		return [...allPaths].sort().map((path) => {
-			const records = existingRecords.get(path);
-			return records !== undefined ? { path, records } : { path };
-		});
 	}
 
 	/**
@@ -625,12 +496,14 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		const project = state.project;
 		const toRemove = new Set(relativePaths);
 
+		// The set operations among them simply go; the ones that stay keep their tables.
+		const sets = (project.sets ?? []).filter((s) => !toRemove.has(s.path));
 		let keep = project.tables.filter((t) => !toRemove.has(t.path));
 		// Fixed point: every table kept back may in turn need further tables
 		// slated for removal via its own FK chain.
 		for (;;) {
 			const keepPaths = new Set(keep.map((t) => t.path));
-			const required = computeRequiredClosure(keepPaths, this.cachedEntries, this.cachedGenerators);
+			const required = this.requiredClosure(new Set([...keepPaths, ...sets.map((s) => s.path)]));
 			const addBack = project.tables.filter((t) => !keepPaths.has(t.path) && required.has(t.path));
 			if (addBack.length === 0) {
 				break;
@@ -641,11 +514,24 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		// tables back does not reorder the TOML.
 		keep.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-		const newText = serializeProject({ ...project, tables: keep });
+		const newText = serializeProject({ ...project, tables: keep, sets });
 		if (newText === document.getText()) {
 			return;
 		}
 		await replaceDocumentText(document, newText);
+	}
+
+	/**
+	 * What every selected table and set operation needs, as path edges: the
+	 * tables a table references, and the tables a set operation reads.
+	 */
+	private requiredEdges(): Map<string, string[]> {
+		return addSetEdges(buildRequiredEdges(this.cachedEntries, this.cachedGenerators), this.cachedSets, this.cachedEntries, this.cachedGenerators);
+	}
+
+	/** The paths of the tables a selection of tables and set operations needs (see closureOf). */
+	private requiredClosure(selected: ReadonlySet<string>): Set<string> {
+		return closureOf(selected, this.requiredEdges());
 	}
 
 	/** Asks for a Python interpreter if the project has none linked yet (see project/python.ts#ensurePythonLinked). */
@@ -670,15 +556,14 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 
 	/**
 	 * What is derived here for a project webview: the tree of the tables tab,
-	 * the file list of the overview, the diagram, and for the chains tab the
-	 * chains to choose from with the problems of the selected ones — with the
-	 * time of the last run. Built in one place for every message that carries it — the webview
+	 * the file list of the overview and the diagram, with the time of the last
+	 * run. Built in one place for every message that carries it — the webview
 	 * tells a state it has already drawn from a new one by comparing them (see
 	 * hostViewKey in media/project.js), which only works if the same document
 	 * and the same workspace always give the same payload.
 	 */
 	private buildDerivedState(project: Project, document: vscode.TextDocument) {
-		const pickerTree = buildPickerTree(project, this.cachedEntries, this.cachedGenerators);
+		const pickerTree = buildPickerTree(project, this.cachedEntries, this.cachedGenerators, this.cachedSets);
 		const lastRun = getRunResult(this.context, document.uri);
 		const outputFiles = buildOutputFiles(
 			project,
@@ -686,18 +571,13 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			this.cachedLookups,
 			lastRun,
 			toFileGeneratorOptions(this.cachedFileGenerators),
-			this.cachedChains,
+			this.cachedSets,
 		);
 		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun);
 		return {
 			pickerTree,
 			outputFiles,
 			diagram,
-			// The chains tab: the chains of the workspace, and what is wrong
-			// with the ones the project selects — checked here, so the form
-			// holds no copy of the rules (see project/chainsView.ts).
-			chainOptions: buildProjectChainOptions(this.cachedChains),
-			chainProblems: buildProjectChainProblems(project, this.cachedChains, this.cachedEntries),
 			lastRunAt: lastRun?.finishedAt,
 			// What the last run generated from — the form offers to take both over,
 			// which repeats exactly that run.
@@ -713,14 +593,14 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 		this.cachedGenerators = toGeneratorList(snapshot.generators, snapshot.fileGenerators);
 		this.cachedLookups = snapshot.lookups;
 		this.cachedFileGenerators = snapshot.fileGenerators;
-		this.cachedChains = snapshot.chains;
+		this.cachedSets = snapshot.sets;
 		return this.cachedEntries;
 	}
 
 	/**
 	 * Pushes the recomputed picker tree to every open project webview (e.g.
-	 * after a `.td` file was created, deleted or renamed, its FK columns
-	 * changed, or a chain was edited) — the selection itself (which paths belong to the project) does
+	 * after a `.td` file was created, deleted or renamed, or its FK columns
+	 * changed) — the selection itself (which paths belong to the project) does
 	 * not change, only its presentation. Debouncing is handled by the workspace
 	 * index (see the constructor).
 	 */

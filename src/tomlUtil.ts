@@ -1,7 +1,7 @@
 /**
- * Generic, format-agnostic TOML building blocks — shared by the `toml.ts`
- * modules (.td, .tdproject, .tdchain, .tdgen, .filegen). Deliberately kept
- * separate from them so that a genuinely shared piece such as `ParseError` is not "hidden"
+ * Generic, format-agnostic TOML building blocks — shared by the five `toml.ts`
+ * modules (.td, .tdset, .tdproject, .tdgen, .filegen). Deliberately kept separate from
+ * them so that a genuinely shared piece such as `ParseError` is not "hidden"
  * inside one of the file-format-specific modules.
  */
 

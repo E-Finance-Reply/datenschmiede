@@ -1,7 +1,8 @@
 /**
  * Where a table definition names something else: every place in a `.td` file
  * that holds the name of a table, a column, a lookup list, a column of a list,
- * a custom generator or a file generator.
+ * a custom generator or a file generator — and the same for a set operation
+ * (`.tdset`), which names the tables it combines and their columns.
  *
  * Things are referenced by name throughout the extension, never by path — so
  * renaming one means following its name into every file that uses it. This is
@@ -19,8 +20,7 @@
 import { GeneratorBase } from '../generator/base';
 import { CUSTOM_GENERATOR_PREFIX, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { customFormatName, isCustomFormat } from '../filegen/model';
-import { Chain } from '../chain/model';
-import { Project, chainsOf } from '../project/model';
+import { SetDefinition, operandColumn, setAsTable } from '../setop/model';
 import { StructureNode, Table, fkConditionsOf } from '../table/model';
 import { outputGeneratorConfig } from '../table/references';
 
@@ -36,9 +36,7 @@ export type RefSymbol =
 	/** A custom generator (`.tdgen`), by its name without the `custom:` prefix. */
 	| { kind: 'generator'; name: string }
 	/** A file generator (`.filegen`), by its name without the `custom:` prefix. */
-	| { kind: 'fileGenerator'; name: string }
-	/** A chain of linked records (`.tdchain`), by the name projects refer to it by. */
-	| { kind: 'chain'; name: string };
+	| { kind: 'fileGenerator'; name: string };
 
 /** What kind of place a site is — for the text that describes it (see refs/usages.ts). */
 export type SiteField =
@@ -56,12 +54,20 @@ export type SiteField =
 	| 'sheet_name'
 	| 'sql_table_name'
 	| 'structure'
-	| 'fixed_field';
+	| 'fixed_field'
+	/** A table a set operation combines; the detail is the position of the table there, from 1. */
+	| 'set_table'
+	/** The column of such a table that supplies a result column. */
+	| 'set_column';
 
 export interface ReferenceSite {
 	/** What the place refers to. */
 	symbol: RefSymbol;
-	/** Position of the column the place belongs to; -1 for the table itself (its output, its driving list). */
+	/**
+	 * Position of the column the place belongs to; -1 for the table itself (its
+	 * output, its driving list). In a set operation: the result column a source
+	 * column supplies, -1 for everything else.
+	 */
 	columnIndex: number;
 	field: SiteField;
 	/** What tells sites of one field apart: the parameter name, the path of a structure node. Empty where there is nothing to tell. */
@@ -87,7 +93,6 @@ export function sameSymbol(a: RefSymbol, b: RefSymbol): boolean {
 		case 'lookup':
 		case 'generator':
 		case 'fileGenerator':
-		case 'chain':
 			return a.name === (b as typeof a).name;
 		case 'lookupColumn':
 			return a.lookup === (b as typeof a).lookup && a.column === (b as typeof a).column;
@@ -361,72 +366,49 @@ export function referenceSites(
 	return sites;
 }
 
-/** A place in a chain (see Chain in chain/model.ts) that names a table or a column. */
-export interface ChainSite {
-	symbol: RefSymbol;
-	/** Position of the step in the chain. */
-	step: number;
-	/** The table of a step, the foreign key that joins it to the step before, or a column one of its conditions looks at. */
-	field: 'chain_table' | 'chain_link' | 'chain_condition';
-	/** Makes the place name `value` instead; changes the chain the site was found in. */
-	rename(value: string): void;
-}
-
 /**
- * Where a chain names something: the table of every step, the foreign key
- * that joins it to the step before (its table and its column), and the columns
- * its conditions look at — all by their logical names, so a rename has to
- * follow them here as well.
+ * Every reference of a set operation: the tables it combines, the column of
+ * each that supplies a result column, and what its output settings name — the
+ * file generator and the values set for it, and its own result columns in the
+ * file name, the target structure and the record layout.
+ *
+ * @param ownLabel Logical name of the set operation — what its result columns belong to.
+ * @param fileGenerators The file generators of the workspace, by name (see fileGeneratorsByName).
  */
-export function chainSites(chain: Chain): ChainSite[] {
-	const sites: ChainSite[] = [];
-	(chain.steps ?? []).forEach((step, stepIndex) => {
-		const at = { step: stepIndex };
-		const label = (step.table ?? '').trim();
-		if (label) {
-			sites.push({ ...at, symbol: { kind: 'table', label }, field: 'chain_table', rename: (value) => { step.table = value; } });
+export function setReferenceSites(set: SetDefinition, ownLabel: string, fileGenerators: ReadonlyMap<string, GeneratorBase> = new Map()): ReferenceSite[] {
+	const sites: ReferenceSite[] = [];
+	set.operands.forEach((operand, index) => {
+		const label = operand.table.trim();
+		if (label === '') {
+			return;
 		}
-		const link = step.link;
-		const linkTable = (link?.table ?? '').trim();
-		if (link && linkTable) {
-			sites.push({ ...at, symbol: { kind: 'table', label: linkTable }, field: 'chain_link', rename: (value) => { link.table = value; } });
-			const linkColumn = (link.column ?? '').trim();
-			if (linkColumn) {
-				sites.push({ ...at, symbol: { kind: 'column', table: linkTable, column: linkColumn }, field: 'chain_link', rename: (value) => { link.column = value; } });
+		const detail = String(index + 1);
+		sites.push({
+			symbol: { kind: 'table', label },
+			columnIndex: -1,
+			field: 'set_table',
+			detail,
+			rename: (value) => {
+				operand.table = value;
+			},
+		});
+		set.columns.forEach((_name, position) => {
+			const source = operandColumn(operand, position);
+			if (source !== '') {
+				sites.push({
+					symbol: { kind: 'column', table: label, column: source },
+					columnIndex: position,
+					field: 'set_column',
+					detail,
+					rename: (value) => {
+						operand.columns[position] = value;
+					},
+				});
 			}
-		}
-		for (const condition of step.conditions ?? []) {
-			const column = (condition.column ?? '').trim();
-			if (label && column) {
-				sites.push({ ...at, symbol: { kind: 'column', table: label, column }, field: 'chain_condition', rename: (value) => { condition.column = value; } });
-			}
-		}
+		});
 	});
-	return sites;
-}
-
-/** An entry of a project that selects a chain (see ProjectChain in project/model.ts). */
-export interface ProjectChainSite {
-	symbol: RefSymbol;
-	/** Position of the entry in the project. */
-	chain: number;
-	/** Makes the entry name the chain `value` instead; changes the project the site was found in. */
-	rename(value: string): void;
-}
-
-/**
- * Where a project names a chain: every entry of its chains. A project names
- * its tables by PATH — its chains are the one thing it refers to by name, so
- * the rename of a chain has to follow them here.
- */
-export function projectChainSites(project: Project): ProjectChainSite[] {
-	const sites: ProjectChainSite[] = [];
-	chainsOf(project).forEach((selected, index) => {
-		const name = (selected.name ?? '').trim();
-		// A chain that is still written into the project refers to no file.
-		if (name && !Array.isArray(selected.steps)) {
-			sites.push({ symbol: { kind: 'chain', name }, chain: index, rename: (value) => { selected.name = value; } });
-		}
-	});
+	// The output settings are a table's: the result as a table shares them with
+	// the set operation, so a site found there rewrites the set operation's own.
+	sites.push(...referenceSites(setAsTable(set), ownLabel, new Map(), fileGenerators));
 	return sites;
 }

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseTableText, serializeTable } from './table/toml';
+import { parseSetText, serializeSet } from './setop/toml';
 import { parseProjectText, serializeProject } from './project/toml';
 import { parseLookupText, serializeLookup } from './lookup/csv';
 import { parseGeneratorText, serializeGenerator } from './generator/toml';
 import { parseFileGeneratorText, serializeFileGenerator } from './filegen/toml';
-import { parseChainText, serializeChain } from './chain/toml';
 
 // Every sample file must survive parse -> serialize byte for byte: the editors
 // rewrite the whole document on each change, so a serializer that reorders,
@@ -17,11 +17,11 @@ import { parseChainText, serializeChain } from './chain/toml';
 /** Parse and serialize per file extension — the pair each editor uses. */
 const ROUND_TRIPS: Record<string, (text: string) => string> = {
 	'.td': (text) => serializeTable(parseTableText(text)),
+	'.tdset': (text) => serializeSet(parseSetText(text)),
 	'.tdproject': (text) => serializeProject(parseProjectText(text)),
 	'.lkp': (text) => serializeLookup(parseLookupText(text)),
 	'.tdgen': (text) => serializeGenerator(parseGeneratorText(text)),
 	'.filegen': (text) => serializeFileGenerator(parseFileGeneratorText(text)),
-	'.tdchain': (text) => serializeChain(parseChainText(text)),
 };
 
 /** All sample files with a Datenschmiede extension, relative to the workspace root (generated output excluded). */
@@ -33,7 +33,7 @@ function sampleFiles(): string[] {
 		.sort();
 }
 
-/** The extension that decides which serializer a file belongs to (`.tdproject` before `.td`). */
+/** The extension that decides which serializer a file belongs to (`.tdproject` and `.tdset` before `.td`). */
 function extensionOf(file: string): string {
 	return Object.keys(ROUND_TRIPS)
 		.sort((a, b) => b.length - a.length)

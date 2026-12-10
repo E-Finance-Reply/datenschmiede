@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { Project } from './model';
-import { buildPlan, planTableSummary } from './plan';
+import { buildPlan, planSetSummary, planTableSummary } from './plan';
 import { parseProjectText, serializeProject } from './toml';
 import { pickPythonInterpreter, resolveLinkedInterpreter } from './python';
 import { replaceDocumentText } from '../editorWebview';
@@ -8,7 +8,7 @@ import { listTables, readFileText } from '../table/repository';
 import { listGenerators } from '../generator/repository';
 import { listLookups } from '../lookup/repository';
 import { listFileGenerators } from '../filegen/repository';
-import { listChains } from '../chain/repository';
+import { listSets } from '../setop/repository';
 import { toGeneratorList } from '../workspace/items';
 import { checkRequirements, reportRequirements } from './requirements';
 import { runPlanProcess, writePlanFile } from './planRunner';
@@ -135,19 +135,19 @@ async function runGeneration(
 	project: Project,
 	pythonPath: string,
 ): Promise<void> {
-	const [entries, generatorEntries, lookupEntries, fileGeneratorEntries, chainEntries] = await Promise.all([
+	const [entries, generatorEntries, lookupEntries, fileGeneratorEntries, setEntries] = await Promise.all([
 		listTables(),
 		listGenerators(),
 		listLookups(),
 		listFileGenerators(),
-		listChains(),
+		listSets(),
 	]);
 	const plan = buildPlan(vscode.Uri.joinPath(uri, '..').fsPath, project, {
 		tables: entries,
 		generators: toGeneratorList(generatorEntries, fileGeneratorEntries),
 		lookups: lookupEntries,
 		fileGenerators: fileGeneratorEntries,
-		chains: chainEntries,
+		sets: setEntries,
 	});
 	if ('errors' in plan) {
 		void vscode.window.showErrorMessage(
@@ -169,6 +169,9 @@ async function runGeneration(
 	log(`Run "${projectName}" — ${pythonPath}`);
 	for (const table of plan.plan.tables) {
 		channel.appendLine(`    ${planTableSummary(table)}`);
+	}
+	for (const set of plan.plan.sets ?? []) {
+		channel.appendLine(`    ${planSetSummary(set)}`);
 	}
 	const startedAt = Date.now();
 
@@ -219,7 +222,8 @@ async function runGeneration(
 						case 'table_start': {
 							progress.report({ message: String(event.table ?? '') });
 							const total = Number(event.total) || plan.plan.tables.length;
-							log(`Table ${String(event.table ?? '')} (${Number(event.index) + 1}/${total}) …`);
+							// A set operation is reported like a table, once all tables exist.
+							log(`${event.kind === 'set' ? 'Set operation' : 'Table'} ${String(event.table ?? '')} (${Number(event.index) + 1}/${total}) …`);
 							break;
 						}
 						case 'column_done': {

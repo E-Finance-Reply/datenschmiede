@@ -8,7 +8,7 @@ const MAX_DIAGRAM_SVG_LENGTH = 20_000_000;
 /**
  * Saves a diagram a webview drew (see sceneAsSvg in media/diagram.js) as an
  * SVG file — next to the document it shows by default, wherever the user
- * says. Shared by the editors that have a diagram tab (project, chain).
+ * says. Used by the project editor for its ER diagram.
  *
  * The text comes from the webview, so it is looked at before it is written:
  * it has to be the SVG document that function produces, and of a size a

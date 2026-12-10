@@ -1,7 +1,7 @@
 {
 	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-	"name": "Datenschmiede .tdchain",
-	"scopeName": "source.datenschmiede.tdchain",
+	"name": "Datenschmiede .tdset",
+	"scopeName": "source.datenschmiede.tdset",
 	"patterns": [
 		{
 			"include": "source.datenschmiede.toml"

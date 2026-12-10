@@ -26,12 +26,13 @@ function withFolder(files: Record<string, string | Buffer>, check: (root: string
 const TABLE = 'name = "kunden"\nschema = "shop"\n';
 
 test(
-	'all five kinds of files are found, in path order and with POSIX paths',
+	'all six kinds of files are found, in path order and with POSIX paths',
 	withFolder(
 		{
 			'shop.tdproject': 'name = "Shop"\n',
 			'tables/b.td': TABLE,
 			'tables/a.td': TABLE,
+			'sets/all.tdset': 'name = "all"\nschema = "shop"\n',
 			'lists/status.lkp': '"value";"weight"\n"open";"1"\n',
 			'gen/code.tdgen': 'name = "code"\n',
 			'gen/envelope.filegen': 'name = "envelope"\n',
@@ -40,6 +41,7 @@ test(
 		async (root) => {
 			const items = await readWorkspace(root);
 			assert.deepEqual(items.tables.map((item) => item.relativePath), ['tables/a.td', 'tables/b.td']);
+			assert.deepEqual(items.sets.map((item) => [item.relativePath, item.label]), [['sets/all.tdset', 'shop.all']]);
 			assert.deepEqual(items.projects.map((item) => item.relativePath), ['shop.tdproject']);
 			assert.deepEqual(items.lookups.map((item) => item.name), ['status']);
 			assert.deepEqual(items.generators.map((item) => item.generator?.name), ['code']);

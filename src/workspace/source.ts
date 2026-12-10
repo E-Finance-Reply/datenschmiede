@@ -36,7 +36,7 @@ async function findFiles(root: string, folder: string, found: string[]): Promise
 }
 
 /**
- * Reads every `.td`, `.tdproject`, `.lkp`, `.tdgen`, `.filegen` and `.tdchain`
+ * Reads every `.td`, `.tdset`, `.tdproject`, `.lkp`, `.tdgen` and `.filegen`
  * file below `root`. A file that cannot be read stays in the result without content, as it
  * does in the editor.
  */

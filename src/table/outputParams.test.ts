@@ -163,6 +163,7 @@ function refWorkspace(params: Record<string, string>): RefWorkspace {
 			{ path: 'customers.td', text: CUSTOMERS },
 			{ path: 'export.td', text },
 		],
+		sets: [],
 		lookups: [{ path: 'countries.lkp', text: COUNTRIES }],
 		generators: [],
 		fileGenerators: [{ path: 'report.filegen', text: REPORT }],

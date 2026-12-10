@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { decodeUtf8 } from '../encoding';
 import { Project } from '../project/model';
-import { Plan, buildPlan, recordRangeText, scalePlan } from '../project/plan';
+import { Plan, buildPlan, planSetSummary, recordRangeText, scalePlan } from '../project/plan';
 import { checkRequirementsFile } from '../project/requirementsCheck';
 import { runRunnerProcess } from '../project/runnerProcess';
 import { parseProjectText } from '../project/toml';
@@ -61,7 +61,7 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 	const rootOption = optionValue(args, 'root');
 	const root = rootOption
 		? path.resolve(environment.cwd, rootOption)
-		: findWorkspaceRoot(projectFile, project.tables.map((table) => table.path));
+		: findWorkspaceRoot(projectFile, [...project.tables, ...(project.sets ?? [])].map((file) => file.path));
 	if (!existsSync(root) || !statSync(root).isDirectory()) {
 		err(text(strings.folderNotFound, root));
 		return EXIT.notFound;
@@ -88,7 +88,7 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 		generators: toGeneratorList(items.generators, items.fileGenerators),
 		lookups: items.lookups,
 		fileGenerators: items.fileGenerators,
-		chains: items.chains,
+		sets: items.sets,
 	});
 	if ('errors' in built) {
 		err(strings.cannotGenerate);
@@ -148,12 +148,12 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 				out(text(strings.planPerParent, table.label, recordRangeText(table.records), table.driving_fk?.table ?? '?'));
 			}
 			for (const group of table.additional_records) {
-				if (group.chain !== undefined) {
-					out(text(group.claim ? strings.planChainTaken : strings.planChain, group.count, group.chain, group.step ?? 0));
-				} else {
-					out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));
-				}
+				out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));
 			}
+		}
+		// What is combined from the tables once they are generated.
+		for (const set of plan.sets ?? []) {
+			out(`  ${planSetSummary(set)}`);
 		}
 	}
 	if (args.options.has('check')) {
@@ -212,7 +212,7 @@ async function generate(plan: Plan, pythonPath: string, projectDir: string, json
 						break;
 					}
 					case 'table_start': {
-						const total = Number(event.total) || plan.tables.length;
+						const total = Number(event.total) || plan.tables.length + (plan.sets?.length ?? 0);
 						started = String(event.table ?? '');
 						out(text(strings.tableStart, Number(event.index) + 1, total, started));
 						break;

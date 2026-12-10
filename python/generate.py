@@ -208,6 +208,35 @@ def records_of(frame):
     return frame.astype(object).where(frame.notna(), None).to_dict("records")
 
 
+def set_key_part(value):
+    """
+    One value of a record as part of the key two records are compared by in a
+    set operation: every missing value is the same (as in SQL's UNION, where
+    two NULLs do not make two records), and a value that cannot be hashed — a
+    list or dict from custom code — is compared by what it prints as.
+    """
+    if is_missing(value):
+        return None
+    try:
+        hash(value)
+    except TypeError:
+        return repr(value)
+    return value
+
+
+def set_keys(frame):
+    """The key of every record of a frame (see set_key_part): one tuple per row, in row order."""
+    columns = [[set_key_part(value) for value in frame[name]] for name in frame.columns]
+    return list(zip(*columns)) if columns else [()] * len(frame)
+
+
+def distinct_rows(frame, keys=None):
+    """A frame without the records that repeat an earlier one; the first of each stays, in order."""
+    keys = set_keys(frame) if keys is None else keys
+    keep = ~pd.Series(keys, dtype=object).duplicated().to_numpy() if keys else np.zeros(0, dtype=bool)
+    return frame[keep].reset_index(drop=True)
+
+
 def parent_values(keys, values, parent_keys):
     """
     Joins a child's foreign keys against its parent: for each of `keys`, the
@@ -1050,6 +1079,9 @@ class Runner:
         self.file_generators = {}
         for defn in plan.get("file_generators", []):
             self.file_generators[defn["name"]] = defn
+        # Set operations (.tdset): computed from the generated tables once all
+        # of them exist, and written like a table (see run_sets).
+        self.sets = list(plan.get("sets") or [])
         # Values of the table CURRENTLY being generated: {label -> {column ->
         # pd.Series}}. Finished tables move into the store (see values()), so
         # this never holds more than one table at a time.
@@ -1087,10 +1119,6 @@ class Runner:
         # records, and the lookup lists whose rows are settled for them.
         self.additional = []
         self.pinned_lookups = set()
-        # (table_label, group id) -> the positions of the records a chain step
-        # got in that table (see add_group); what joins the records of a chain
-        # across tables.
-        self.group_rows = {}
         # label -> names of the columns generated only once later tables exist
         # (see late_columns), and label -> what finish_table needs to add them.
         self._late_columns = {}
@@ -1605,8 +1633,8 @@ class Runner:
     # table editor live in src/generator/builtins/, one file each.
 
     def where(self, table, column):
-        """How an error message names a column — or whoever else is asking (see asking)."""
-        return column.get("subject") or f'Column {table["label"]}.{column["name"]}'
+        """How an error message names a column."""
+        return f'Column {table["label"]}.{column["name"]}'
 
     def number_param(self, table, column, params, name, default=None, whole=False):
         """
@@ -2183,185 +2211,27 @@ class Runner:
         columns the conditions look at are made to meet them (see
         pin_lookup_rows and meet_conditions).
         """
+        label = table["label"]
         start = n
         for group in table.get("additional_records") or []:
             count = int(group.get("count") or 0)
-            if count <= 0 or group.get("claim"):
-                # Nothing asked for — or taken from the records a parent gets
-                # anyway instead of being added (see claimed_parents).
+            if count <= 0:
                 continue
-            self.add_group(table, group, np.arange(start, start + count))
+            self.additional.append({**group, "rows": np.arange(start, start + count)})
             start += count
+            emit(
+                "log",
+                table=label,
+                message=(
+                    f'{count} additional records that meet {self.describe_conditions({"fk_conditions": group.get("conditions")})} '
+                    f'(for {group.get("table")}.{group.get("column")}).'
+                ),
+            )
         return start
 
-    def add_group(self, table, group, rows):
-        """
-        Notes which records of the table being generated belong to a group of
-        additional records — the ones a foreign key asks for, or one step of a
-        chain (see buildChainGroups in src/project/chains.ts). The records of a
-        chain step are remembered beyond their table: the steps next to it
-        point at exactly these (see link_records).
-        """
-        rows = np.asarray(rows, dtype=np.int64)
-        self.additional.append({**group, "rows": rows})
-        if group.get("id"):
-            self.group_rows[(table["label"], group["id"])] = rows
-        conditions = self.describe_conditions({"fk_conditions": group.get("conditions")})
-        meeting = f" that meet {conditions}" if conditions else ""
-        if group.get("chain") is not None:
-            what = "of the records taken" if group.get("claim") else "additional records"
-            message = f'{len(rows)} {what} for chain "{group.get("chain")}", step {group.get("step")}{meeting}.'
-        else:
-            message = f'{len(rows)} additional records{meeting} (for {group.get("table")}.{group.get("column")}).'
-        emit("log", table=table["label"], message=message)
-
     def asking(self, group):
-        """
-        Who asks for a group of additional records, as the messages about its
-        conditions name it: the foreign key of another table — or the step of
-        a chain, which `where` then names instead of a column.
-        """
-        if group.get("chain") is not None:
-            return {"label": ""}, {"name": "", "subject": f'Chain "{group.get("chain")}", step {group.get("step")}'}
+        """The foreign key that asks for a group of additional records, as the messages of its conditions name it."""
         return {"label": group.get("table")}, {"name": group.get("column")}
-
-    def claimed_parents(self, table, driving_column, counts, hi):
-        """
-        The groups of a chain whose records are joined to their parent through
-        the very foreign key that decides the table's records. Such a record is
-        not added: it is one of the records its parent gets anyway ("one of the
-        orders of that customer"), so the number of records per parent stays
-        what the project asks for. `counts` — the records per parent, as drawn
-        — is raised where a parent would otherwise have too few.
-
-        Returns one entry per group: the group, the position of each record's
-        parent among the parents that get records, and which of that parent's
-        records it takes (0 = the first).
-        """
-        label, name = table["label"], driving_column["name"]
-        groups = [
-            g for g in table.get("additional_records") or []
-            if g.get("claim") == name and int(g.get("count") or 0) > 0
-        ]
-        if not groups:
-            return []
-        parent_label, parent_column = driving_column.get("fk_table"), driving_column.get("fk_column")
-        keys = self.values(parent_label, parent_column)
-        if keys is None:
-            raise RuntimeError(f"{self.where(table, driving_column)}: referenced values {parent_label}.{parent_column} are not available")
-        # Which record of the referenced table each parent that gets records
-        # is: the ones with a key that meet the conditions of the foreign key.
-        eligible = pd.Series(keys).reset_index(drop=True).notna().to_numpy()
-        mask = self.fk_condition_mask(table, driving_column)
-        if mask is not None:
-            eligible = eligible & np.asarray(mask, dtype=bool)
-        parent_rows = np.flatnonzero(eligible)
-        need = np.zeros(len(parent_rows), dtype=np.int64)
-        claims = []
-        for group in groups:
-            subject = self.where(*self.asking(group))
-            link = next((l for l in group.get("links") or [] if l.get("column") == name), None)
-            wanted = self.group_rows.get((link.get("table"), link.get("group"))) if link else None
-            if wanted is None:
-                raise RuntimeError(f"{subject}: the records of {parent_label} that {label}.{name} is to point at are not there yet")
-            positions = np.minimum(np.searchsorted(parent_rows, wanted), max(len(parent_rows) - 1, 0))
-            found = parent_rows[positions] == wanted if len(parent_rows) > 0 else np.zeros(len(wanted), dtype=bool)
-            if not found.all():
-                limited = (
-                    f" or do not meet {self.describe_conditions(driving_column)}"
-                    if driving_column.get("fk_conditions")
-                    else ""
-                )
-                raise RuntimeError(
-                    f"{subject}: {int((~found).sum())} of the records of {parent_label} it joins cannot have records "
-                    f"of {label} — they have no value in {parent_column}{limited}"
-                )
-            claims.append((group, positions, need[positions].copy()))
-            np.add.at(need, positions, 1)
-        if len(need) > 0 and int(need.max()) > hi:
-            raise RuntimeError(
-                f"{self.where(*self.asking(groups[-1]))}: a record of {parent_label} would need {int(need.max())} records "
-                f"of {label}, but the project allows {hi} at most"
-            )
-        np.maximum(counts, need, out=counts)
-        return claims
-
-    def linked_keys(self, table, column, group, link):
-        """The keys the records of a chain step hold in a foreign key column: those of the records they are joined to."""
-        subject = self.where(*self.asking(group))
-        parent_label, parent_column = link.get("table"), column.get("fk_column")
-        parent_rows = self.group_rows.get((parent_label, link.get("group")))
-        keys = self.values(parent_label, parent_column)
-        if parent_rows is None or keys is None:
-            raise RuntimeError(
-                f'{subject}: the records of {parent_label} that {table["label"]}.{column["name"]} is to point at are '
-                "not there yet"
-            )
-        picked = pd.Series(keys).reset_index(drop=True).iloc[parent_rows].reset_index(drop=True)
-        if len(picked) != len(group["rows"]):
-            raise RuntimeError(f"{subject}: {len(group['rows'])} records are to be joined to {len(picked)} of {parent_label}")
-        if picked.isna().any():
-            raise RuntimeError(
-                f"{subject}: {int(picked.isna().sum())} of the records of {parent_label} it joins have no value in "
-                f"{parent_column} to point at"
-            )
-        return picked
-
-    def link_records(self, table, column, n):
-        """
-        Called once a foreign key column is generated: the records of a chain
-        step point at the records of the step they are joined to — the same
-        chain's record, not just any that would fit.
-        """
-        label, name = table["label"], column["name"]
-        for group in self.additional:
-            for link in group.get("links") or []:
-                if link.get("column") == name:
-                    keys = self.linked_keys(table, column, group, link)
-                    self.data[label][name] = self.with_values(self.data[label][name], group["rows"], keys)
-
-    def linked_rows(self, column):
-        """Positions of the records whose value in a foreign key column a chain has settled (see link_records)."""
-        rows = [
-            group["rows"]
-            for group in self.additional
-            for link in group.get("links") or []
-            if link.get("column") == column["name"]
-        ]
-        return np.concatenate(rows) if rows else np.zeros(0, dtype=np.int64)
-
-    def check_links(self, table, late):
-        """
-        The last word on the links of a chain, like check_additional on its
-        conditions: every record of a step points at the record it is joined
-        to — or the run stops. `late` asks about the columns that were filled
-        in afterwards, otherwise about all the others.
-        """
-        label = table["label"]
-        names = self.late_columns(table)
-        by_name = {c["name"]: c for c in table["columns"]}
-        for group in self.additional:
-            for link in group.get("links") or []:
-                name = link.get("column")
-                if (name in names) != late:
-                    continue
-                subject = self.where(*self.asking(group))
-                column = by_name.get(name)
-                if column is None or name not in self.data[label]:
-                    raise RuntimeError(f'{subject}: {label} has no foreign key column "{name}" to join its records with')
-                wanted = self.linked_keys(table, column, group, link)
-                held = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[group["rows"]]
-                apart = held.isna().to_numpy() | (held.to_numpy(dtype=object) != wanted.to_numpy(dtype=object))
-                if apart.any():
-                    why = (
-                        f" — {label}.{name} has to be unique, and two records cannot point at the same one"
-                        if name in self.unique_columns
-                        else ""
-                    )
-                    raise RuntimeError(
-                        f"{subject}: {int(apart.sum())} of the {len(held)} records of {label} do not point at the "
-                        f"record of {link.get('table')} they are joined to{why}"
-                    )
 
     def conditions_met(self, group, conditions, values, ctype):
         """Which of `values` — one column, of any records — meet all the given conditions of a group."""
@@ -2655,21 +2525,6 @@ class Runner:
             # replacement from the parents that exist (and meet the conditions).
             parents = self.fk_parents(table, column).drop_duplicates().reset_index(drop=True)
             wanted = values.notna().to_numpy()
-            # What a chain has settled stays: its records keep the parent they
-            # are joined to, and the others share out the rest.
-            settled = self.linked_rows(column)
-            if len(settled) > 0:
-                kept = values.iloc[settled]
-                if kept.duplicated().any():
-                    raise RuntimeError(
-                        f"Column {label}.{name} must be unique, but a chain joins {int(kept.duplicated().sum()) + 1} "
-                        f'records of {label} to the same record of {column.get("fk_table")}'
-                    )
-                parents = parents[~parents.isin(kept)].reset_index(drop=True)
-                wanted = wanted.copy()
-                wanted[settled] = False
-                if not wanted.any():
-                    return
             if int(wanted.sum()) > len(parents):
                 limited = f" that meet {self.describe_conditions(column)}" if column.get("fk_conditions") else ""
                 raise RuntimeError(
@@ -2678,8 +2533,7 @@ class Runner:
                 )
             positions = np.zeros(n, dtype=np.int64)
             positions[wanted] = stream.permutation(len(parents))[: int(wanted.sum())]
-            drawn = null_out(parents.iloc[positions].reset_index(drop=True), ~wanted)
-            self.data[label][name] = drawn if len(settled) == 0 else self.with_values(drawn, settled, values.iloc[settled])
+            self.data[label][name] = null_out(parents.iloc[positions].reset_index(drop=True), ~wanted)
             return
 
         if gen_id == "random-int" and not any(PARAM_TEMPLATE_RE.search(str(v)) for v in params.values()):
@@ -2756,6 +2610,41 @@ class Runner:
             ),
         )
 
+    def preview_records(self, table, n, unique):
+        """
+        The number of records a table gets in a preview. A preview generates
+        every table with the same handful of records, whatever a project would
+        ask for — and a foreign key that has to be unique does not always find
+        that many records to point at: "one delivery per shipped order" has only
+        the shipped ones among a handful of orders. A project lets such a
+        foreign key decide the number of records; a preview does the same and
+        generates as many records as every unique foreign key can serve.
+        """
+        label = table["label"]
+        late = self.late_columns(table)
+        # The records other tables add to this one need a parent of their own, too.
+        asked = sum(max(int(group.get("count") or 0), 0) for group in table.get("additional_records") or [])
+        for column in table["columns"]:
+            name = column["name"]
+            gen_id = (column.get("generator") or {}).get("id", "")
+            foreign_key = gen_id == "foreign-key" or (column.get("fk") and not gen_id)
+            if not foreign_key or name not in unique or name in late or self.is_self_reference(table, column):
+                continue
+            parents = len(self.fk_parents(table, column).drop_duplicates())
+            possible = max(parents - asked, 0)
+            if possible < n:
+                limited = f" that meet {self.describe_conditions(column)}" if column.get("fk_conditions") else ""
+                emit(
+                    "log",
+                    table=label,
+                    message=(
+                        f"Column {name} must be unique, and {column.get('fk_table')}.{column.get('fk_column')} has only "
+                        f"{parents} records{limited} in a preview: {possible} instead of {n} records."
+                    ),
+                )
+                n = possible
+        return n
+
     def run_table(self, table):
         """
         Generates the rows of one table and returns their count. The columns
@@ -2821,10 +2710,6 @@ class Runner:
                 parent_values = pd.Series(parent_values).dropna().reset_index(drop=True)
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
             counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
-            # The records a chain joins to their parent through this very
-            # column are among the ones that parent gets anyway — it only has
-            # to get enough of them.
-            claims = self.claimed_parents(table, driving_column, counts, hi) if driving_column is not None else []
             n = int(counts.sum())
             # The driving FK column is produced right during row construction:
             # every record of the referenced table gets `counts` related
@@ -2840,10 +2725,6 @@ class Runner:
                     f'{parent_label} is {lo}..{hi} — use "1" or "0..1" in the project, or a value of {parent_label}.'
                     f"{parent_column} that occurs only once"
                 )
-            if claims:
-                starts = np.cumsum(counts) - counts
-                for group, positions, offsets in claims:
-                    self.add_group(table, group, starts[positions] + offsets)
             total = self.plan_additional(table, n)
             if total > n:
                 # The additional records need a parent, too: one of the same
@@ -2868,7 +2749,10 @@ class Runner:
                 if driving_column is not None:
                     self.meet_conditions(table, driving_column, n)
         else:
-            n = self.plan_additional(table, int(table["records"]))
+            n = int(table["records"])
+            if self.plan.get("preview"):
+                n = self.preview_records(table, n, unique)
+            n = self.plan_additional(table, n)
 
         self.row_counts[label] = n
 
@@ -2890,7 +2774,6 @@ class Runner:
 
         if self.additional:
             self.check_additional(table)
-            self.check_links(table, late=False)
 
         if late:
             self.unfinished[label] = {
@@ -2913,7 +2796,6 @@ class Runner:
             self.data[label][column["name"]] = self.generate_column(table, column, n).reset_index(drop=True)
             if self.additional:
                 self.meet_conditions(table, column, n)
-                self.link_records(table, column, n)
             if column["name"] in unique:
                 self.make_unique(table, column, n)
             # Column-by-column progress for the run log (output channel).
@@ -2928,13 +2810,8 @@ class Runner:
             if share > 0 and name not in self.nulled and name in self.data[label]:
                 mask = self.null_mask(label, name, n, share)
                 for group in self.additional:
-                    if (
-                        any(condition.get("column") == name for condition in group.get("conditions") or [])
-                        or name in (group.get("keep") or [])
-                        or any(link.get("column") == name for link in group.get("links") or [])
-                    ):
-                        # What was made to meet a condition is not emptied
-                        # again — nor what joins the records of a chain.
+                    if any(condition.get("column") == name for condition in group.get("conditions") or []):
+                        # What was made to meet a condition is not emptied again.
                         mask[group["rows"]] = False
                 self.data[label][name] = null_out(self.data[label][name], mask)
 
@@ -2972,7 +2849,6 @@ class Runner:
         self.data[label] = result
         if self.additional:
             self.check_additional(table, late=True)
-            self.check_links(table, late=True)
         return n
 
     def resolve_output_dir(self):
@@ -3754,6 +3630,85 @@ class Runner:
             return "" if result is None else str(result)
         return None
 
+    # --- Set operations ---------------------------------------------------------
+
+    def set_tables(self):
+        """
+        Labels of the tables the set operations of the plan read — the ones they
+        combine, and the ones the file generator of their output reads. They are
+        kept until the set operations are computed, after the last table.
+        """
+        labels = set()
+        for definition in self.sets:
+            labels |= {operand["table"] for operand in definition.get("operands") or []}
+            labels |= set(definition["output"].get("table_refs") or [])
+        return labels & set(self.tables)
+
+    def operand_frame(self, definition, operand):
+        """
+        The records one table brings into a set operation: its source columns,
+        named as the result columns they supply. Read the way a later table
+        would read them (see store_frame), so that a date compares equal to a
+        date whichever generator produced it.
+        """
+        label = operand["table"]
+        columns = {}
+        for result, source in zip(definition["columns"], operand.get("columns") or []):
+            values = self.values(label, source)
+            if values is None:
+                raise RuntimeError(
+                    f'Set operation {definition["label"]}: column "{source}" of table "{label}" is not available — '
+                    f'the table has to be part of the run'
+                )
+            columns[result["name"]] = pd.Series(values).reset_index(drop=True)
+        return self.store_frame(definition, pd.DataFrame(columns))
+
+    @staticmethod
+    def combine_set(operation, left, right):
+        """
+        Combines the result so far with the records of one more table:
+
+        - union: the records of both, each distinct record once.
+        - union_all: the records of both as they are.
+        - intersect: the distinct records of the result so far that the table holds too.
+        - minus: the distinct records of the result so far that the table does not hold.
+
+        Two records are the same when they agree in every column (see
+        set_key_part). The order is that of the result so far, followed — for a
+        union — by what the table adds.
+        """
+        if operation in ("union", "union_all"):
+            # A table without records adds nothing — and would only cost the
+            # other one its column types on the way through concat.
+            parts = [frame for frame in (left, right) if len(frame) > 0]
+            combined = pd.concat(parts, ignore_index=True) if len(parts) > 1 else (parts[0] if parts else left).reset_index(drop=True)
+            return combined if operation == "union_all" else distinct_rows(combined)
+        left_keys = set_keys(left)
+        other = set(set_keys(right))
+        if operation == "intersect":
+            keep = np.fromiter((key in other for key in left_keys), dtype=bool, count=len(left_keys))
+        elif operation == "minus":
+            keep = np.fromiter((key not in other for key in left_keys), dtype=bool, count=len(left_keys))
+        else:
+            raise RuntimeError(f'Unknown set operation "{operation}"')
+        kept = left[keep].reset_index(drop=True)
+        return distinct_rows(kept, [key for key, wanted in zip(left_keys, keep) if wanted])
+
+    def set_frame(self, definition):
+        """The records of a set operation: its tables combined from the first to the last."""
+        result = None
+        for operand in definition.get("operands") or []:
+            frame = self.operand_frame(definition, operand)
+            if result is None:
+                result = frame
+                continue
+            result = self.combine_set((operand.get("operation") or "union").strip().lower(), result, frame)
+        if result is None:
+            result = pd.DataFrame({column["name"]: [] for column in definition["columns"]})
+        # A column two tables fill with different kinds of values (numbers from
+        # one, text from the other) is a column of plain objects afterwards.
+        return result.reset_index(drop=True)
+
     def store_frame(self, table, df):
         """
         A finished table as it goes into the store.
@@ -3787,9 +3742,13 @@ class Runner:
         self.out_dir = self.resolve_output_dir()
         # Seed and reference date together are what repeats this run — reported
         # also when the plan named neither, so they can be entered afterwards.
+        # The set operations come after the tables and count like them: for the
+        # progress of a run, each is one more thing that gets a file.
+        total = len(ordered) + len(self.sets)
+        set_tables = self.set_tables()
         emit(
             "start",
-            tables=len(ordered),
+            tables=total,
             seed=self.seed,
             seed_fixed=self.seed_fixed,
             reference_date=self.reference.isoformat(timespec="seconds"),
@@ -3838,7 +3797,7 @@ class Runner:
                 files.append({"table": label, "file": path, "records": n})
             # table_done is reported either way, so the progress indicator and
             # the record counts of the ER diagram stay complete.
-            emit("table_done", table=label, file=path or "", records=n, index=index, total=len(ordered), deferred=deferred)
+            emit("table_done", table=label, file=path or "", records=n, index=index, total=total, deferred=deferred)
             # Whatever waited for this table and has all its children now.
             for entry in [e for e in waiting if not (embeds[e[0]["label"]] - generated)]:
                 waiting.remove(entry)
@@ -3850,7 +3809,7 @@ class Runner:
 
         for index, table in enumerate(ordered):
             label = table["label"]
-            emit("table_start", table=label, index=index, total=len(ordered))
+            emit("table_start", table=label, index=index, total=total)
             n = self.run_table(table)
             started.add(label)
             if label in self.unfinished:
@@ -3891,7 +3850,27 @@ class Runner:
             for other_table, _n, _index, _columns in unfinished.values():
                 needed.add(other_table["label"])
                 needed |= self.reachable_tables(other_table)
+            # What a set operation reads is combined after the last table.
+            needed |= set_tables
             self.release_unneeded(ordered, index, needed)
+        for offset, definition in enumerate(self.sets):
+            label = definition["label"]
+            if preview and label != preview.get("table"):
+                # Only the set operation asked for is of interest to a preview.
+                continue
+            index = len(ordered) + offset
+            emit("table_start", table=label, index=index, total=total, kind="set")
+            frame = self.set_frame(definition)
+            n = len(frame)
+            if preview:
+                preview_frame = (definition, frame.head(int(preview.get("limit", 20))))
+                continue
+            # Written right away: every table it could read exists by now.
+            path = self.write_output(definition, frame, n)
+            if path is not None:
+                files.append({"table": label, "file": path, "records": n})
+            emit("table_done", table=label, file=path or "", records=n, index=index, total=total, deferred=False, kind="set")
+            del frame
         if preview_frame is not None:
             table, limited = preview_frame
             out = self.format_dataframe(table, limited)

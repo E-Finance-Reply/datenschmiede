@@ -90,7 +90,6 @@ test('the run refuses such a project with the message of the Problems view', () 
 		generators,
 		lookups: [],
 		fileGenerators: [],
-		chains: [],
 	});
 	assert.ok('errors' in result);
 	assert.deepEqual(
@@ -105,7 +104,6 @@ test('the foreign key that decides the records is the first one to another table
 		generators,
 		lookups: [],
 		fileGenerators: [],
-		chains: [],
 	});
 	assert.ok('plan' in result);
 	const notes = result.plan.tables.find((item) => item.label === 'shop.notes');

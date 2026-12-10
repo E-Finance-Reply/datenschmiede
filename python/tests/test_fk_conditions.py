@@ -305,3 +305,29 @@ def test_unique_chains_only_run_through_records_that_meet_the_conditions(tmp_pat
     # Whoever follows a clerk starts a new chain.
     for before, row in zip(rows, rows[1:]):
         assert (row["boss"] == before["nr"]) == (before["role"] == "manager")
+
+
+def test_a_preview_gives_a_unique_foreign_key_as_many_records_as_it_can_point_at(tmp_path, run_plan, memory_store):
+    # Four of the eight customers are active. A project lets such a foreign key
+    # decide the number of records; a preview asks for the same handful of
+    # every table, and eight orders would not find a customer each.
+    tables = [customers(), orders(where(("status", "=", "aktiv")), records=8, unique=True)]
+    events = run(tmp_path / "preview", run_plan, tables, preview={"table": "shop.orders", "limit": 20})
+
+    rows = events_of(events, "preview")[0]["rows"]
+    assert sorted(row[1] for row in rows) == ["1", "2", "4", "6"]
+    assert any("4 instead of 8 records" in event.get("message", "") for event in events_of(events, "log"))
+
+    # A run generates what the project asks for — and says what does not fit.
+    with pytest.raises(RuntimeError, match="8 records need a parent of their own and shop.customers.id has only 4"):
+        run(tmp_path / "run", run_plan, tables)
+
+
+def test_a_preview_leaves_a_table_alone_whose_unique_foreign_key_finds_enough_records(tmp_path, run_plan, memory_store):
+    tables = [customers(), orders([], records=8, unique=True), orders(where(("status", "=", "aktiv")), records=8)]
+    tables[2]["label"], tables[2]["name"], tables[2]["path"] = "shop.offers", "offers", "shop.offers.td"
+    for target in ("shop.orders", "shop.offers"):
+        events = run(tmp_path / target, run_plan, tables, preview={"table": target, "limit": 20})
+
+        assert len(events_of(events, "preview")[0]["rows"]) == 8
+        assert not any("instead of" in event.get("message", "") for event in events_of(events, "log"))

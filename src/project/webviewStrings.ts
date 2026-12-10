@@ -8,8 +8,6 @@
 export interface ProjectWebviewStrings {
 	tabOverview: string;
 	tabTables: string;
-	/** Tab of the chains of linked records the project selects (see ProjectChain in project/model.ts); its label carries their number. */
-	tabChains: string;
 	tabDiagram: string;
 
 	/** Empty diagram tab — no tables selected yet. */
@@ -145,6 +143,11 @@ export interface ProjectWebviewStrings {
 	tablesLookupIconTooltip: string;
 	/** Shown instead of the records field for a lookup-driven table; `{0}` = list name. */
 	tablesLookupDrivenText: string;
+	/**
+	 * Tooltip of the icon in front of a set operation, which has no record
+	 * count of its own; `{0}` = what it computes (`a UNION b`).
+	 */
+	tablesSetIconTooltip: string;
 	tablesMissingFileText: string;
 	tablesInvalidTitle: string;
 	tablesOpenFileLabel: string;
@@ -161,27 +164,6 @@ export interface ProjectWebviewStrings {
 	tablesEmptyStateHint: string;
 	tablesNoMatchesText: string;
 
-	/** Heading and introduction of the chains tab. */
-	chainsTitle: string;
-	chainsIntro: string;
-	/** Shown instead of the list while the workspace has no chain and the project selects none. */
-	chainsEmptyText: string;
-	/** Creates a `.tdchain` file and opens it in the chain editor. */
-	chainNewButton: string;
-	/** How many such chains a run creates: accessible name, placeholder and tooltip of the count of a selected chain. */
-	chainCountLabel: string;
-	chainCountPlaceholder: string;
-	chainCountTitle: string;
-	/** Button of a row: opens the chain in the chain editor. */
-	chainOpenLabel: string;
-	/** In place of the tables of its steps, for a chain that has none yet. */
-	chainNoStepsText: string;
-	/** In place of the tables of its steps, for a chain that is still written into the project (from before chains were files). */
-	chainInlineNote: string;
-	/** Notice above the list while the project still holds such chains, and the button that moves them into files of their own. */
-	chainsInlineNotice: string;
-	chainsInlineMoveButton: string;
-
 	errorTitle: string;
 	errorBody: string;
 	errorHint: string;
@@ -190,7 +172,6 @@ export interface ProjectWebviewStrings {
 const en: ProjectWebviewStrings = {
 	tabOverview: 'Overview',
 	tabTables: 'Tables',
-	tabChains: 'Chains',
 	tabDiagram: 'ER Diagram',
 
 	diagramEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
@@ -230,7 +211,7 @@ const en: ProjectWebviewStrings = {
 	outputFilesLastRunTitle: '{0} records generated on {1}',
 	outputFilesTitle: 'Generated files',
 	outputFilesHint:
-		'One file per selected table. File name and format are configured in the table editor, the number of records in the Tables tab.',
+		'One file per selected table and set operation. File name and format are configured in their editors, the number of records in the Tables tab.',
 	outputFilesColTable: 'Table',
 	outputFilesColFile: 'Definition',
 	outputFilesColFileName: 'File name',
@@ -292,10 +273,13 @@ const en: ProjectWebviewStrings = {
 	tablesLookupIconTooltip:
 		'Led by the lookup list {0} — it generates exactly one record per list row, so there is nothing to enter here.',
 	tablesLookupDrivenText: 'from the list {0}',
+	tablesSetIconTooltip:
+		'Set operation — computed from the generated tables once the run has them ({0}), so there is nothing to enter here.',
 	tablesMissingFileText: 'File not found — it may have been deleted, renamed, or moved.',
 	tablesInvalidTitle: 'This file contains invalid TOML and cannot be selected.',
 	tablesOpenFileLabel: 'Open file',
-	tablesLockedTooltip: 'Required by another selected table’s foreign key — this table stays included automatically.',
+	tablesLockedTooltip:
+		'Required by another selected table’s foreign key or by a selected set operation — this table stays included automatically.',
 	tablesExpandGroupTitle: 'Expand',
 	tablesCollapseGroupTitle: 'Collapse',
 	tablesMenuSelectAll: 'Select All',
@@ -307,20 +291,6 @@ const en: ProjectWebviewStrings = {
 	tablesEmptyStateHint: 'Use "Datenschmiede: New Table…" to create one.',
 	tablesNoMatchesText: 'No tables match your search.',
 
-	chainsTitle: 'Link chains',
-	chainsIntro:
-		'A run creates every chain ticked here as often as its count says, on top of the records the tables get anyway: one record per step, which meets the conditions of that step and is linked to exactly the records of the steps next to it. A chain is a file of its own (.tdchain) with an editor of its own; ticking one adds the tables it needs to the project.',
-	chainsEmptyText: 'There are no chains in this workspace yet.',
-	chainNewButton: 'New chain…',
-	chainCountLabel: 'Count',
-	chainCountPlaceholder: 'e.g. 25',
-	chainCountTitle: 'How many such chains a run creates',
-	chainOpenLabel: 'Open in the chain editor',
-	chainNoStepsText: 'no steps yet',
-	chainInlineNote: 'still written into the project',
-	chainsInlineNotice: 'This project still holds chains of its own. Chains are files of their own now (.tdchain).',
-	chainsInlineMoveButton: 'Move into files',
-
 	errorTitle: 'Unable to display file',
 	errorBody: 'This .tdproject file contains invalid TOML and cannot be shown in the visual editor.',
 	errorHint: 'Use "Reopen Editor With…" (right-click the tab) to open it as text and fix the error.',
@@ -329,7 +299,6 @@ const en: ProjectWebviewStrings = {
 const de: ProjectWebviewStrings = {
 	tabOverview: 'Übersicht',
 	tabTables: 'Tabellen',
-	tabChains: 'Ketten',
 	tabDiagram: 'ER-Diagramm',
 
 	diagramEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',
@@ -369,7 +338,7 @@ const de: ProjectWebviewStrings = {
 	outputFilesLastRunTitle: '{0} Datensätze erzeugt am {1}',
 	outputFilesTitle: 'Generierte Dateien',
 	outputFilesHint:
-		'Eine Datei je ausgewählter Tabelle. Dateiname und Format werden im Table Editor konfiguriert, die Datensatzanzahl im Tabellen-Tab.',
+		'Eine Datei je ausgewählter Tabelle und Mengenoperation. Dateiname und Format werden im jeweiligen Editor konfiguriert, die Datensatzanzahl im Tabellen-Tab.',
 	outputFilesColTable: 'Tabelle',
 	outputFilesColFile: 'Definition',
 	outputFilesColFileName: 'Dateiname',
@@ -431,10 +400,13 @@ const de: ProjectWebviewStrings = {
 	tablesLookupIconTooltip:
 		'Wird von der Nachschlageliste {0} geführt — sie erzeugt genau einen Datensatz je Listenzeile, hier ist deshalb nichts einzugeben.',
 	tablesLookupDrivenText: 'aus der Liste {0}',
+	tablesSetIconTooltip:
+		'Mengenoperation — wird aus den erzeugten Tabellen berechnet, sobald der Lauf sie hat ({0}); hier ist deshalb nichts einzugeben.',
 	tablesMissingFileText: 'Datei nicht gefunden — sie wurde möglicherweise gelöscht, umbenannt oder verschoben.',
 	tablesInvalidTitle: 'Diese Datei enthält kein gültiges TOML und kann nicht ausgewählt werden.',
 	tablesOpenFileLabel: 'Datei öffnen',
-	tablesLockedTooltip: 'Wird von einer anderen ausgewählten Tabelle über einen Fremdschlüssel benötigt — bleibt automatisch Teil des Projekts.',
+	tablesLockedTooltip:
+		'Wird von einer anderen ausgewählten Tabelle über einen Fremdschlüssel oder von einer ausgewählten Mengenoperation benötigt — bleibt automatisch Teil des Projekts.',
 	tablesExpandGroupTitle: 'Aufklappen',
 	tablesCollapseGroupTitle: 'Einklappen',
 	tablesMenuSelectAll: 'Alle auswählen',
@@ -445,20 +417,6 @@ const de: ProjectWebviewStrings = {
 	tablesEmptyStateText: 'Keine .td-Tabellen in diesem Workspace gefunden.',
 	tablesEmptyStateHint: 'Über „Datenschmiede: Neue Tabelle erstellen…“ lässt sich eine anlegen.',
 	tablesNoMatchesText: 'Keine Tabellen gefunden.',
-
-	chainsTitle: 'Verknüpfungsketten',
-	chainsIntro:
-		'Ein Lauf erzeugt jede hier angehakte Kette so oft, wie ihre Anzahl angibt – zusätzlich zu den Datensätzen, die die Tabellen ohnehin erhalten: je Schritt einen Datensatz, der die Bedingungen dieses Schritts erfüllt und genau mit den Datensätzen der benachbarten Schritte verknüpft ist. Eine Kette ist eine eigene Datei (.tdchain) mit eigenem Editor; wer eine anhakt, nimmt die Tabellen, die sie braucht, ins Projekt auf.',
-	chainsEmptyText: 'In diesem Workspace gibt es noch keine Ketten.',
-	chainNewButton: 'Neue Kette…',
-	chainCountLabel: 'Anzahl',
-	chainCountPlaceholder: 'z. B. 25',
-	chainCountTitle: 'Wie viele solcher Ketten ein Lauf erzeugt',
-	chainOpenLabel: 'Im Ketten-Editor öffnen',
-	chainNoStepsText: 'noch keine Schritte',
-	chainInlineNote: 'steht noch im Projekt',
-	chainsInlineNotice: 'Dieses Projekt enthält noch eigene Ketten. Ketten sind jetzt eigene Dateien (.tdchain).',
-	chainsInlineMoveButton: 'In Dateien verschieben',
 
 	errorTitle: 'Datei kann nicht angezeigt werden',
 	errorBody: 'Diese .tdproject-Datei enthält kein gültiges TOML und kann im visuellen Editor nicht dargestellt werden.',
