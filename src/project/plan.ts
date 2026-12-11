@@ -8,16 +8,14 @@ import {
 	Table,
 	createDefaultParquetOptions,
 	createDefaultSqlOptions,
-	fkConditionAlternatives,
 	fkConditionConnector,
 	fkDeferredOf,
 	outgoingFkColumn,
-	parseAdditionalRecords,
 	parseNullPercent,
-	relationAdditionalRecordsOf,
+	parseRelationShare,
+	relationCreatesMissing,
 	relationLabel,
 	relationsOf,
-	uniqueColumns,
 } from '../table/model';
 import { RELATION_ISSUE_INDEX } from '../table/validation';
 import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
@@ -78,12 +76,12 @@ export interface PlanRelationKey {
 	column: string;
 	conditions: PlanCondition[];
 	/**
-	 * How many records that meet the conditions the entry adds to the table
-	 * the foreign key points at (see RelationKey.additionalRecords), 0 for
-	 * none. What a run acts on is the list the referenced table carries:
-	 * PlanTable.additional_records.
+	 * A run creates the records that are missing in the table the foreign key
+	 * points at (see RelationKey.createMissing). What tells the referenced
+	 * table — which is generated first — is the list it carries:
+	 * PlanTable.missing_records.
 	 */
-	additional_records: number;
+	create_missing: boolean;
 }
 
 /**
@@ -94,27 +92,28 @@ export interface PlanRelationKey {
 export interface PlanRelation {
 	name: string;
 	/**
-	 * Records per record the deciding foreign key points at, for this
-	 * relationship — `null` for what the table says (PlanTable.records), and
-	 * always where no foreign key decides the number of records.
+	 * The share of the table's records that belong to this relationship, as a
+	 * weight next to those of the others (see Relation.share) — `null` in all
+	 * of them for equal shares, and always where a foreign key decides the
+	 * number of records: there every relationship gets records for the
+	 * records that foreign key can point at in it.
 	 */
-	records: { min: number; max: number } | null;
+	share: number | null;
 	/** The entries that have conditions; a foreign key without one is not restricted. */
 	keys: PlanRelationKey[];
 }
 
 /**
- * Records a table gets on top of its own count because a relationship of
- * another table asks for them (see RelationKey.additionalRecords): `count`
- * records that meet ALL of `conditions`, appended to the others. Conditions
- * joined by `or` come as one group per alternative (see attachAdditionalRecords).
+ * A relationship of another table that wants the records it is missing in
+ * this one to be created (see RelationKey.createMissing): the foreign key
+ * column of that table, and which of its relationships. The conditions are
+ * read from there (see Runner.fill_missing in python/generate.py).
  */
-export interface PlanAdditionalRecords {
-	count: number;
-	conditions: { column: string; operator: string; value: string }[];
-	/** The foreign key that asks for them — its table and column, for the messages of a run. */
+export interface PlanMissingRecords {
 	table: string;
 	column: string;
+	/** Position of the relationship in PlanTable.relations of `table`. */
+	relation: number;
 }
 
 /** One table of the plan, including its record count and output settings. */
@@ -132,8 +131,8 @@ export interface PlanTable {
 	 * ignored — see Table.drivingLookup and run_table in python/generate.py.
 	 */
 	driving_lookup: string | null;
-	/** What foreign keys of other tables add to this one (see attachAdditionalRecords); empty for most. */
-	additional_records: PlanAdditionalRecords[];
+	/** The relationships of other tables that have missing records created in this one (see attachMissingRecords); empty for most. */
+	missing_records: PlanMissingRecords[];
 	/** The relationships of the table (see buildPlanRelations); empty for most. */
 	relations: PlanRelation[];
 	columns: PlanColumn[];
@@ -553,27 +552,31 @@ export function buildPlanColumns(
  * generating without it would hide the mistake. Shared basis for the full run
  * (buildPlan) and the table preview (table/preview.ts).
  *
- * @param decidesRecords A foreign key decides the number of records in this
- * plan (see PlanTable.driving_fk) — only then a relationship's own number of
- * records per referenced record is read; a preview has no such foreign key.
+ * The shares are read only where the table has several relationships and no
+ * foreign key decides its number of records — by the table definition (see
+ * outgoingFkColumn), also in a preview, which gives every table a handful of
+ * records: what the editor does not offer is not to count there either.
  */
-export function buildPlanRelations(table: Table, label: string, errors: string[], decidesRecords: boolean): PlanRelation[] {
-	const driving = decidesRecords ? outgoingFkColumn(table, label) : undefined;
-	return relationsOf(table).map((relation, relationIndex): PlanRelation => {
+export function buildPlanRelations(table: Table, label: string, errors: string[]): PlanRelation[] {
+	const relations = relationsOf(table);
+	const shares = relations.map((relation) => (relation.share ?? '').trim());
+	const decidedByKey = !table.drivingLookup.trim() && outgoingFkColumn(table, label) !== undefined;
+	const shared = relations.length > 1 && !decidedByKey && shares.some((share) => share !== '');
+	return relations.map((relation, relationIndex): PlanRelation => {
 		const own = { columnIndex: RELATION_ISSUE_INDEX, columnName: '', relationIndex, relationName: relationLabel(relation, relationIndex) } as const;
 		const fail = (issue: Parameters<typeof formatTableIssueMessage>[0]) =>
 			errors.push(l10n.t('Table "{0}": {1}', label, formatTableIssueMessage(issue)));
 
-		let records: PlanRelation['records'] = null;
-		const rawRecords = (relation.records ?? '').trim();
-		if (rawRecords !== '') {
-			const cardinality = parseCardinality(rawRecords);
-			if (!cardinality) {
-				fail({ ...own, kind: 'relation-records-invalid', detail: rawRecords });
-			} else if (driving && cardinality.max > 1 && uniqueColumns(table).single.includes(driving)) {
-				fail({ ...own, kind: 'relation-records-unique', detail: rawRecords });
-			} else if (driving) {
-				records = cardinality;
+		// As the Problems view says it (see validateRelations in table/validation.ts).
+		let share: PlanRelation['share'] = null;
+		if (shared) {
+			share = shares[relationIndex] === '' ? null : parseRelationShare(shares[relationIndex]);
+			if (shares[relationIndex] === '') {
+				fail({ ...own, kind: 'relation-share-missing' });
+			} else if (share === null) {
+				fail({ ...own, kind: 'relation-share-invalid', detail: shares[relationIndex] });
+			} else if (relationIndex === 0 && shares.every((other) => parseRelationShare(other) === 0)) {
+				fail({ ...own, kind: 'relation-share-zero' });
 			}
 		}
 
@@ -601,19 +604,12 @@ export function buildPlanRelations(table: Table, label: string, errors: string[]
 				fail({ ...base, kind: 'relation-key-column-not-found' });
 				return;
 			}
-			// A number of additional records that is none stops the run, and so
-			// does a hierarchy that asks for some: its records are the ones that point.
-			const rawAdditional = relationAdditionalRecordsOf(key);
-			let additionalRecords = 0;
-			if (rawAdditional !== '') {
-				const parsed = parseAdditionalRecords(rawAdditional);
-				if (parsed === null) {
-					fail({ ...base, kind: 'fk-additional-invalid', detail: rawAdditional });
-				} else if (column.fkTable.trim() === label) {
-					fail({ ...base, kind: 'fk-additional-self' });
-				} else {
-					additionalRecords = parsed;
-				}
+			// A hierarchy that wants missing records created stops the run: its
+			// records are the very ones that point.
+			let createMissing = relationCreatesMissing(key);
+			if (createMissing && column.fkTable.trim() === label) {
+				fail({ ...base, kind: 'fk-create-missing-self' });
+				createMissing = false;
 			}
 			keys.push({
 				// As the plan column is called (see buildPlanColumns), so that the runner finds it.
@@ -624,10 +620,10 @@ export function buildPlanRelations(table: Table, label: string, errors: string[]
 					value: condition.value.trim(),
 					connector: index === 0 ? 'and' : fkConditionConnector(condition),
 				})),
-				additional_records: additionalRecords,
+				create_missing: createMissing,
 			});
 		});
-		return { name: (relation.name ?? '').trim(), records, keys };
+		return { name: (relation.name ?? '').trim(), share, keys };
 	});
 }
 
@@ -689,26 +685,20 @@ export function toPlanFileGenerators(entries: PlanFileGeneratorSource[]): Plan['
 }
 
 /**
- * Hands every table the records that relationships of the others add to it
- * (see RelationKey.additionalRecords): the table a foreign key points at is
- * generated first, so it has to know what will be asked of it. A foreign key
- * whose table is not among `tables` adds nothing — it is not generated.
- *
- * Conditions joined by `or` are met by a record that meets ONE of the
- * alternatives (see fkConditionAlternatives): the records are shared out
- * among them evenly, the first ones taking what is left over, and every
- * alternative comes as a group of its own — nothing but `and` within it.
- *
- * @param limit An upper bound for each number (the preview's handful of records).
+ * Tells every table which relationships of the others want the records they
+ * are missing in it to be created (see RelationKey.createMissing): the table
+ * a foreign key points at is generated first, so it has to know who will ask.
+ * A foreign key whose table is not among `tables` asks for nothing — that
+ * table is not generated.
  */
-export function attachAdditionalRecords(tables: PlanTable[], errors: string[], limit?: number): void {
+export function attachMissingRecords(tables: PlanTable[], errors: string[]): void {
 	const byLabel = new Map(tables.map((table) => [table.label, table] as const));
 	for (const table of tables) {
 		const columns = new Map(table.columns.map((column) => [column.name, column] as const));
-		for (const relation of table.relations) {
+		table.relations.forEach((relation, relationIndex) => {
 			for (const key of relation.keys) {
 				const column = columns.get(key.column);
-				const target = column && key.additional_records > 0 && column.fk_table !== table.label ? byLabel.get(column.fk_table) : undefined;
+				const target = column && key.create_missing && column.fk_table !== table.label ? byLabel.get(column.fk_table) : undefined;
 				if (!column || !target) {
 					continue;
 				}
@@ -716,7 +706,7 @@ export function attachAdditionalRecords(tables: PlanTable[], errors: string[], l
 					// One record per list row, each row once: there is no row left for another record.
 					errors.push(
 						l10n.t(
-							'Column "{0}.{1}": table "{2}" gets exactly one record per row of lookup list "{3}", so no additional records can be created in it.',
+							'Column "{0}.{1}": table "{2}" gets exactly one record per row of lookup list "{3}", so no missing records can be created in it.',
 							table.label,
 							column.name,
 							target.label,
@@ -725,23 +715,9 @@ export function attachAdditionalRecords(tables: PlanTable[], errors: string[], l
 					);
 					continue;
 				}
-				const count = limit === undefined ? key.additional_records : Math.min(key.additional_records, limit);
-				const alternatives = fkConditionAlternatives(key.conditions);
-				const share = Math.floor(count / alternatives.length);
-				const left = count % alternatives.length;
-				alternatives.forEach((alternative, index) => {
-					const part = share + (index < left ? 1 : 0);
-					if (part > 0) {
-						target.additional_records.push({
-							count: part,
-							conditions: alternative.map(({ column: name, operator, value }) => ({ column: name, operator, value })),
-							table: table.label,
-							column: column.name,
-						});
-					}
-				});
+				target.missing_records.push({ table: table.label, column: column.name, relation: relationIndex });
 			}
-		}
+		});
 	}
 }
 
@@ -819,7 +795,7 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 		}
 
 		const columns = buildPlanColumns(table, label, generators, errors, usedCustomGenerators);
-		const relations = buildPlanRelations(table, label, errors, !!driving && !drivingLookup);
+		const relations = buildPlanRelations(table, label, errors);
 
 		tables.push({
 			path: entry.relativePath,
@@ -830,13 +806,13 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 			driving_fk: driving && !drivingLookup ? { table: driving.fkTable.trim(), column: driving.fkColumn.trim() } : null,
 			driving_fk_column: driving && !drivingLookup ? driving.name : null,
 			driving_lookup: drivingLookup || null,
-			additional_records: [],
+			missing_records: [],
 			relations,
 			columns,
 			output: toPlanOutput(table, label, generators),
 		});
 	}
-	attachAdditionalRecords(tables, errors);
+	attachMissingRecords(tables, errors);
 
 	// The set operations the project selects: every table one of them reads
 	// has to be generated by this run, and none may be called like a table.
@@ -898,27 +874,6 @@ export function recordRangeText(records: { min: number; max: number }): string {
 }
 
 /**
- * The records a table gets per record its deciding foreign key points at, as
- * the run log names them: `1..3` — or, where relationships say so themselves
- * (see PlanRelation.records), one number per relationship:
- * `2 (premium), 0..3 (standard)`. A relationship without a name goes by its
- * position, a single one by its number alone.
- */
-export function planRecordsPerParentText(table: PlanTable): string {
-	const own = typeof table.records === 'number' ? String(table.records) : recordRangeText(table.records);
-	const relations = table.relations ?? [];
-	if (relations.every((relation) => relation.records === null)) {
-		return own;
-	}
-	return relations
-		.map((relation, index) => {
-			const records = relation.records ? recordRangeText(relation.records) : own;
-			return relations.length === 1 && !relation.name ? records : `${records} (${relation.name || index + 1})`;
-		})
-		.join(', ');
-}
-
-/**
  * What a plan table will generate, as one line for the run log:
  * `shop.core.kunden: 2000 records`.
  */
@@ -930,10 +885,10 @@ export function planTableSummary(table: PlanTable): string {
 		? `one record per row of lookup list "${table.driving_lookup}"`
 		: typeof table.records === 'number'
 			? `${table.records} records`
-			: `${planRecordsPerParentText(table)} per ${table.driving_fk?.table ?? '?'}`;
-	// What foreign keys of other tables add on top, each named with who asks for it.
-	const additional = table.additional_records.map((group) => `, plus ${group.count} for ${group.table}.${group.column}`).join('');
-	return `${table.label}: ${records}${additional}`;
+			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
+	// What relationships of other tables may add on top — how many, only the run can tell.
+	const missing = table.missing_records.map((group) => `, plus the records ${group.table}.${group.column} is missing`).join('');
+	return `${table.label}: ${records}${missing}`;
 }
 
 /**
@@ -949,8 +904,7 @@ export function planSetSummary(set: PlanSet): string {
  * Multiplies the fixed record counts of a plan — a tenth of the data for a
  * quick check, ten times as much for a load test. Counts per referenced record
  * ("1..3 per customer") stay as they are: they scale with the tables they hang
- * on. A table that had records keeps at least one. The records a foreign key
- * adds to the table it points at are a fixed number, too, and scale with it.
+ * on. A table that had records keeps at least one.
  */
 export function scalePlan(plan: Plan, factor: number): Plan {
 	const scaled = (count: number) => Math.max(1, Math.round(count * factor));
@@ -959,11 +913,6 @@ export function scalePlan(plan: Plan, factor: number): Plan {
 		tables: plan.tables.map((table) => ({
 			...table,
 			...(typeof table.records === 'number' && !table.driving_lookup && table.records > 0 ? { records: scaled(table.records) } : {}),
-			additional_records: table.additional_records.map((group) => ({ ...group, count: scaled(group.count) })),
-			relations: table.relations.map((relation) => ({
-				...relation,
-				keys: relation.keys.map((key) => (key.additional_records > 0 ? { ...key, additional_records: scaled(key.additional_records) } : key)),
-			})),
 		})),
 	};
 }

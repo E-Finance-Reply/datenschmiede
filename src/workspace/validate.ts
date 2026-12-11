@@ -170,10 +170,10 @@ function checkTable(entry: TableItem, ctx: TableContext): Finding[] {
 			const legacy = relationsOf(table).length - relationLines.length;
 			const block = relationLines[(issue.relationIndex ?? 0) - legacy];
 			if (block) {
-				// A problem of one entry sits on that entry, one of the number of
-				// records on that number, anything else on the relationship.
+				// A problem of one entry sits on that entry, one of the share
+				// on that share, anything else on the relationship.
 				line =
-					(issue.keyIndex !== undefined ? block.keyLines[issue.keyIndex] : issue.kind.startsWith('relation-records') ? block.recordsLine : null) ??
+					(issue.keyIndex !== undefined ? block.keyLines[issue.keyIndex] : issue.kind.startsWith('relation-share') ? block.shareLine : null) ??
 					block.relationLine;
 			} else {
 				const info = columnLines[table.columns.findIndex((column) => column.name.trim() === issue.columnName.trim())];

@@ -73,8 +73,8 @@ export interface ProjectWebviewStrings {
 	diagramEdgeConditionAnd: string;
 	/** … and "or". */
 	diagramEdgeConditionOr: string;
-	/** Tooltip line below it: `{0}` records that meet the conditions are added to table `{1}`. */
-	diagramEdgeAdditional: string;
+	/** Tooltip line below it: the records that are missing are created in table `{0}`. */
+	diagramEdgeCreatesMissing: string;
 	/** Tooltip line of a diagram edge whose foreign key is filled in afterwards. */
 	diagramEdgeDeferred: string;
 	/** Shown instead of a file name for the temporary file type, which writes no file. */
@@ -224,7 +224,7 @@ const en: ProjectWebviewStrings = {
 	diagramEdgeConditions: 'only where {0}',
 	diagramEdgeConditionAnd: 'and',
 	diagramEdgeConditionOr: 'or',
-	diagramEdgeAdditional: '+{0} such records in {1}',
+	diagramEdgeCreatesMissing: 'missing records are created in {0}',
 	diagramEdgeDeferred: 'filled in afterwards, once the referenced table exists',
 	outputFilesTemporaryText: 'no file — temporary table',
 	outputFilesEmptyText: 'No tables selected yet — pick tables in the Tables tab.',
@@ -353,7 +353,7 @@ const de: ProjectWebviewStrings = {
 	diagramEdgeConditions: 'nur wo {0}',
 	diagramEdgeConditionAnd: 'und',
 	diagramEdgeConditionOr: 'oder',
-	diagramEdgeAdditional: '+{0} solche Datensätze in {1}',
+	diagramEdgeCreatesMissing: 'fehlende Datensätze werden in {0} erzeugt',
 	diagramEdgeDeferred: 'wird nachträglich gefüllt, sobald die referenzierte Tabelle existiert',
 	outputFilesTemporaryText: 'keine Datei — temporäre Tabelle',
 	outputFilesEmptyText: 'Noch keine Tabellen ausgewählt — Auswahl im Tabellen-Tab.',

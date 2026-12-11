@@ -83,7 +83,7 @@ test('the relationships of a table reach the runner trimmed, every condition wit
 	const orders = ordersWith([
 		{
 			name: ' Named ',
-			records: '',
+			share: '',
 			keys: [
 				{
 					column: ' customer ',
@@ -96,7 +96,7 @@ test('the relationships of a table reach the runner trimmed, every condition wit
 			],
 		},
 		// One that restricts nothing is a relationship all the same; an entry without conditions says nothing.
-		{ name: '', records: '', keys: [{ column: 'customer', conditions: [] }] },
+		{ name: '', share: '', keys: [{ column: 'customer', conditions: [] }] },
 	]);
 	const plan = planWith(orders);
 	const [customers, planned] = plan.tables;
@@ -104,7 +104,7 @@ test('the relationships of a table reach the runner trimmed, every condition wit
 	assert.deepEqual(planned.relations, [
 		{
 			name: 'Named',
-			records: null,
+			share: null,
 			keys: [
 				{
 					column: 'customer',
@@ -114,11 +114,11 @@ test('the relationships of a table reach the runner trimmed, every condition wit
 						{ column: 'id', operator: '=', value: '', connector: 'and' },
 						{ column: 'name', operator: 'in', value: 'Ada, Grace', connector: 'or' },
 					],
-					additional_records: 0,
+					create_missing: false,
 				},
 			],
 		},
-		{ name: '', records: null, keys: [] },
+		{ name: '', share: null, keys: [] },
 	]);
 	// The column the count per customer follows is still the foreign key, conditions or not.
 	assert.equal(planned.driving_fk_column, 'customer');
@@ -126,130 +126,122 @@ test('the relationships of a table reach the runner trimmed, every condition wit
 	assert.equal('fk_conditions' in planned.columns[1], false);
 });
 
-test('a relationship can have a number of records of its own, read where a foreign key decides the records', () => {
-	const relations: Relation[] = [
-		{ name: 'few', records: ' 2 ', keys: [] },
-		{ name: 'range', records: '0..5', keys: [] },
-		{ name: 'project', records: '', keys: [] },
-	];
-	assert.deepEqual(planWith(ordersWith(relations)).tables[1].relations.map((relation) => relation.records), [{ min: 2, max: 2 }, { min: 0, max: 5 }, null]);
+/** The orders with a foreign key that decides nothing: they have a number of records of their own. */
+const WAITING = ORDERS.columns.map((item) => (item.fk ? { ...item, fkDeferred: true } : item));
+const FIXED_COUNTS = [COUNTS[0], { path: 'orders.td', records: '50' }];
 
-	// Without such a foreign key nothing reads it (the Problems view says so): the table has a count of its own.
-	const waiting = ORDERS.columns.map((item) => (item.fk ? { ...item, fkDeferred: true } : item));
-	const fixed = planWith(ordersWith(relations, waiting), [COUNTS[0], { path: 'orders.td', records: '50' }]);
-	assert.deepEqual(fixed.tables[1].relations.map((relation) => relation.records), [null, null, null]);
-	assert.equal(fixed.tables[1].records, 50);
+test('the shares of the relationships reach the runner as weights, read where no foreign key decides the records', () => {
+	const shared = (shares: string[], columns?: Column[], counts = FIXED_COUNTS) =>
+		planWith(ordersWith(shares.map((share) => ({ name: '', share, keys: [] })), columns), counts).tables[1].relations.map((relation) => relation.share);
+
+	assert.deepEqual(shared([' 70 ', '30'], WAITING), [70, 30]);
+	assert.deepEqual(shared(['0,5', '1.5', '0'], WAITING), [0.5, 1.5, 0]);
+	// Without any, the runner shares the records out evenly.
+	assert.deepEqual(shared(['', ''], WAITING), [null, null]);
+	// A single relationship has nothing to share the records with.
+	assert.deepEqual(shared(['70'], WAITING), [null]);
+	// Where a foreign key decides the records nothing reads them (the Problems view says so).
+	assert.deepEqual(shared(['70', 'viel'], ORDERS.columns, COUNTS), [null, null]);
+
+	// A leading lookup list decides the records as a number of their own does.
+	const led: Table = { ...ordersWith([{ name: '', share: '2', keys: [] }, { name: '', share: '1', keys: [] }]), drivingLookup: 'groups' };
+	const withList = { ...sources({ 'customers.td': CUSTOMERS, 'orders.td': led }), lookups: [{ name: 'groups', lookup: createEmptyLookup('groups') }] };
+	assert.deepEqual(planOf(buildPlan('/work', project(COUNTS), withList)).tables[1].relations.map((relation) => relation.share), [2, 1]);
 });
 
 test('a relationship the runner could not act on stops the plan with the words of the Problems view', () => {
-	const failing = (relations: Relation[], columns?: Column[]) =>
-		errorsOf(buildPlan('/work', project(COUNTS), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersWith(relations, columns) })));
+	const failing = (relations: Relation[], columns?: Column[], counts = COUNTS) =>
+		errorsOf(buildPlan('/work', project(counts), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersWith(relations, columns) })));
 	const named = [{ column: 'name', operator: '=', value: 'Ada' }];
+	const shares = (...typed: string[]) => failing(typed.map((share) => ({ name: '', share, keys: [] })), WAITING, FIXED_COUNTS);
 
-	assert.deepEqual(failing([{ name: 'a', records: 'viele', keys: [] }]), [
-		'Table "shop.orders": Relationship "a": invalid number of records "viele" — use e.g. "2" or "0..3", or leave it empty to use the number set in the project.',
+	assert.deepEqual(shares('viele', '30'), [
+		'Table "shop.orders": Relationship "1": the share "viele" is not a number — use a number from 0 on, e.g. "70", or leave the shares of all relationships empty to share the records out evenly.',
 	]);
-	assert.match(failing([{ name: '', records: '', keys: [{ column: 'note', conditions: named }] }])[0], /^Table "shop\.orders": Relationship "1": "note" is no foreign key column of this table/);
-	assert.match(failing([{ name: '', records: '', keys: [{ column: ' ', conditions: named }] }])[0], /an entry names no foreign key column/);
+	assert.deepEqual(shares('70', ''), ['Table "shop.orders": Relationship "2": the share is missing — once one relationship of the table has a share, all of them need one.']);
+	assert.deepEqual(shares('0', '0'), [
+		'Table "shop.orders": Relationship "1": the shares of all relationships are 0, so none of them would get a record — give at least one a share above 0.',
+	]);
+	assert.match(failing([{ name: '', share: '', keys: [{ column: 'note', conditions: named }] }])[0], /^Table "shop\.orders": Relationship "1": "note" is no foreign key column of this table/);
+	assert.match(failing([{ name: '', share: '', keys: [{ column: ' ', conditions: named }] }])[0], /an entry names no foreign key column/);
 	assert.match(
-		failing([{ name: '', records: '', keys: [{ column: 'customer', conditions: named }, { column: 'customer', conditions: named }] }])[0],
+		failing([{ name: '', share: '', keys: [{ column: 'customer', conditions: named }, { column: 'customer', conditions: named }] }])[0],
 		/foreign key column "customer" has more than one entry/,
 	);
-	// Two records of one customer would carry the same key value.
-	const unique = ORDERS.columns.map((item) => (item.fk ? { ...item, unique: true } : item));
-	assert.match(failing([{ name: '', records: '2', keys: [] }], unique)[0], /must be unique/);
-	assert.deepEqual(planWith(ordersWith([{ name: '', records: '0..1', keys: [] }], unique), [COUNTS[0], { path: 'orders.td', records: '1' }]).tables[1].relations[0].records, { min: 0, max: 1 });
 });
 
-/** Orders whose customer has to have a name, with `additional` more such customers asked for. */
-function ordersAdding(additional: string, conditions: FkCondition[] = [{ column: 'name', operator: '!=', value: '' }], columns?: Column[]): Table {
-	return ordersWith([{ name: '', records: '', keys: [{ column: 'customer', conditions, additionalRecords: additional }] }], columns);
+/** Orders whose customer has to have a name — and is created where none has, unless `createMissing` says otherwise. */
+function ordersMissing(createMissing = true, conditions: FkCondition[] = [{ column: 'name', operator: '!=', value: '' }], columns?: Column[]): Table {
+	return ordersWith([{ name: '', share: '', keys: [{ column: 'customer', conditions, createMissing }] }], columns);
 }
 
 const BOTH_COUNTS = COUNTS;
 
-test('the records a relationship adds are handed to the table its foreign key points at', () => {
+test('the table a foreign key points at is told which relationships have missing records created in it', () => {
 	const invoices: Table = {
 		...table('invoices', [column('payer', { fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } })]),
-		relations: [{ name: '', records: '', keys: [{ column: 'payer', conditions: [{ column: 'id', operator: '>', value: '5' }], additionalRecords: '7' }] }],
+		relations: [
+			{ name: 'any', share: '', keys: [] },
+			{ name: 'late', share: '', keys: [{ column: 'payer', conditions: [{ column: 'id', operator: '>', value: '5' }], createMissing: true }] },
+		],
 	};
 	const plan = planOf(
 		buildPlan(
 			'/work',
 			project([...BOTH_COUNTS, { path: 'invoices.td', records: '1' }]),
-			sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding(' 25 '), 'invoices.td': invoices }),
+			sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersMissing(), 'invoices.td': invoices }),
 		),
 	);
 	const [customers, orders, bills] = plan.tables;
-	assert.deepEqual(customers.additional_records, [
-		{ count: 25, conditions: [{ column: 'name', operator: '!=', value: '' }], table: 'shop.orders', column: 'customer' },
-		{ count: 7, conditions: [{ column: 'id', operator: '>', value: '5' }], table: 'shop.invoices', column: 'payer' },
+	// Who asks, and with which of its relationships: the conditions are read from there.
+	assert.deepEqual(customers.missing_records, [
+		{ table: 'shop.orders', column: 'customer', relation: 0 },
+		{ table: 'shop.invoices', column: 'payer', relation: 1 },
 	]);
-	assert.deepEqual([orders.additional_records, bills.additional_records], [[], []]);
-	assert.deepEqual(orders.relations[0].keys.map((key) => key.additional_records), [25]);
-	assert.equal(planTableSummary(customers), 'shop.customers: 100 records, plus 25 for shop.orders.customer, plus 7 for shop.invoices.payer');
-	// A fixed number, like the table's own: it scales with it.
+	assert.deepEqual([orders.missing_records, bills.missing_records], [[], []]);
+	assert.deepEqual(orders.relations[0].keys.map((key) => key.create_missing), [true]);
+	assert.equal(planTableSummary(customers), 'shop.customers: 100 records, plus the records shop.orders.customer is missing, plus the records shop.invoices.payer is missing');
+	// How many are missing only the run can tell: there is nothing to scale.
 	const tenth = scalePlan(plan, 0.1);
-	assert.deepEqual(tenth.tables[0].additional_records.map((group) => group.count), [3, 1]);
-	assert.deepEqual(tenth.tables[1].relations[0].keys.map((key) => key.additional_records), [3]);
 	assert.equal(tenth.tables[0].records, 10);
-	// The plan it was scaled from is left as it was.
-	assert.deepEqual(plan.tables[0].additional_records.map((group) => group.count), [25, 7]);
-	assert.deepEqual(plan.tables[1].relations[0].keys.map((key) => key.additional_records), [25]);
+	assert.deepEqual(tenth.tables[0].missing_records, customers.missing_records);
 });
 
-test('additional records for conditions joined by "or" are shared out among the alternatives', () => {
-	const conditions: FkCondition[] = [
-		{ column: 'name', operator: '=', value: 'Ada' },
-		{ column: 'id', operator: '>', value: '5' },
-		{ column: 'name', operator: '=', value: 'Grace', connector: 'or' },
-		{ column: 'id', operator: '=', value: '1', connector: 'or' },
-	];
-	const groups = (additional: string) => planWith(ordersAdding(additional, conditions)).tables[0].additional_records;
-	// Each group meets ONE alternative, and all of its conditions; the first ones take what is left over.
-	assert.deepEqual(groups('8'), [
-		{ count: 3, conditions: [{ column: 'name', operator: '=', value: 'Ada' }, { column: 'id', operator: '>', value: '5' }], table: 'shop.orders', column: 'customer' },
-		{ count: 3, conditions: [{ column: 'name', operator: '=', value: 'Grace' }], table: 'shop.orders', column: 'customer' },
-		{ count: 2, conditions: [{ column: 'id', operator: '=', value: '1' }], table: 'shop.orders', column: 'customer' },
-	]);
-	// Fewer records than alternatives: the last ones go without.
-	assert.deepEqual(groups('2').map((group) => [group.count, group.conditions[0].value]), [[1, 'Ada'], [1, 'Grace']]);
+test('an entry that does not ask for missing records, or has no conditions, asks for nothing', () => {
+	const plain = planWith(ordersMissing(false));
+	assert.deepEqual(plain.tables[0].missing_records, []);
+	assert.deepEqual(plain.tables[1].relations[0].keys.map((key) => key.create_missing), [false]);
+	assert.equal(planTableSummary(plain.tables[0]), 'shop.customers: 100 records');
+
+	const none = planWith(ordersMissing(true, []));
+	assert.deepEqual(none.tables[0].missing_records, []);
+	assert.deepEqual(none.tables[1].relations, [{ name: '', share: null, keys: [] }]);
 });
 
-test('every relationship asks for its own additional records', () => {
-	const orders = ordersWith([
-		{ name: 'a', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }], additionalRecords: '4' }] },
-		{ name: 'b', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Grace' }], additionalRecords: '6' }] },
-		{ name: 'c', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Edsger' }] }] },
-	]);
-	assert.deepEqual(planWith(orders).tables[0].additional_records.map((group) => [group.count, group.conditions[0].value]), [[4, 'Ada'], [6, 'Grace']]);
+test('a table that is not part of the run is asked for nothing', () => {
+	const elsewhere = ORDERS.columns.map((item) => (item.fk ? { ...item, fkTable: 'shop.customers', fkDeferred: true } : item));
+	const orders = ordersMissing(true, undefined, elsewhere);
+	const plan = planOf(buildPlan('/work', project([{ path: 'customers.td', records: '5' }, { path: 'orders.td', records: '5' }]), sources({ 'customers.td': CUSTOMERS, 'orders.td': orders })));
+	// A foreign key that is filled in afterwards asks like any other.
+	assert.deepEqual(plan.tables[0].missing_records, [{ table: 'shop.orders', column: 'customer', relation: 0 }]);
 });
 
-test('a number of additional records without conditions asks for nothing', () => {
-	const none = planWith(ordersAdding('25', []));
-	assert.deepEqual(none.tables[0].additional_records, []);
-	assert.deepEqual(none.tables[1].relations, [{ name: '', records: null, keys: [] }]);
-});
-
-test('additional records that cannot be created stop the plan with the words of the Problems view', () => {
-	const errors = errorsOf(buildPlan('/work', project(BOTH_COUNTS), sources({ 'customers.td': CUSTOMERS, 'orders.td': ordersAdding('viele') })));
-	assert.equal(errors.length, 1);
-	assert.match(errors[0], /^Table "shop\.orders": Relationship "1", foreign key column "customer": "viele" is not a number of additional records/);
-
-	// A hierarchy cannot ask for any: its records are the ones that point.
+test('missing records that cannot be created stop the plan with the words of the Problems view', () => {
+	// A hierarchy cannot have any created: its records are the ones that point.
 	const tree: Table = {
 		...table('orders', [column('id', { pk: true, type: 'integer' }), column('parent', { fk: true, fkTable: 'shop.orders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } })]),
-		relations: [{ name: '', records: '', keys: [{ column: 'parent', conditions: [{ column: 'id', operator: '>', value: '1' }], additionalRecords: '3' }] }],
+		relations: [{ name: '', share: '', keys: [{ column: 'parent', conditions: [{ column: 'id', operator: '>', value: '1' }], createMissing: true }] }],
 	};
 	const self = errorsOf(buildPlan('/work', project([{ path: 'orders.td', records: '10' }]), sources({ 'orders.td': tree })));
-	assert.match(self[0], /a reference to the table itself cannot create additional records/);
+	assert.equal(self.length, 1);
+	assert.match(self[0], /^Table "shop\.orders": Relationship "1", foreign key column "parent": a reference to the table itself cannot create missing records/);
 
 	// A table led by a lookup list has one record per list row, and no more.
 	const led: Table = { ...CUSTOMERS, drivingLookup: 'groups' };
-	const withList = { ...sources({ 'customers.td': led, 'orders.td': ordersAdding('5') }), lookups: [{ name: 'groups', lookup: { ...createEmptyLookup('groups'), columns: ['id'], rows: [] } }] };
+	const withList = { ...sources({ 'customers.td': led, 'orders.td': ordersMissing() }), lookups: [{ name: 'groups', lookup: { ...createEmptyLookup('groups'), columns: ['id'], rows: [] } }] };
 	const refused = errorsOf(buildPlan('/work', project(BOTH_COUNTS), withList));
 	assert.deepEqual(refused, [
-		'Column "shop.orders.customer": table "shop.customers" gets exactly one record per row of lookup list "groups", so no additional records can be created in it.',
+		'Column "shop.orders.customer": table "shop.customers" gets exactly one record per row of lookup list "groups", so no missing records can be created in it.',
 	]);
 });
 
@@ -307,20 +299,11 @@ test('the run log names a count per referenced record as the project writes it',
 	assert.equal(recordRangeText({ min: 0, max: 2 }), '0..2');
 });
 
-test('the run log names the counts relationships set themselves, one per relationship', () => {
-	const summary = (relations: Relation[]) => {
-		const orders: Table = { ...ORDERS, relations };
-		const plan = planOf(buildPlan('/work', project([{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '1..3' }]), sources({ 'customers.td': CUSTOMERS, 'orders.td': orders })));
-		return planTableSummary(plan.tables[1]);
-	};
+test('the run log names the count of the project also for a table with relationships', () => {
 	const key = (value: string) => [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value }] }];
-	// None of its own: what the project says, as without relationships.
-	assert.equal(summary([{ name: 'ada', records: '', keys: key('Ada') }, { name: 'grace', records: '', keys: key('Grace') }]), 'shop.orders: 1..3 per shop.customers');
-	// Its own, or the project's where it has none; without a name it goes by its position.
-	assert.equal(summary([{ name: 'ada', records: '2', keys: key('Ada') }, { name: '', records: '', keys: key('Grace') }]), 'shop.orders: 2 (ada), 1..3 (2) per shop.customers');
-	// A single one needs no name to be told apart.
-	assert.equal(summary([{ name: '', records: '0..5', keys: key('Ada') }]), 'shop.orders: 0..5 per shop.customers');
-	assert.equal(summary([{ name: 'ada', records: '0..5', keys: key('Ada') }]), 'shop.orders: 0..5 (ada) per shop.customers');
+	const orders: Table = { ...ORDERS, relations: [{ name: 'ada', share: '', keys: key('Ada') }, { name: 'grace', share: '', keys: key('Grace') }] };
+	const plan = planOf(buildPlan('/work', project([{ path: 'customers.td', records: '100' }, { path: 'orders.td', records: '1..3' }]), sources({ 'customers.td': CUSTOMERS, 'orders.td': orders })));
+	assert.equal(planTableSummary(plan.tables[1]), 'shop.orders: 1..3 per shop.customers');
 });
 
 test('scaling multiplies fixed counts only, and leaves a table at least one record', () => {

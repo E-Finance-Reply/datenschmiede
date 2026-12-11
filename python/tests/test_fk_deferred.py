@@ -92,15 +92,23 @@ def test_its_conditions_are_met(tmp_path, run_plan, store_kind):
     assert {row["main_account"] for row in rows_of(events, "bank.customers")} <= giro
 
 
-def test_it_can_ask_for_additional_records_in_the_table_it_waits_for(tmp_path, run_plan, memory_store):
+def test_it_can_have_the_records_it_is_missing_created_in_the_table_it_waits_for(tmp_path, run_plan, memory_store):
     conditions = [{"column": "kind", "operator": "=", "value": "tagesgeld"}]
-    held = accounts()
-    held["additional_records"] = [{"count": 4, "conditions": conditions, "table": "bank.customers", "column": "main_account"}]
-    events = run(tmp_path, run_plan, [customers(fk_conditions=conditions), held])
+    events = run(tmp_path, run_plan, [customers(fk_conditions=conditions, fk_create_missing=True), accounts()])
+
+    # No account is of that kind on its own: one is created, and every customer points at it.
+    special = [row["id"] for row in rows_of(events, "bank.accounts") if row["kind"] == "tagesgeld"]
+    assert len(special) == 1
+    assert {row["main_account"] for row in rows_of(events, "bank.customers")} == set(special)
+
+
+def test_a_unique_one_gets_a_record_for_each_of_its_records_which_exist_by_then(tmp_path, run_plan, store_kind):
+    conditions = [{"column": "kind", "operator": "=", "value": "tagesgeld"}]
+    events = run(tmp_path, run_plan, [customers(fk_conditions=conditions, fk_create_missing=True, unique=True), accounts()])
 
     special = [row["id"] for row in rows_of(events, "bank.accounts") if row["kind"] == "tagesgeld"]
-    assert len(special) == 4
-    assert {row["main_account"] for row in rows_of(events, "bank.customers")} == set(special)
+    assert len(special) == 30
+    assert sorted(row["main_account"] for row in rows_of(events, "bank.customers")) == sorted(special)
 
 
 def test_it_can_be_unique(tmp_path, run_plan, store_kind):

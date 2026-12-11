@@ -131,21 +131,22 @@ function formatRelationIssueMessage(issue: Issue): string {
 	const column = issue.columnName.trim();
 	const detail = issue.detail ?? '';
 	switch (issue.kind) {
-		case 'relation-records-invalid':
+		case 'relation-share-invalid':
 			return l10n.t(
-				'Relationship "{0}": invalid number of records "{1}" — use e.g. "2" or "0..3", or leave it empty to use the number set in the project.',
+				'Relationship "{0}": the share "{1}" is not a number — use a number from 0 on, e.g. "70", or leave the shares of all relationships empty to share the records out evenly.',
 				relation,
 				detail,
 			);
-		case 'relation-records-unique':
+		case 'relation-share-missing':
+			return l10n.t('Relationship "{0}": the share is missing — once one relationship of the table has a share, all of them need one.', relation);
+		case 'relation-share-zero':
 			return l10n.t(
-				'Relationship "{0}": the foreign key that decides the records must be unique, so every referenced record can have one record here at most — use "1" or "0..1" instead of "{1}".',
+				'Relationship "{0}": the shares of all relationships are 0, so none of them would get a record — give at least one a share above 0.',
 				relation,
-				detail,
 			);
-		case 'relation-records-unused':
+		case 'relation-share-unused':
 			return l10n.t(
-				'Relationship "{0}": the number of records "{1}" has no effect — no foreign key decides the number of records of this table.',
+				'Relationship "{0}": the share "{1}" has no effect — a foreign key decides the number of records of this table, and every relationship gets records for the records that foreign key can point at in it.',
 				relation,
 				detail,
 			);
@@ -181,22 +182,15 @@ function formatRelationIssueMessage(issue: Issue): string {
 			return l10n.t('Relationship "{0}", foreign key column "{1}": a condition is joined by "{2}" — use "and" or "or".', relation, column, detail);
 		case 'fk-condition-value-missing':
 			return l10n.t('Relationship "{0}", foreign key column "{1}": the condition on column "{2}" has no value to compare with.', relation, column, detail);
-		case 'fk-additional-invalid':
+		case 'fk-create-missing-self':
 			return l10n.t(
-				'Relationship "{0}", foreign key column "{1}": "{2}" is not a number of additional records — use a whole number from 1 on, or leave the field empty.',
-				relation,
-				column,
-				detail,
-			);
-		case 'fk-additional-self':
-			return l10n.t(
-				'Relationship "{0}", foreign key column "{1}": a reference to the table itself cannot create additional records — remove their number.',
+				'Relationship "{0}", foreign key column "{1}": a reference to the table itself cannot create missing records — untick "Create missing records".',
 				relation,
 				column,
 			);
-		case 'fk-additional-lookup-led':
+		case 'fk-create-missing-lookup-led':
 			return l10n.t(
-				'Relationship "{0}", foreign key column "{1}": the referenced table gets exactly one record per row of lookup list "{2}", so no additional records can be created in it — remove their number.',
+				'Relationship "{0}", foreign key column "{1}": the referenced table gets exactly one record per row of lookup list "{2}", so no missing records can be created in it — untick "Create missing records".',
 				relation,
 				column,
 				detail,

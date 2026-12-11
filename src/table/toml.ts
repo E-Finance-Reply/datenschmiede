@@ -38,10 +38,11 @@ import {
 	fkConditionConnector,
 	fkDeferredOf,
 	parseNullPercent,
-	relationAdditionalRecordsOf,
+	parseRelationShare,
+	relationCreatesMissing,
 	relationsOf,
 } from './model';
-import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
+import { parseToml, subTable, toStr, tomlString } from '../tomlUtil';
 import { encodeGeneratorConfigLines, parseGeneratorConfig } from '../generator/configToml';
 
 /** Parses the TOML text of a .td file into our table model. */
@@ -79,6 +80,12 @@ function isTomlTable(entry: unknown): boolean {
  * Reads the `[[relations]]` blocks: the relationships of the table, each with
  * its `[[relations.keys]]` — what it says about one foreign key column. An
  * entry that is no table is dropped.
+ *
+ * Two things earlier files could say are no longer read, and are gone the
+ * next time the table is saved: a relationship's own number of records per
+ * referenced record (`records` — the project alone says how many records a
+ * table gets), and a fixed number of `additional_records` for the referenced
+ * table (see RelationKey.createMissing for what there is instead).
  */
 function toRelations(raw: unknown): Relation[] {
 	if (!Array.isArray(raw)) {
@@ -89,14 +96,13 @@ function toRelations(raw: unknown): Relation[] {
 		const keys = Array.isArray(relation.keys) ? relation.keys : [];
 		return {
 			name: toStr(relation.name),
-			records: toNumberText(relation.records),
+			share: toNumberText(relation.share),
 			keys: keys.filter(isTomlTable).map((rawKey): RelationKey => {
 				const key = subTable(rawKey);
-				const additional = toNumberText(key.additional_records);
 				return {
 					column: toStr(key.column),
 					conditions: toFkConditions(key.conditions),
-					...(additional !== '' ? { additionalRecords: additional } : {}),
+					...(key.create_missing === true ? { createMissing: true } : {}),
 				};
 			}),
 		};
@@ -105,10 +111,11 @@ function toRelations(raw: unknown): Relation[] {
 
 /**
  * What a file from before the relationships tab says: there the conditions
- * stood with the foreign key column itself (`fk_conditions`, and with them
- * `fk_additional_records`), each column for itself and all of them at once —
- * which is exactly ONE relationship with an entry per such column. It is read
- * as that, and written as `[[relations]]` the next time the table is saved.
+ * stood with the foreign key column itself (`fk_conditions`), each column for
+ * itself and all of them at once — which is exactly ONE relationship with an
+ * entry per such column. It is read as that, and written as `[[relations]]`
+ * the next time the table is saved. The fixed number of records that came
+ * with them (`fk_additional_records`) is not read any more (see toRelations).
  * What an unticked foreign key had left never counted, and still does not.
  */
 function toLegacyRelation(rawColumns: unknown[]): Relation[] {
@@ -119,10 +126,9 @@ function toLegacyRelation(rawColumns: unknown[]): Relation[] {
 		if (conditions.length === 0) {
 			continue;
 		}
-		const additional = toNumberText(c.fk_additional_records);
-		keys.push({ column: toStr(c.name), conditions, ...(additional !== '' ? { additionalRecords: additional } : {}) });
+		keys.push({ column: toStr(c.name), conditions });
 	}
-	return keys.length > 0 ? [{ name: '', records: '', keys }] : [];
+	return keys.length > 0 ? [{ name: '', share: '', keys }] : [];
 }
 
 /** Reads one `[[columns]]` block; unknown or missing values fall back to defaults. */
@@ -539,11 +545,12 @@ function serializeRelations(relations: Relation[]): string[] {
 		lines.push('');
 		lines.push('[[relations]]');
 		lines.push(`name = ${tomlString(relation.name ?? '')}`);
-		const records = (relation.records ?? '').trim();
-		if (records !== '') {
-			// Only written when set — a bare number where it is one, otherwise as
-			// typed (`0..3`, or what the Problems view has to report).
-			lines.push(`records = ${tomlInteger(records) ?? tomlString(records)}`);
+		const share = (relation.share ?? '').trim();
+		if (share !== '') {
+			// Only written when set — a bare number where it is one, otherwise
+			// as typed, so that the Problems view can still say what is wrong.
+			const weight = parseRelationShare(share);
+			lines.push(`share = ${weight !== null ? String(weight) : tomlString(share)}`);
 		}
 		for (const key of relation.keys ?? []) {
 			const conditions = Array.isArray(key.conditions) ? key.conditions : [];
@@ -568,12 +575,9 @@ function serializeRelations(relations: Relation[]): string[] {
 				);
 			});
 			lines.push(']');
-			// How many records that meet them a run adds to the referenced
-			// table — a bare number where it is one, otherwise as typed, so
-			// that the Problems view can still say what is wrong with it.
-			const additional = relationAdditionalRecordsOf(key);
-			if (additional !== '') {
-				lines.push(`additional_records = ${tomlInteger(additional) ?? tomlString(additional)}`);
+			// A run creates the records that are missing in the referenced table.
+			if (relationCreatesMissing(key)) {
+				lines.push('create_missing = true');
 			}
 		}
 	}
@@ -923,8 +927,8 @@ export function findColumnLineInfo(text: string): ColumnLineInfo[] {
 export interface RelationLineInfo {
 	/** 0-based line of the `[[relations]]` marker itself. */
 	relationLine: number;
-	/** 0-based line of its `records` entry, if present. */
-	recordsLine: number | null;
+	/** 0-based line of its `share` entry, if present. */
+	shareLine: number | null;
 	/** 0-based line of every `[[relations.keys]]` marker below it, in document order (as in `Relation.keys` as read). */
 	keyLines: number[];
 }
@@ -943,7 +947,7 @@ export function findRelationLineInfo(text: string): RelationLineInfo[] {
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		if (/^\s*\[\[relations\]\]\s*(#.*)?$/.test(line)) {
-			current = { relationLine: i, recordsLine: null, keyLines: [] };
+			current = { relationLine: i, shareLine: null, keyLines: [] };
 			result.push(current);
 			own = true;
 		} else if (/^\s*\[\[relations\.keys\]\]\s*(#.*)?$/.test(line)) {
@@ -952,8 +956,8 @@ export function findRelationLineInfo(text: string): RelationLineInfo[] {
 		} else if (TABLE_HEADER.test(line)) {
 			current = null;
 			own = false;
-		} else if (current && own && current.recordsLine === null && /^\s*records\s*=/.test(line)) {
-			current.recordsLine = i;
+		} else if (current && own && current.shareLine === null && /^\s*share\s*=/.test(line)) {
+			current.shareLine = i;
 		}
 	}
 	return result;

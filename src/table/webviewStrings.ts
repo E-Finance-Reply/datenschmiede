@@ -155,6 +155,8 @@ export interface WebviewStrings {
 	fkPickerRelationsLink: string;
 	/** In the generator cell of a foreign key several relationships restrict: `{0}` = how many of them. */
 	fkGeneratorRelations: string;
+	/** Added to the conditions in the generator cell of a foreign key whose relationship has missing records created. */
+	fkGeneratorCreatesMissing: string;
 
 	/** The tab of the relationships of a table (see Relation in table/model.ts). */
 	tabRelations: string;
@@ -170,14 +172,21 @@ export interface WebviewStrings {
 	relationTitle: string;
 	relationNameLabel: string;
 	relationNamePlaceholder: string;
-	relationRecordsLabel: string;
-	relationRecordsPlaceholder: string;
-	/** `{0}` = the foreign key column that decides the records, `{1}` = the table it points at. */
-	relationRecordsHint: string;
-	relationRecordsInvalidError: string;
-	/** `{0}` = the number as typed. */
-	relationRecordsUniqueError: string;
-	relationRecordsUnusedError: string;
+	/** The share of the table's records a relationship gets, as a weight next to those of the others. */
+	relationShareLabel: string;
+	relationSharePlaceholder: string;
+	/** Next to the field, what the share comes to: `{0}` = the per cent. */
+	relationSharePercent: string;
+	/** Below the tab's hints while the table has several relationships and no foreign key decides its records. */
+	relationShareHint: string;
+	/** …and where one does: `{0}` = that foreign key column, `{1}` = the table it points at. */
+	relationShareDrivingHint: string;
+	relationShareInvalidError: string;
+	relationShareMissingError: string;
+	relationShareZeroError: string;
+	relationShareUnusedError: string;
+	/** A share left over in the only relationship of the table (the editor says so; nothing reads it). */
+	relationShareSingleError: string;
 	/** Mark of the foreign key that decides the records of the table, and what it says on hover. */
 	relationKeyDrivingBadge: string;
 	relationKeyDrivingTitle: string;
@@ -215,15 +224,13 @@ export interface WebviewStrings {
 	fkConditionOperatorError: string;
 	/** `{0}` = the column the condition names. */
 	fkConditionValueRequiredError: string;
-	/** Label of the number of records a run creates in the referenced table on top, all meeting the conditions. */
-	fkAdditionalLabel: string;
+	/** Box below the conditions: a run creates the records the relationship is missing in the referenced table. */
+	fkCreateMissingLabel: string;
 	/** `{0}` = the referenced table. */
-	fkAdditionalHint: string;
-	fkAdditionalPlaceholder: string;
-	fkAdditionalInvalidError: string;
-	fkAdditionalSelfError: string;
+	fkCreateMissingHint: string;
+	fkCreateMissingSelfError: string;
 	/** `{0}` = the referenced table, `{1}` = the lookup list that leads it. */
-	fkAdditionalLookupLedError: string;
+	fkCreateMissingLookupLedError: string;
 
 	generatorColumnHeader: string;
 	generatorEmptyOption: string;
@@ -585,10 +592,11 @@ const en: WebviewStrings = {
 	fkPickerRelationsHint: 'Which records of the referenced table this foreign key can point at is set for all foreign keys of the table together, on the "Relationships" tab.',
 	fkPickerRelationsLink: 'Open relationships',
 	fkGeneratorRelations: '{0} relationships',
+	fkGeneratorCreatesMissing: 'creates missing records',
 
 	tabRelations: 'Relationships',
 	relationsHint:
-		'A relationship says for all foreign keys of the table at once which records each of them can point at — "customers from Germany get products sold in Germany". Every record of the table belongs to exactly one relationship. Where a foreign key decides the number of records, every relationship creates records of its own for the records that foreign key can point at in it; otherwise the records are shared out among the relationships evenly. Without a relationship every foreign key can point at any record.',
+		'A relationship says for all foreign keys of the table at once which records each of them can point at — "customers from Germany get products sold in Germany". Every record of the table belongs to exactly one relationship. Where a foreign key decides the number of records, every relationship creates records of its own for the records that foreign key can point at in it; otherwise the records are shared out among the relationships — by their shares, or evenly without any. Without a relationship every foreign key can point at any record.',
 	relationsValueHint:
 		'Conditions are joined by "and" and "or" — "and" binds tighter: a and b or c reads (a and b) or c. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
 	relationsEmptyText: 'No relationships yet: every foreign key can point at any record of the table it references.',
@@ -598,13 +606,18 @@ const en: WebviewStrings = {
 	relationTitle: 'Relationship {0}',
 	relationNameLabel: 'Name',
 	relationNamePlaceholder: 'optional, e.g. Germany',
-	relationRecordsLabel: 'Records',
-	relationRecordsPlaceholder: 'as in the project',
-	relationRecordsHint:
-		'Records: how many records a relationship creates for every record of {1} that "{0}" can point at in it, e.g. "2" or "0..3". Left empty, the number the project sets for the table applies.',
-	relationRecordsInvalidError: 'Use e.g. "2" or "0..3", or leave the field empty.',
-	relationRecordsUniqueError: 'The foreign key that decides the records must be unique — use "1" or "0..1" instead of "{0}".',
-	relationRecordsUnusedError: 'No foreign key decides the number of records of this table — this number has no effect.',
+	relationShareLabel: 'Share',
+	relationSharePlaceholder: 'even',
+	relationSharePercent: '= {0}%',
+	relationShareHint:
+		'Share: which part of the table\'s records belongs to a relationship. The numbers are weights — "70" and "30" give 70% and 30%, and so do "7" and "3": what counts is one next to the other. Left empty everywhere, the records are shared out evenly. How many records the table gets is set in the project.',
+	relationShareDrivingHint:
+		'"{0}" decides the number of records: every relationship creates records for each record of {1} that "{0}" can point at in it — as many as the project sets for the table. How the records are split among the relationships follows from the data.',
+	relationShareInvalidError: 'Use a number from 0 on, e.g. "70" — or leave the shares of all relationships empty.',
+	relationShareMissingError: 'The share is missing — once one relationship has a share, all of them need one.',
+	relationShareZeroError: 'All shares are 0, so no relationship would get a record — give at least one a share above 0.',
+	relationShareUnusedError: 'A foreign key decides the number of records of this table — this share has no effect.',
+	relationShareSingleError: 'With a single relationship there is nothing to share the records with — this share has no effect.',
 	relationKeyDrivingBadge: 'decides the records',
 	relationKeyDrivingTitle: 'The first foreign key that points at another table: together with the number of records it decides how many records the table gets.',
 	relationKeyUnrestricted: 'No conditions: any record of {0}.',
@@ -630,13 +643,11 @@ const en: WebviewStrings = {
 	fkConditionSelfColumnError: 'A condition cannot look at the foreign key column itself.',
 	fkConditionOperatorError: 'Unknown comparison "{0}" — use =, !=, <, <=, >, >= or in.',
 	fkConditionValueRequiredError: 'The condition on column "{0}" has no value to compare with.',
-	fkAdditionalLabel: 'Additional records',
-	fkAdditionalHint:
-		'A run creates this many records in {0} that meet the conditions — in addition to the ones the table gets anyway, so there always is something to reference. Leave empty for none.',
-	fkAdditionalPlaceholder: 'none',
-	fkAdditionalInvalidError: 'Use a whole number from 1 on, or leave the field empty.',
-	fkAdditionalSelfError: 'A reference to the table itself cannot create additional records.',
-	fkAdditionalLookupLedError: '{0} gets exactly one record per row of lookup list "{1}" — no additional records can be created in it.',
+	fkCreateMissingLabel: 'Create missing records',
+	fkCreateMissingHint:
+		'If no record of {0} meets the conditions, a run creates one that does — and for a unique foreign key one for each of its records, as far as the number of records of this table is known before the run.',
+	fkCreateMissingSelfError: 'A reference to the table itself cannot create missing records — untick the box.',
+	fkCreateMissingLookupLedError: '{0} gets exactly one record per row of lookup list "{1}" — no missing records can be created in it. Untick the box.',
 
 	generatorColumnHeader: 'Column generator',
 	generatorEmptyOption: '— none —',
@@ -981,10 +992,11 @@ const de: WebviewStrings = {
 	fkPickerRelationsHint: 'Auf welche Datensätze der referenzierten Tabelle dieser Fremdschlüssel zeigen darf, wird für alle Fremdschlüssel der Tabelle gemeinsam im Tab „Beziehungen“ festgelegt.',
 	fkPickerRelationsLink: 'Beziehungen öffnen',
 	fkGeneratorRelations: '{0} Beziehungen',
+	fkGeneratorCreatesMissing: 'erzeugt fehlende Datensätze',
 
 	tabRelations: 'Beziehungen',
 	relationsHint:
-		'Eine Beziehung legt für alle Fremdschlüssel der Tabelle zugleich fest, auf welche Datensätze jeder von ihnen zeigen darf — „Kunden aus Deutschland bekommen Produkte, die in Deutschland verkauft werden“. Jeder Datensatz der Tabelle gehört zu genau einer Beziehung. Bestimmt ein Fremdschlüssel die Datensatzanzahl, erzeugt jede Beziehung eigene Datensätze für die Datensätze, auf die dieser Fremdschlüssel in ihr zeigen darf; sonst werden die Datensätze gleichmäßig auf die Beziehungen verteilt. Ohne Beziehung darf jeder Fremdschlüssel auf jeden Datensatz zeigen.',
+		'Eine Beziehung legt für alle Fremdschlüssel der Tabelle zugleich fest, auf welche Datensätze jeder von ihnen zeigen darf — „Kunden aus Deutschland bekommen Produkte, die in Deutschland verkauft werden“. Jeder Datensatz der Tabelle gehört zu genau einer Beziehung. Bestimmt ein Fremdschlüssel die Datensatzanzahl, erzeugt jede Beziehung eigene Datensätze für die Datensätze, auf die dieser Fremdschlüssel in ihr zeigen darf; sonst werden die Datensätze auf die Beziehungen verteilt — nach ihren Anteilen oder, ohne Angabe, gleichmäßig. Ohne Beziehung darf jeder Fremdschlüssel auf jeden Datensatz zeigen.',
 	relationsValueHint:
 		'Bedingungen werden mit „und“ und „oder“ verknüpft — „und“ bindet stärker: a und b oder c heißt (a und b) oder c. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
 	relationsEmptyText: 'Noch keine Beziehungen: jeder Fremdschlüssel darf auf jeden Datensatz der Tabelle zeigen, die er referenziert.',
@@ -994,13 +1006,18 @@ const de: WebviewStrings = {
 	relationTitle: 'Beziehung {0}',
 	relationNameLabel: 'Name',
 	relationNamePlaceholder: 'optional, z. B. Deutschland',
-	relationRecordsLabel: 'Anzahl',
-	relationRecordsPlaceholder: 'wie im Projekt',
-	relationRecordsHint:
-		'Anzahl: wie viele Datensätze eine Beziehung für jeden Datensatz von {1} erzeugt, auf den „{0}“ in ihr zeigen darf, z. B. „2“ oder „0..3“. Leer gilt die Anzahl, die das Projekt für die Tabelle festlegt.',
-	relationRecordsInvalidError: 'Z. B. „2“ oder „0..3“ angeben oder das Feld leer lassen.',
-	relationRecordsUniqueError: 'Der Fremdschlüssel, der die Datensätze bestimmt, muss eindeutig sein — „1“ oder „0..1“ statt „{0}“ verwenden.',
-	relationRecordsUnusedError: 'Kein Fremdschlüssel bestimmt die Datensatzanzahl dieser Tabelle — diese Anzahl hat keine Wirkung.',
+	relationShareLabel: 'Anteil',
+	relationSharePlaceholder: 'gleich',
+	relationSharePercent: '= {0} %',
+	relationShareHint:
+		'Anteil: welcher Teil der Datensätze der Tabelle zu einer Beziehung gehört. Die Zahlen sind Gewichte — „70“ und „30“ ergeben 70 % und 30 %, „7“ und „3“ ebenso: es zählt das Verhältnis. Überall leer werden die Datensätze gleichmäßig verteilt. Wie viele Datensätze die Tabelle bekommt, legt das Projekt fest.',
+	relationShareDrivingHint:
+		'„{0}“ bestimmt die Datensatzanzahl: jede Beziehung erzeugt Datensätze für jeden Datensatz von {1}, auf den „{0}“ in ihr zeigen darf — so viele, wie das Projekt für die Tabelle festlegt. Wie sich die Datensätze auf die Beziehungen verteilen, ergibt sich aus den Daten.',
+	relationShareInvalidError: 'Eine Zahl ab 0 angeben, z. B. „70“ — oder die Anteile aller Beziehungen leer lassen.',
+	relationShareMissingError: 'Der Anteil fehlt — sobald eine Beziehung einen Anteil hat, brauchen ihn alle.',
+	relationShareZeroError: 'Alle Anteile sind 0, damit bekäme keine Beziehung einen Datensatz — mindestens einer muss über 0 liegen.',
+	relationShareUnusedError: 'Ein Fremdschlüssel bestimmt die Datensatzanzahl dieser Tabelle — dieser Anteil hat keine Wirkung.',
+	relationShareSingleError: 'Bei nur einer Beziehung gibt es nichts aufzuteilen — dieser Anteil hat keine Wirkung.',
 	relationKeyDrivingBadge: 'bestimmt die Datensätze',
 	relationKeyDrivingTitle: 'Der erste Fremdschlüssel, der auf eine andere Tabelle zeigt: zusammen mit der Anzahl bestimmt er, wie viele Datensätze die Tabelle bekommt.',
 	relationKeyUnrestricted: 'Keine Bedingungen: jeder Datensatz von {0}.',
@@ -1026,13 +1043,12 @@ const de: WebviewStrings = {
 	fkConditionSelfColumnError: 'Eine Bedingung kann nicht die Fremdschlüssel-Spalte selbst prüfen.',
 	fkConditionOperatorError: 'Unbekannter Vergleich „{0}“ — möglich sind =, !=, <, <=, >, >= und in.',
 	fkConditionValueRequiredError: 'Der Bedingung auf die Spalte „{0}“ fehlt der Wert zum Vergleichen.',
-	fkAdditionalLabel: 'Zusätzliche Datensätze',
-	fkAdditionalHint:
-		'So viele Datensätze, die die Bedingungen erfüllen, erzeugt ein Lauf zusätzlich in {0} — zu denen, die die Tabelle ohnehin bekommt; so gibt es immer etwas zu referenzieren. Leer: keine.',
-	fkAdditionalPlaceholder: 'keine',
-	fkAdditionalInvalidError: 'Eine ganze Zahl ab 1 angeben oder das Feld leer lassen.',
-	fkAdditionalSelfError: 'Ein Verweis auf die eigene Tabelle kann keine zusätzlichen Datensätze erzeugen.',
-	fkAdditionalLookupLedError: '{0} bekommt genau einen Datensatz je Zeile der Nachschlageliste „{1}“ — dort lassen sich keine zusätzlichen Datensätze erzeugen.',
+	fkCreateMissingLabel: 'Fehlende Datensätze erzeugen',
+	fkCreateMissingHint:
+		'Erfüllt kein Datensatz von {0} die Bedingungen, erzeugt ein Lauf dort einen passenden — bei einem eindeutigen Fremdschlüssel einen für jeden seiner Datensätze, soweit die Datensatzanzahl dieser Tabelle vor dem Lauf feststeht.',
+	fkCreateMissingSelfError: 'Ein Verweis auf die eigene Tabelle kann keine fehlenden Datensätze erzeugen — den Haken entfernen.',
+	fkCreateMissingLookupLedError:
+		'{0} bekommt genau einen Datensatz je Zeile der Nachschlageliste „{1}“ — dort lassen sich keine fehlenden Datensätze erzeugen. Den Haken entfernen.',
 
 	generatorColumnHeader: 'Spaltengenerator',
 	generatorEmptyOption: '— keiner —',

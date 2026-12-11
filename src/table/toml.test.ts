@@ -265,7 +265,7 @@ function related(relations: Relation[], columns: Column[] = [foreignKey()]): Tab
 
 /** One relationship that has conditions for `customer`. */
 function restricted(conditions: FkCondition[], extra: Partial<RelationKey> = {}, relation: Partial<Relation> = {}): Relation {
-	return { name: '', records: '', keys: [{ column: 'customer', conditions, ...extra }], ...relation };
+	return { name: '', share: '', keys: [{ column: 'customer', conditions, ...extra }], ...relation };
 }
 
 test('a relationship is written after the columns, one condition per line, and read back', () => {
@@ -312,36 +312,47 @@ test('several relationships keep their order, their names and their entries per 
 	const relations: Relation[] = [
 		{
 			name: 'DE',
-			records: '',
+			share: '70',
 			keys: [
 				{ column: 'customer', conditions: [{ column: 'land', operator: '=', value: 'DE' }] },
 				{ column: 'product', conditions: [{ column: 'markt', operator: '=', value: 'DE' }] },
 			],
 		},
-		{ name: 'AT', records: '0..3', keys: [{ column: 'customer', conditions: [{ column: 'land', operator: '=', value: 'AT' }] }] },
+		{ name: 'AT', share: '20', keys: [{ column: 'customer', conditions: [{ column: 'land', operator: '=', value: 'AT' }] }] },
 		// One that restricts nothing still is a relationship: it takes its share of the records.
-		{ name: '', records: '', keys: [] },
+		{ name: '', share: '10', keys: [] },
 	];
 	const columns = [foreignKey(), foreignKey({ name: 'product', fkTable: 'shop.products' })];
 	const text = serializeTable(related(relations, columns));
 	assert.equal(text.match(/^\[\[relations\]\]$/gm)?.length, 3);
 	assert.equal(text.match(/^\[\[relations\.keys\]\]$/gm)?.length, 3);
-	assert.ok(text.includes('[[relations]]\nname = "AT"\nrecords = "0..3"\n'), text);
-	assert.ok(text.endsWith('\n[[relations]]\nname = ""\n'), text);
+	assert.ok(text.includes('[[relations]]\nname = "AT"\nshare = 20\n'), text);
+	assert.ok(text.endsWith('\n[[relations]]\nname = ""\nshare = 10\n'), text);
 	const read = parseTableText(text);
 	assert.deepEqual(read.relations, relations);
 	assert.equal(serializeTable(read), text);
 });
 
-test('the number of records of a relationship is a bare number where it is one, and kept as typed otherwise', () => {
-	const records = (typed: string) => serializeTable(related([restricted([{ column: 'status', operator: '=', value: 'x' }], {}, { records: typed })]));
-	assert.ok(records(' 2 ').includes('[[relations]]\nname = ""\nrecords = 2\n'));
-	assert.ok(records('1..3').includes('records = "1..3"\n'));
-	assert.ok(records('viele').includes('records = "viele"\n'));
-	assert.ok(!records('  ').includes('records'));
-	for (const typed of ['2', '1..3', 'viele']) {
-		assert.equal(parseTableText(records(typed)).relations?.[0].records, typed);
+test('the share of a relationship is a bare number where it is one, and kept as typed otherwise', () => {
+	const shared = (typed: string) => serializeTable(related([restricted([{ column: 'status', operator: '=', value: 'x' }], {}, { share: typed })]));
+	assert.ok(shared(' 70 ').includes('[[relations]]\nname = ""\nshare = 70\n'));
+	assert.ok(shared('0').includes('share = 0\n'));
+	// A comma is read as the decimal point it is typed as, and leading zeros are no TOML number.
+	assert.ok(shared('2,5').includes('share = 2.5\n'));
+	assert.ok(shared('007').includes('share = 7\n'));
+	assert.ok(shared('viel').includes('share = "viel"\n'));
+	assert.ok(shared('-3').includes('share = "-3"\n'));
+	assert.ok(!shared('  ').includes('share'));
+	for (const [typed, read] of [['70', '70'], ['2,5', '2.5'], ['viel', 'viel']]) {
+		assert.equal(parseTableText(shared(typed)).relations?.[0].share, read);
 	}
+});
+
+test('a number of records a relationship set for itself is not read any more, and gone with the next save', () => {
+	const text = `${serializeTable(tableWith([foreignKey()]))}\n[[relations]]\nname = "DE"\nrecords = "0..3"\n`;
+	const read = parseTableText(text);
+	assert.deepEqual(read.relations, [{ name: 'DE', share: '', keys: [] }]);
+	assert.ok(!serializeTable(read).includes('records'));
 });
 
 test('conditions are joined by "and" unless they say "or", which is written and read back', () => {
@@ -398,7 +409,7 @@ test('relationships written by hand are read forgivingly', () => {
 	const text = [
 		serializeTable(tableWith([foreignKey()])),
 		'[[relations]]',
-		'records = 2',
+		'share = "2"',
 		'',
 		'[[relations.keys]]',
 		'column = "customer"',
@@ -408,14 +419,14 @@ test('relationships written by hand are read forgivingly', () => {
 		'\t{ column = "aktiv", operator = "=", value = true },',
 		'\t"not a condition",',
 		']',
-		'additional_records = 5',
+		'create_missing = "yes"',
 		'',
 	].join('\n');
 	assert.deepEqual(parseTableText(text).relations, [
 		{
-			// Without a name it has none, and a number of records is taken as the text it reads as.
+			// Without a name it has none, and a share written as a text is the number it reads as.
 			name: '',
-			records: '2',
+			share: '2',
 			keys: [
 				{
 					column: 'customer',
@@ -426,7 +437,7 @@ test('relationships written by hand are read forgivingly', () => {
 						{ column: 'stufe', operator: '>=', value: '3' },
 						{ column: 'aktiv', operator: '=', value: 'true' },
 					],
-					additionalRecords: '5',
+					// Only `true` asks for missing records.
 				},
 			],
 		},
@@ -434,34 +445,39 @@ test('relationships written by hand are read forgivingly', () => {
 });
 
 test('an entry without conditions says nothing and is not written', () => {
-	const plain = serializeTable(related([{ name: 'x', records: '', keys: [] }]));
-	assert.equal(serializeTable(related([{ name: 'x', records: '', keys: [{ column: 'customer', conditions: [] }] }])), plain);
-	// ...and neither is the number of additional records it may still carry: there is nothing for them to meet.
-	assert.equal(serializeTable(related([{ name: 'x', records: '', keys: [{ column: 'customer', conditions: [], additionalRecords: '25' }] }])), plain);
+	const plain = serializeTable(related([{ name: 'x', share: '', keys: [] }]));
+	assert.equal(serializeTable(related([{ name: 'x', share: '', keys: [{ column: 'customer', conditions: [] }] }])), plain);
+	// ...and neither is the tick it may still carry: there is nothing for a record to be missing.
+	assert.equal(serializeTable(related([{ name: 'x', share: '', keys: [{ column: 'customer', conditions: [], createMissing: true }] }])), plain);
 	assert.ok(!plain.includes('relations.keys'));
 });
 
-// The number of records an entry adds to the table its foreign key points at: one line below its conditions.
+// Whether an entry has the records it is missing created in the table its foreign key points at: one line below its conditions.
 
-test('the number of additional records follows the conditions and is read back', () => {
+test('creating missing records follows the conditions and is read back', () => {
 	const conditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
-	const text = serializeTable(related([restricted(conditions, { additionalRecords: ' 25 ' })]));
-	assert.ok(text.endsWith('\t{ column = "status", operator = "=", value = "aktiv" },\n]\nadditional_records = 25\n'), text);
+	const text = serializeTable(related([restricted(conditions, { createMissing: true })]));
+	assert.ok(text.endsWith('\t{ column = "status", operator = "=", value = "aktiv" },\n]\ncreate_missing = true\n'), text);
 	const read = parseTableText(text);
-	assert.equal(read.relations?.[0].keys[0].additionalRecords, '25');
+	assert.equal(read.relations?.[0].keys[0].createMissing, true);
 	assert.equal(serializeTable(read), text);
 });
 
-test('a number of additional records that is none is kept as typed, so that it can be reported', () => {
+test('an entry that does not ask for missing records says nothing about them', () => {
 	const conditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
-	for (const typed of ['viele', '2.5', '-3', '1e3']) {
-		const text = serializeTable(related([restricted(conditions, { additionalRecords: typed })]));
-		assert.ok(text.includes(`additional_records = ${JSON.stringify(typed)}\n`), text);
-		assert.equal(parseTableText(text).relations?.[0].keys[0].additionalRecords, typed);
-	}
-	// Leading zeros are no TOML number: the same number is written without them.
-	assert.ok(serializeTable(related([restricted(conditions, { additionalRecords: '007' })])).includes('additional_records = 7\n'));
-	assert.ok(!serializeTable(related([restricted(conditions, { additionalRecords: '  ' })])).includes('additional_records'));
+	const plain = serializeTable(related([restricted(conditions)]));
+	assert.ok(!plain.includes('create_missing'));
+	assert.equal(serializeTable(related([restricted(conditions, { createMissing: false })])), plain);
+	assert.equal(parseTableText(`${plain}create_missing = false\n`).relations?.[0].keys[0].createMissing, undefined);
+});
+
+test('a fixed number of additional records is not read any more, and gone with the next save', () => {
+	const conditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
+	const text = `${serializeTable(related([restricted(conditions)]))}additional_records = 25\n`;
+	const read = parseTableText(text);
+	// Nothing is created until the box is ticked by hand.
+	assert.deepEqual(read.relations, [restricted(conditions)]);
+	assert.ok(!serializeTable(read).includes('additional_records'));
 });
 
 // A file from before the relationships: the conditions stood with the foreign key column.
@@ -515,15 +531,15 @@ test('conditions that stood with the foreign key columns are read as one relatio
 	assert.deepEqual(read.relations, [
 		{
 			name: '',
-			records: '',
+			share: '',
 			keys: [
 				{
 					column: 'customer',
+					// The fixed number of records that came with them (`fk_additional_records`) is not read any more.
 					conditions: [
 						{ column: 'status', operator: '=', value: 'aktiv' },
 						{ column: 'land', operator: 'in', value: 'DE, AT' },
 					],
-					additionalRecords: '25',
 				},
 				// What an unticked foreign key had left never counted; `former` is not among them.
 				{ column: 'product', conditions: [{ column: 'markt', operator: '=', value: 'DE' }] },
@@ -535,7 +551,7 @@ test('conditions that stood with the foreign key columns are read as one relatio
 test('such a file is written with a relationship the next time, and reads the same from then on', () => {
 	const read = parseTableText(LEGACY);
 	const text = serializeTable(read);
-	assert.ok(!text.includes('fk_conditions') && !text.includes('fk_additional_records'), text);
+	assert.ok(!text.includes('fk_conditions') && !text.includes('additional_records') && !text.includes('create_missing'), text);
 	assert.equal(text.match(/^\[\[relations\]\]$/gm)?.length, 1);
 	const again = parseTableText(text);
 	assert.deepEqual(again.relations, read.relations);
@@ -551,8 +567,8 @@ test('a relationship of its own follows the one read from the columns', () => {
 
 test('the lines of the relationships are found, also next to a description that looks like a block', () => {
 	const table = related([
-		restricted([{ column: 'status', operator: '=', value: 'aktiv' }], {}, { name: 'a', records: '2' }),
-		{ name: 'b', records: '', keys: [] },
+		restricted([{ column: 'status', operator: '=', value: 'aktiv' }], {}, { name: 'a', share: '2' }),
+		{ name: 'b', share: '', keys: [] },
 	]);
 	table.columns[0].description = 'see\n[the docs](docs.md)\n[[relations]] is how it is written';
 	const text = serializeTable(table);
@@ -560,10 +576,10 @@ test('the lines of the relationships are found, also next to a description that 
 	const found = findRelationLineInfo(text);
 	assert.equal(found.length, 2);
 	assert.equal(lines[found[0].relationLine], '[[relations]]');
-	assert.equal(lines[found[0].recordsLine ?? -1], 'records = 2');
+	assert.equal(lines[found[0].shareLine ?? -1], 'share = 2');
 	assert.deepEqual(found[0].keyLines.map((line) => lines[line]), ['[[relations.keys]]']);
 	assert.equal(lines[found[1].relationLine], '[[relations]]');
-	assert.equal(found[1].recordsLine, null);
+	assert.equal(found[1].shareLine, null);
 	assert.deepEqual(found[1].keyLines, []);
 	assert.ok(found[0].relationLine < found[1].relationLine);
 });
@@ -580,11 +596,11 @@ test('a foreign key that is filled in afterwards says so right after its column,
 
 test('a foreign key that is filled in afterwards can be restricted by a relationship like any other', () => {
 	const conditions = [{ column: 'status', operator: '=', value: 'aktiv' }];
-	const text = serializeTable(related([restricted(conditions, { additionalRecords: '25' })], [foreignKey({ fkDeferred: true })]));
+	const text = serializeTable(related([restricted(conditions, { createMissing: true })], [foreignKey({ fkDeferred: true })]));
 	assert.ok(text.includes('fk_column = "id"\nfk_deferred = true\ndescription = ""\n'), text);
 	const read = parseTableText(text);
 	assert.equal(read.columns[0].fkDeferred, true);
-	assert.deepEqual(read.relations, [restricted(conditions, { additionalRecords: '25' })]);
+	assert.deepEqual(read.relations, [restricted(conditions, { createMissing: true })]);
 	assert.equal(serializeTable(read), text);
 });
 

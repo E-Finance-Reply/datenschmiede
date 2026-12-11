@@ -11,15 +11,13 @@ import {
 	logicalTableName,
 	fkDeferredOf,
 	outgoingFkColumn,
-	parseAdditionalRecords,
 	parseNullPercent,
-	relationAdditionalRecordsOf,
+	parseRelationShare,
+	relationCreatesMissing,
 	relationLabel,
 	relationsOf,
-	uniqueColumns,
 	writtenColumnNames,
 } from './model';
-import { parseCardinality } from './cardinality';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import {
@@ -75,12 +73,14 @@ export type IssueKind =
  * holds the foreign key column the relationship's entry is about.
  */
 export type RelationIssueKind =
-	/** The number of records per referenced record a relationship sets is no number or range. */
-	| 'relation-records-invalid'
-	/** …or it allows several, although the foreign key that decides the records must be unique. */
-	| 'relation-records-unique'
-	/** …or no foreign key decides the records of this table, so nothing reads it (a warning). */
-	| 'relation-records-unused'
+	/** The share of the table's records a relationship gets is no number from 0 on. */
+	| 'relation-share-invalid'
+	/** …or it is left out although other relationships of the table have one. */
+	| 'relation-share-missing'
+	/** …or the shares of all relationships add up to nothing. */
+	| 'relation-share-zero'
+	/** …or a foreign key decides the records of this table, so nothing reads the shares (a warning). */
+	| 'relation-share-unused'
 	/** An entry of a relationship without a foreign key column, or with one this table does not have. */
 	| 'relation-key-column-missing'
 	| 'relation-key-column-not-found'
@@ -97,9 +97,10 @@ export type RelationIssueKind =
 	| 'fk-condition-connector-invalid'
 	/** An ordering or a list without anything to compare with. */
 	| 'fk-condition-value-missing'
-	| 'fk-additional-invalid'
-	| 'fk-additional-self'
-	| 'fk-additional-lookup-led';
+	/** Missing records are to be created for a reference to the table itself, whose records are the very ones that point. */
+	| 'fk-create-missing-self'
+	/** …or in a table led by a lookup list, which gets exactly one record per list row. */
+	| 'fk-create-missing-lookup-led';
 
 /** `Issue.columnIndex` of a problem that concerns a relationship of the table, not a column. */
 export const RELATION_ISSUE_INDEX = -2;
@@ -383,29 +384,37 @@ export function validateTable(
 
 /**
  * Checks the relationships of a table (see Relation in table/model.ts): the
- * number of records each sets, and for every entry that it names a foreign key
- * column of this table — once —, its conditions and the additional records it
- * asks for.
+ * shares of the table's records they get, and for every entry that it names a
+ * foreign key column of this table — once —, its conditions and whether the
+ * records that are missing can be created.
  *
  * @param drivingFk The foreign key that decides the table's rows, if there is one (see validateTable).
  */
 function validateRelations(table: Table, knownTables: KnownTableRef[], ownLabel: string, ownColumns: string[], drivingFk: Column | undefined): Issue[] {
 	const issues: Issue[] = [];
-	relationsOf(table).forEach((relation, relationIndex) => {
+	const relations = relationsOf(table);
+	// The shares say something only where there is more than one relationship
+	// to share the records — and are read only once one of them has one (see
+	// relationFractions in table/model.ts).
+	const shares = relations.map((relation) => (relation.share ?? '').trim());
+	const shared = relations.length > 1 && shares.some((share) => share !== '');
+	relations.forEach((relation, relationIndex) => {
 		const own = { columnIndex: RELATION_ISSUE_INDEX, columnName: '', relationIndex, relationName: relationLabel(relation, relationIndex) } as const;
 
-		const records = (relation.records ?? '').trim();
-		if (records !== '') {
-			const cardinality = parseCardinality(records);
-			if (!cardinality) {
-				issues.push({ ...own, kind: 'relation-records-invalid', detail: records });
-			} else if (!drivingFk) {
-				// Nothing reads it: the table's records come from the project, or from its lookup list.
-				issues.push({ ...own, kind: 'relation-records-unused', detail: records, warning: true });
-			} else if (cardinality.max > 1 && uniqueColumns(table).single.includes(drivingFk)) {
-				// Two records of one parent would carry the same key value (see unique-fk-cardinality in project/validation.ts).
-				issues.push({ ...own, kind: 'relation-records-unique', detail: records });
+		const share = shares[relationIndex];
+		if (shared && drivingFk) {
+			// Nothing reads it: every relationship gets records for the records
+			// that foreign key can point at in it, as many each as the project says.
+			if (share !== '') {
+				issues.push({ ...own, kind: 'relation-share-unused', detail: share, warning: true });
 			}
+		} else if (shared && share === '') {
+			issues.push({ ...own, kind: 'relation-share-missing' });
+		} else if (shared && parseRelationShare(share) === null) {
+			issues.push({ ...own, kind: 'relation-share-invalid', detail: share });
+		} else if (shared && relationIndex === 0 && shares.every((other) => parseRelationShare(other) === 0)) {
+			// Said once, for the table: no relationship would get a record.
+			issues.push({ ...own, kind: 'relation-share-zero' });
 		}
 
 		const seen = new Set<string>();
@@ -434,9 +443,7 @@ function validateRelations(table: Table, knownTables: KnownTableRef[], ownLabel:
 			const toItself = ownLabel !== '' && fkTable === ownLabel;
 			const referencedTable = toItself ? { label: ownLabel, columns: ownColumns } : fkTable ? knownTables.find((t) => t.label === fkTable) : undefined;
 			issues.push(...validateFkConditions(key, name, base, referencedTable ? referencedTable.columns : null, toItself));
-			issues.push(
-				...validateFkAdditionalRecords(key, base, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup),
-			);
+			issues.push(...validateCreateMissing(key, base, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup));
 		});
 	});
 	return issues;
@@ -493,25 +500,21 @@ function validateFkConditions(
 }
 
 /**
- * Checks the number of additional matching records an entry of a relationship
- * asks for (see RelationKey.additionalRecords): a whole number from 1 on, and
- * a referenced table that can take more records — not the table itself, whose
- * records are the very ones that point, and not one led by a lookup list,
- * which gets exactly one record per list row.
+ * Checks an entry of a relationship that asks for the missing records to be
+ * created (see RelationKey.createMissing): the referenced table has to be one
+ * that can take more records — not the table itself, whose records are the
+ * very ones that point, and not one led by a lookup list, which gets exactly
+ * one record per list row.
  */
-function validateFkAdditionalRecords(key: RelationKey, base: RelationKeyIssueBase, toItself: boolean, referencedDrivingLookup: string | undefined): Issue[] {
-	const raw = relationAdditionalRecordsOf(key);
-	if (raw === '') {
+function validateCreateMissing(key: RelationKey, base: RelationKeyIssueBase, toItself: boolean, referencedDrivingLookup: string | undefined): Issue[] {
+	if (!relationCreatesMissing(key)) {
 		return [];
 	}
-	if (parseAdditionalRecords(raw) === null) {
-		return [{ ...base, kind: 'fk-additional-invalid', detail: raw }];
-	}
 	if (toItself) {
-		return [{ ...base, kind: 'fk-additional-self' }];
+		return [{ ...base, kind: 'fk-create-missing-self' }];
 	}
 	const list = (referencedDrivingLookup ?? '').trim();
-	return list ? [{ ...base, kind: 'fk-additional-lookup-led', detail: list }] : [];
+	return list ? [{ ...base, kind: 'fk-create-missing-lookup-led', detail: list }] : [];
 }
 
 /**

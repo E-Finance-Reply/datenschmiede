@@ -495,49 +495,87 @@ ER-Diagramm zeigt sie im Tooltip des Pfeils.
 
 ##### Welcher Datensatz zu welcher Beziehung gehört
 
+Wie viele Datensätze eine Tabelle bekommt, legt **immer das Projekt** fest —
+eine Beziehung hat keine eigene Anzahl. Sie sagt nur, wie sich diese
+Datensätze auf die Beziehungen verteilen:
+
+- Hat die Tabelle eine **eigene Anzahl** im Projekt oder eine führende
+  Nachschlageliste, steht an jeder Beziehung das Feld **„Anteil“** — sobald
+  es mehr als eine gibt. Die Zahlen sind **Gewichte** und werden auf 100 %
+  umgerechnet: `70` und `30` ergeben 70 % und 30 %, `30` und `30` je die
+  Hälfte, `2` und `1` zwei Drittel und ein Drittel. Neben dem Feld steht,
+  worauf der Anteil hinausläuft (`= 66,7 %`). Ein Anteil von `0` gibt einer
+  Beziehung keinen Datensatz
+- Bleiben **alle** Anteile leer, werden die Datensätze **gleichmäßig**
+  verteilt (100 Datensätze und drei Beziehungen: 34, 33, 33). Sobald ein
+  Feld gefüllt ist, brauchen alle eines; ein fehlender Anteil, einer, der
+  keine Zahl ab 0 ist, und Anteile, die alle `0` sind, stehen in der
+  Problems-Ansicht und halten den Lauf an
+- Die Datensätze stehen eine Beziehung nach der anderen in der Datei.
+  Gerundet wird auf ganze Datensätze: Jede Beziehung bekommt ihren Anteil
+  abgerundet, und was übrig bleibt, geht an die, die dabei am meisten
+  verloren haben (10 Datensätze im Verhältnis `1` zu `2`: 3 und 7)
 - Bestimmt ein Fremdschlüssel die **Datensatzanzahl** der Tabelle (der erste
   auf eine andere Tabelle; im Tab als *bestimmt die Datensätze* markiert),
-  erzeugt **jede Beziehung eigene Datensätze** — für jeden Datensatz der
-  referenzierten Tabelle, auf den dieser Fremdschlüssel in ihr zeigen darf.
-  Wie viele, sagt das Feld **„Anzahl“** der Beziehung (`2`, `0..3`); bleibt
-  es leer, gilt die Kardinalität des Projekts. So bekommen
-  Premium-Kunden genau zwei Einträge und Standard-Kunden null bis drei, und
-  wer keiner Beziehung entspricht, bekommt keinen
+  gibt es das Feld nicht: Dort erzeugt **jede Beziehung eigene Datensätze**
+  — für jeden Datensatz der referenzierten Tabelle, auf den dieser
+  Fremdschlüssel in ihr zeigen darf, so viele, wie die Kardinalität des
+  Projekts sagt. Wie sich die Datensätze auf die Beziehungen verteilen,
+  ergibt sich dort aus den Daten; wer keiner Beziehung entspricht, bekommt
+  keinen. Ein Anteil, der in einer solchen Tabelle noch steht, hat keine
+  Wirkung und wird als Warnung gemeldet
 - Entspricht ein Elternsatz **mehreren** Beziehungen, bekommt er von jeder
   welche; eine Beziehung, die den bestimmenden Fremdschlüssel nicht
   einschränkt, erzeugt für jeden Elternsatz Datensätze. Ist der
   Fremdschlüssel **eindeutig**, müssen sich die Bedingungen der Beziehungen
   deshalb ausschließen — sonst bricht der Lauf mit einer Meldung ab
-- Hat die Tabelle eine **eigene Anzahl** im Projekt, eine führende
-  Nachschlageliste oder läuft sie in der **Vorschau**, werden ihre
-  Datensätze **gleichmäßig** auf die Beziehungen verteilt, eine nach der
-  anderen (100 Datensätze und drei Beziehungen: 34, 33, 33). Das Feld
-  „Anzahl“ hat dort keine Wirkung; bestimmt gar kein Fremdschlüssel die
-  Datensatzanzahl, meldet es der Tab am Feld
+- Die **Vorschau** gibt jeder Tabelle 20 Datensätze und teilt sie wie eine
+  eigene Anzahl auf: nach den Anteilen oder, ohne Angabe, gleichmäßig
 - Die Übersicht **Generierte Dateien** schätzt die Anzahl einer Tabelle,
   deren bestimmender Fremdschlüssel eingeschränkt ist, als Spanne ab `0`
-  (bzw. ab dem, was die zusätzlichen Datensätze sicher ergeben, siehe
-  unten) — wie viele Datensätze passen, weiß erst der Lauf. Das Protokoll
-  des Laufs nennt die Anzahl je Beziehung (`2 (premium), 0..3 (standard)`)
+  (bzw. ab dem einen Datensatz, den „Fehlende Datensätze erzeugen“ sicher
+  ergibt, siehe unten) — wie viele Datensätze passen, weiß erst der Lauf
 
 Im Beispiel zeigt das die Beziehung „versandt oder geliefert“ der Tabelle
 [`lieferungen`](samples/tables/sales/lieferungen.td).
 
-##### Zusätzliche Datensätze: passende Elternsätze erzeugen
+##### Fehlende Datensätze erzeugen
 
 Bringt die referenzierte Tabelle von sich aus keine oder zu wenige passende
 Datensätze hervor — ihre Statusliste kennt kein `aktiv`, die Kombination ist
-selten —, hilft das Feld **„Zusätzliche Datensätze“** unter den Bedingungen
-eines Fremdschlüssels: So viele Datensätze, die **die Bedingungen
-erfüllen**, erzeugt ein Lauf in der referenzierten Tabelle — **immer, und
-zusätzlich** zu denen, die sie ohnehin bekommt. Aus 2.000 Kunden und `25`
-werden 2.025, die letzten 25 mit `status = aktiv` und `land = DE`. Die
-Anzeige des Generators nennt die Anzahl hinter den Bedingungen
-(`… (status = aktiv und land = DE; +25)`).
+selten —, hilft der Haken **„Fehlende Datensätze erzeugen“** unter den
+Bedingungen eines Fremdschlüssels. Der Lauf zählt dann nach dem Erzeugen der
+referenzierten Tabelle, was dieser Beziehung fehlt, und erzeugt **genau das**
+— ohne dass eine Zahl anzugeben wäre:
 
-- Die zusätzlichen Datensätze stehen **am Ende** der referenzierten Tabelle
-  und sind Datensätze wie alle anderen: fortlaufend nummeriert, in ihrer
-  Datei, von jedem Fremdschlüssel referenzierbar. Hängt an der Tabelle eine
+- Erfüllt **kein** Datensatz die Bedingungen, entsteht **einer**, der es tut:
+  Der Fremdschlüssel hat dann etwas, worauf er zeigen kann. Aus 2.000 Kunden
+  ohne einen aktiven werden 2.001, der letzte mit `status = aktiv` und
+  `land = DE`. Gibt es schon einen passenden, entsteht nichts
+- Ist der Fremdschlüssel **eindeutig**, braucht jeder seiner Datensätze ein
+  eigenes Ziel. Dann wird aufgefüllt, bis es für jeden Datensatz der
+  Beziehung eines gibt: 30 Gutscheine für je einen eigenen aktiven Kunden
+  und 12 aktive Kunden ergeben 18 weitere. Leer bleibende Fremdschlüssel
+  (Leer %) brauchen kein Ziel, und bei mehreren Beziehungen zählt der Anteil
+  der jeweiligen Beziehung
+- Das Auffüllen setzt voraus, dass die Datensatzanzahl der **fragenden**
+  Tabelle vor ihrem Erzeugen feststeht: eine eigene Anzahl im Projekt, eine
+  führende Nachschlageliste, die Vorschau — oder ein nachträglich gefüllter
+  Fremdschlüssel, dessen Tabelle dann schon existiert. Bestimmt ein anderer
+  Fremdschlüssel ihre Anzahl, entsteht nur der eine Datensatz, und reichen
+  die Ziele eines eindeutigen Fremdschlüssels dann nicht, bricht der Lauf
+  wie bisher mit einer Meldung ab. Dasselbe gilt, wenn die fragende Tabelle
+  ihrerseits Datensätze für eine dritte dazubekommt: Mitgezählt werden nur
+  die, die das Projekt ihr gibt
+- Dafür wird die referenzierte Tabelle **noch einmal erzeugt**, mit den
+  fehlenden Datensätzen obendrauf; das Protokoll des Laufs nennt, wem wie
+  viele fehlten. Ihre eigenen Datensätze können dabei anders ausfallen (eine
+  eindeutige Spalte zieht unter mehr Datensätzen), deshalb wird danach noch
+  einmal gezählt — höchstens viermal entsteht die Tabelle. Mit demselben
+  Seed ist das Ergebnis dasselbe
+- Die erzeugten Datensätze stehen **am Ende** der referenzierten Tabelle und
+  sind Datensätze wie alle anderen: fortlaufend nummeriert, in ihrer Datei,
+  von jedem Fremdschlüssel referenzierbar. Hängt an der Tabelle eine
   weitere, bekommen auch sie deren Kind-Datensätze
 - Die Spalten, auf die die Bedingungen schauen, werden **passend gemacht**:
   bei `=` und `in` wird der Wert gesetzt (bei `in` zufällig einer der
@@ -545,9 +583,9 @@ Anzeige des Generators nennt die Anzahl hinter den Bedingungen
   für diese Datensätze erneut gezogen, bis der Wert passt. Liefert er nie
   einen passenden — ein fester Wert, ein Bereich neben der Bedingung —,
   bricht der Lauf mit einer Meldung ab
-- Sind Bedingungen mit **oder** verknüpft, verteilt sich die Anzahl
-  gleichmäßig auf die Alternativen: jeder zusätzliche Datensatz erfüllt
-  eine davon vollständig
+- Sind Bedingungen mit **oder** verknüpft, verteilen sich die Datensätze
+  gleichmäßig auf die Alternativen: jeder erzeugte Datensatz erfüllt eine
+  davon vollständig
 - Liest die Spalte aus einer **Nachschlageliste**, wird statt des Werts die
   passende **Zeile** gewählt: Was der Datensatz sonst aus dieser Liste
   liest, passt weiter dazu (Status und „abgeschlossen“ aus derselben Zeile)
@@ -556,17 +594,30 @@ Anzeige des Generators nennt die Anzahl hinter den Bedingungen
   ein **Leer-Anteil** der Spalte spart ihn aus. Muss die Spalte
   **eindeutig** sein, lässt sich derselbe Wert nicht mehrfach setzen — der
   Lauf bricht dann ab, statt Datensätze zu liefern, die nur angeblich passen
-- Jeder Fremdschlüssel jeder Beziehung mit einer Anzahl bekommt **eigene**
-  Datensätze, auch wenn mehrere auf dieselbe Tabelle zeigen. Die Anzahl
-  zählt in der Übersicht **Generierte Dateien** und im ER-Diagramm bei der
-  referenzierten Tabelle mit, `--scale` der Kommandozeile skaliert sie wie
-  eine feste Datensatzanzahl, und die Vorschau erzeugt höchstens 20 davon
+- Jeder Fremdschlüssel jeder Beziehung mit dem Haken bekommt **eigene**
+  Datensätze, auch wenn mehrere auf dieselbe Tabelle zeigen. Die Übersicht
+  **Generierte Dateien** und das ER-Diagramm zeigen die Anzahl der
+  referenzierten Tabelle dann als Spanne (`2.000..2.001`) — wie viele
+  fehlen, weiß erst der Lauf —, und der Tooltip der Kante sagt, dass dort
+  fehlende Datensätze erzeugt werden. Die Anzeige des Generators nennt es
+  hinter den Bedingungen (`… (status = aktiv und land = DE; erzeugt fehlende
+  Datensätze)`)
 - Hat die referenzierte Tabelle selbst mehrere Beziehungen, wechseln sich
-  diese bei den zusätzlichen Datensätzen ab
-- **Nicht möglich** ist die Angabe für einen Verweis auf die eigene Tabelle
+  diese bei den erzeugten Datensätzen ab
+- **Nicht möglich** ist der Haken für einen Verweis auf die eigene Tabelle
   (Hierarchie) und für eine Tabelle mit **führender Nachschlageliste** — sie
   hat genau einen Datensatz je Listenzeile. Beides meldet die
-  Problems-Ansicht; ohne Bedingungen gibt es das Feld nicht
+  Problems-Ansicht. Schaut eine Bedingung auf eine Spalte der referenzierten
+  Tabelle, die nachträglich gefüllt wird, lässt sich nicht zählen, was
+  fehlt: Der Lauf bricht mit einer Meldung ab. Ohne Bedingungen gibt es den
+  Haken nicht
+
+Die feste Zahl **„Zusätzliche Datensätze“** früherer Versionen und die
+eigene **„Anzahl“** einer Beziehung gibt es nicht mehr. Dateien, in denen
+sie noch stehen (`additional_records`, `fk_additional_records`, `records`
+in einer Beziehung), werden gelesen, ohne sie zu beachten: Es entsteht
+nichts, bis der Haken gesetzt ist, und beim nächsten Speichern verschwinden
+die Zeilen.
 
 #### Hierarchien: Fremdschlüssel auf die eigene Tabelle
 
@@ -626,8 +677,8 @@ vorangeht.
   Spalten der Tabelle stehen der anderen Tabelle schon zur Verfügung — nur
   die nachgetragenen nicht: Wer sie von dort aus lesen will, bekommt eine
   Meldung des Laufs
-- Bedingungen, **Leer %**, **Eindeutig** und „Zusätzliche Datensätze“ gelten
-  wie bei jedem Fremdschlüssel. Die Anzeige des Generators zeigt einen
+- Bedingungen, **Leer %**, **Eindeutig** und „Fehlende Datensätze erzeugen“
+  gelten wie bei jedem Fremdschlüssel. Die Anzeige des Generators zeigt einen
   gestrichelten Pfeil (`Fremdschlüssel ⇢ bank.konten.id`), das ER-Diagramm
   eine gestrichelte Kante
 - Ohne den Haken meldet die Problems-Ansicht den Kreis als **zyklische
@@ -668,8 +719,11 @@ Ein **eindeutiger Fremdschlüssel** findet unter 20 Datensätzen der
 referenzierten Tabelle nicht immer 20 eigene Ziele — erst recht nicht mit
 einer Bedingung („nur versandte Bestellungen“). Die Vorschau erzeugt dann so
 viele Datensätze, wie er bedienen kann, so wie ein Projekt es tut, in dem er
-die Datensatzanzahl bestimmt; das Ausgabefenster nennt die Zahl. Mehrere
-Beziehungen teilen sich die Datensätze der Vorschau gleichmäßig.
+die Datensatzanzahl bestimmt; das Ausgabefenster nennt die Zahl. Mit
+„Fehlende Datensätze erzeugen“ entstehen die Ziele stattdessen in der
+referenzierten Tabelle, und es bleibt bei 20 Datensätzen. Mehrere
+Beziehungen teilen sich die Datensätze der Vorschau nach ihren Anteilen —
+ohne Angabe gleichmäßig.
 
 Die Anzahl zu erzeugender Datensätze gehört bewusst **nicht** zur
 Tabellendefinition, sondern wird je Testdatenprojekt festgelegt — außer bei
@@ -1020,7 +1074,7 @@ sie in beiden Sprachen mit diesen englischen Namen):
 - **Foreign Key** (Fremdschlüssel; wird beim Anhaken der FK-Checkbox automatisch und
   fest zugewiesen): zieht Werte aus der referenzierten Spalte — mit
   **Bedingungen** (Tab „Beziehungen“) nur aus den Datensätzen, die sie
-  erfüllen, von denen ein Lauf auf Wunsch zusätzliche erzeugt; die erste
+  erfüllen, und die ein Lauf auf Wunsch erzeugt, wo sie fehlen; die erste
   FK-Spalte einer Tabelle bestimmt zusammen mit der Kardinalität des
   Projekts die Datensatzanzahl
 
@@ -1606,7 +1660,7 @@ danach Mengenoperation für Mengenoperation —, was entstanden ist.
 | `--python <Pfad>` | Interpreter (Python ab 3.10). Ohne die Option: die Umgebungsvariable `DATENSCHMIEDE_PYTHON`, dann der im Projekt verknüpfte Interpreter, sofern es ihn auf diesem Rechner gibt, dann `python` bzw. `python3` aus dem Suchpfad |
 | `--seed <Zahl>`, `--date <Datum>` | Seed und Stichtag dieses Laufs statt der im Projekt gesetzten |
 | `--output <Ordner>` | Ausgabeordner statt des im Projekt gesetzten, relativ zum aktuellen Ordner; Variablen wie `{date}` gelten weiter |
-| `--scale <Faktor>` | multipliziert die festen Datensatzanzahlen, auch die der zusätzlichen Datensätze — `0.1` für einen schnellen Probelauf, `10` für einen Lasttest. Anzahlen je referenziertem Datensatz (`1..3`) bleiben, sie wachsen über ihre Elterntabellen mit |
+| `--scale <Faktor>` | multipliziert die festen Datensatzanzahlen — `0.1` für einen schnellen Probelauf, `10` für einen Lasttest. Anzahlen je referenziertem Datensatz (`1..3`) bleiben, sie wachsen über ihre Elterntabellen mit; was „Fehlende Datensätze erzeugen“ ergibt, zählt der Lauf ohnehin selbst |
 | `--check` | hält vor dem Erzeugen an: liest alles, baut den Plan, prüft Interpreter und Pakete und sagt, ob der Lauf starten kann |
 | `--emit-plan <Datei>` | schreibt den Plan des Laufs als JSON (`-` für die Standardausgabe) und hält an — ganz ohne Python |
 | `--json` | gibt den Fortschritt als JSON-Zeilen aus: die Ereignisse des Läufers, unverändert |
@@ -1689,7 +1743,7 @@ description = "Verweist auf einen aktiven Kunden aus Deutschland oder Österreic
 
 [[relations]]
 name = "aktiv in DE/AT oder VIP"
-records = "1..3"
+share = 70
 
 [[relations.keys]]
 column = "customer_id"
@@ -1698,7 +1752,7 @@ conditions = [
 	{ column = "land", operator = "in", value = "DE, AT" },
 	{ connector = "or", column = "vip", operator = "=", value = "true" },
 ]
-additional_records = 25
+create_missing = true
 ```
 
 `fk_table`/`fk_column` werden nur bei `fk = true` geschrieben; `fk_table`
@@ -1706,19 +1760,20 @@ referenziert die logische Identität `schema.name`. Direkt darunter steht
 `fk_deferred = true`, wo der Fremdschlüssel nachträglich gefüllt wird (siehe
 [Gegenseitige Referenzen](#gegenseitige-referenzen-nachträglich-füllen)).
 Die **Beziehungen** stehen hinter allen Spalten, je Beziehung ein Block
-`[[relations]]` mit `name` und — nur wo gesetzt — `records` (die Anzahl je
-referenziertem Datensatz: `2`, oder als Text ein Bereich, `"0..3"`), darunter je
+`[[relations]]` mit `name` und — nur wo gesetzt — `share` (der Anteil der
+Beziehung an den Datensätzen der Tabelle, als Gewicht: `70`, `2.5`), darunter je
 eingeschränktem Fremdschlüssel ein `[[relations.keys]]` mit dessen Spalte:
 je Bedingung eine Zeile mit der Spalte der referenzierten Tabelle, dem
 Vergleich (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`) und dem Wert als Text,
 davor `connector = "or"`, wo sie mit „oder“ an die vorige anschließt („und“
-wird nicht geschrieben); `additional_records` darunter nennt, wie viele
-solche Datensätze ein Lauf in der referenzierten Tabelle zusätzlich erzeugt,
-und fehlt, wo es keine sind. Ein Fremdschlüssel ohne Bedingungen bekommt
+wird nicht geschrieben); `create_missing = true` darunter steht, wo ein Lauf
+die Datensätze, die der Beziehung in der referenzierten Tabelle fehlen,
+selbst erzeugt, und fehlt sonst. Ein Fremdschlüssel ohne Bedingungen bekommt
 keinen Block. Ältere Dateien, in denen die Bedingungen noch als
-`fk_conditions`/`fk_additional_records` an der Spalte stehen, werden als
-**eine** Beziehung gelesen und beim nächsten Speichern in dieser Form
-geschrieben. Ebenso stehen
+`fk_conditions` an der Spalte stehen, werden als **eine** Beziehung gelesen
+und beim nächsten Speichern in dieser Form geschrieben; ein
+`fk_additional_records`, `additional_records` oder `records` einer Beziehung
+aus früheren Versionen wird dabei nicht mehr gelesen und entfällt. Ebenso stehen
 `hidden = true`, `unique = true` und `null_percent = …` nur dort, wo sie gesetzt sind, und im
 Block `[output.csv]` die Zeilen `line_ending`, `null_token` und
 `bool_true`/`bool_false` nur, wenn sie vom Standard abweichen. Generator und

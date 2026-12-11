@@ -73,9 +73,9 @@ function everyKindOfReference(): Table {
 		column('plain', { generator: { id: 'default', params: {} } }),
 	];
 	table.relations = [
-		{ name: 'active', records: '', keys: [{ column: 'customer', conditions: [{ column: 'status', operator: '=', value: 'status' }, { column: '', operator: '=', value: '' }] }] },
+		{ name: 'active', share: '', keys: [{ column: 'customer', conditions: [{ column: 'status', operator: '=', value: 'status' }, { column: '', operator: '=', value: '' }] }] },
 		// An entry for a column that is no foreign key names the column, and nothing its conditions could be about.
-		{ name: '', records: '', keys: [{ column: 'plain', conditions: [{ column: 'status', operator: '=', value: 'x' }] }, { column: ' ', conditions: [] }] },
+		{ name: '', share: '', keys: [{ column: 'plain', conditions: [{ column: 'status', operator: '=', value: 'x' }] }, { column: ' ', conditions: [] }] },
 	];
 	table.output.format = 'custom:envelope';
 	table.output.fileName = 'orders_{date}_{column:country}';
@@ -245,10 +245,10 @@ test('renaming a column follows it into the conditions of the foreign keys that 
 			column('status'),
 		],
 		relations: [
-			{ name: 'first', records: '', keys: [] },
+			{ name: 'first', share: '', keys: [] },
 			{
 				name: 'open',
-				records: '',
+				share: '',
 				keys: [{ column: 'parent', conditions: [{ column: 'status', operator: '=', value: 'status' }, { column: 'region', operator: 'in', value: 'north, south', connector: 'or' }] }],
 			},
 		],

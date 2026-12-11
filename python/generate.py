@@ -109,9 +109,15 @@ STREAM_ADDITIONAL = 6
 UNIQUE_ATTEMPTS = 50
 UNIQUE_STALLED = 5
 
-# How often the values of the records a foreign key adds to the table it points
-# at are drawn again until they meet its conditions (see Runner.meet_conditions).
+# How often the values of the records a relationship has created in the table
+# it points at are drawn again until they meet its conditions (see
+# Runner.meet_conditions).
 ADDITIONAL_ATTEMPTS = 50
+
+# How often a table is generated again for the records relationships of other
+# tables are missing in it (see Runner.fill_missing): with what is missing by
+# then, and the last time with as many as could be missing at all.
+MISSING_PASSES = 3
 
 # Stands in for a missing value while pandas writes a CSV in which every value
 # is quoted: pandas would quote the configured NULL text like any other value,
@@ -1119,11 +1125,15 @@ class Runner:
         # to, by position (see relation_groups) — None for a table that has
         # fewer than two: there is nothing to tell apart.
         self.row_relation = None
-        # The records foreign keys of other tables add to the table being
-        # generated (see plan_additional), each group with the positions of its
-        # records, and the lookup lists whose rows are settled for them.
+        # The records relationships of other tables have created in the table
+        # being generated (see plan_additional), each group with the positions
+        # of its records, and the lookup lists whose rows are settled for them.
         self.additional = []
         self.pinned_lookups = set()
+        # label -> the records relationships of other tables are missing in a
+        # table, as counted once it was generated (see fill_missing): what
+        # plan_additional reads when the table is generated again.
+        self.missing = {}
         # label -> names of the columns generated only once later tables exist
         # (see late_columns), and label -> what finish_table needs to add them.
         self._late_columns = {}
@@ -2017,11 +2027,32 @@ class Runner:
             return [(groups[0][0], None)]
         return groups
 
-    @staticmethod
-    def relation_shares(count, n):
-        """`n` records shared out evenly among `count` relationships, the first ones taking what is left over."""
-        share, left = divmod(n, count)
-        return [share + (1 if relation < left else 0) for relation in range(count)]
+    def relation_shares(self, table, n):
+        """
+        `n` records shared out among the relationships of a table: by the
+        shares they name (see Relation.share in src/table/model.ts) — weights,
+        so "30 and 30" is half each, like "1 and 1" —, and evenly where they
+        name none. Whole records by the largest remainder: every relationship
+        gets its share rounded down, and what is left over goes to the ones
+        that lost the most by that, the first ones before the others.
+        """
+        relations = self.relations(table)
+        count = len(relations)
+        weights = []
+        for relation in relations:
+            try:
+                weights.append(max(float(relation.get("share")), 0.0))
+            except (TypeError, ValueError):
+                weights.append(None)
+        if any(weight is None for weight in weights) or sum(weights) <= 0:
+            weights = [1.0] * count
+        total = sum(weights)
+        exact = [n * weight / total for weight in weights]
+        shares = [int(value + 1e-9) for value in exact]
+        by_loss = sorted(range(count), key=lambda relation: (-(exact[relation] - shares[relation]), relation))
+        for relation in by_loss[: n - sum(shares)]:
+            shares[relation] += 1
+        return shares
 
     def condition_operand(self, table, column, condition, kind, text):
         """
@@ -2343,12 +2374,11 @@ class Runner:
 
     def plan_additional(self, table, n):
         """
-        The records relationships of other tables add to this one (see
-        RelationKey.additionalRecords in src/table/model.ts): "25 more
-        customers that are active", so that the foreign key asking for them
-        always finds something to point at. They follow the table's own `n`
-        records, group by group (see attachAdditionalRecords in
-        src/project/plan.ts); the new number of records is returned.
+        The records relationships of other tables were missing in this one
+        when it was generated (see fill_missing): "3 more customers that are
+        active", so that the foreign key asking for them finds something to
+        point at. They follow the table's own `n` records, group by group; the
+        new number of records is returned.
 
         They are records like the others — numbered on, unique where the table
         is, pointed at by whoever references the table — except that the
@@ -2357,7 +2387,7 @@ class Runner:
         """
         label = table["label"]
         start = n
-        for group in table.get("additional_records") or []:
+        for group in self.missing.get(label) or []:
             count = int(group.get("count") or 0)
             if count <= 0:
                 continue
@@ -2367,14 +2397,208 @@ class Runner:
                 "log",
                 table=label,
                 message=(
-                    f'{count} additional records that meet {self.describe_conditions(group.get("conditions"))} '
-                    f'(for {group.get("table")}.{group.get("column")}).'
+                    f'{count} record{"" if count == 1 else "s"} that meet{"s" if count == 1 else ""} '
+                    f'{self.describe_conditions(group.get("conditions"))} '
+                    f'created for {group.get("table")}.{group.get("column")}.'
                 ),
             )
         return start
 
+    def missing_groups(self, ask, conditions, count):
+        """
+        `count` records to create for a relationship, as the groups
+        plan_additional reads: shared out among the alternatives of its
+        conditions — every `or` starts one (see fk_condition_mask), and a
+        record can only be made to meet one of them —, the first ones taking
+        what is left over.
+        """
+        alternatives = []
+        for index, condition in enumerate(conditions):
+            if index == 0 or self.joined_by_or(condition):
+                alternatives.append([])
+            alternatives[-1].append({name: condition.get(name) for name in ("column", "operator", "value")})
+        share, left = divmod(count, len(alternatives))
+        counts = [share + (1 if number < left else 0) for number in range(len(alternatives))]
+        return [
+            {"count": part, "conditions": alternative, "table": ask.get("table"), "column": ask.get("column")}
+            for part, alternative in zip(counts, alternatives)
+            if part > 0
+        ]
+
+    def planned_rows(self, table):
+        """
+        The number of records of a table and the relationship each of them
+        belongs to (`None` for a table with fewer than two), where both are
+        settled before the table is generated: by its own number of records
+        or its leading lookup list — or because it IS generated and only its
+        late columns are still to come (see finish_table). `None` where a
+        foreign key decides the records and has not done so yet.
+        """
+        state = self.unfinished.get(table["label"])
+        if state is not None:
+            return state["n"], state["row_relation"]
+        if table.get("driving_lookup"):
+            lookup = self.lookups.get(table["driving_lookup"])
+            if lookup is None:
+                return None
+            n = len(lookup["rows"])
+        elif table.get("driving_fk"):
+            return None
+        else:
+            n = int(table["records"])
+        count = len(self.relations(table))
+        return n, (np.repeat(np.arange(count), self.relation_shares(table, n)) if count > 1 else None)
+
+    def wanted_parents(self, table, column, rows):
+        """
+        How many records of each relationship of a table need a record to
+        point at with one foreign key column: all of them but the ones the
+        column leaves empty (see null_mask). `rows` is what planned_rows says
+        about the table; one number for a table with fewer than two
+        relationships.
+        """
+        n, row_relation = rows
+        share = self.null_share(table, column)
+        wanted = ~self.null_mask(table["label"], column["name"], n, share) if share > 0 else np.ones(n, dtype=bool)
+        if row_relation is None:
+            return [int(wanted.sum())]
+        return [int(wanted[row_relation == relation].sum()) for relation in range(len(self.relations(table)))]
+
+    def missing_need(self, table, ask):
+        """
+        What one relationship of another table is missing in the table just
+        generated (see RelationKey.createMissing in src/table/model.ts): how
+        many records right now (`deficit`), how many it could be at most
+        (`most`), and the conditions they have to meet. `None` where it asks
+        for nothing.
+
+        Missing is ONE record where none meets the conditions: the foreign key
+        then has something to point at. A foreign key that has to be unique
+        needs a record of its own for every record of its relationship — there
+        it is what those records need, less what the table has for them, as
+        far as the number of records of the asking table is known by now (see
+        planned_rows).
+        """
+        label = table["label"]
+        asking = self.tables.get(ask.get("table"))
+        relation = ask.get("relation")
+        column = next((c for c in asking["columns"] if c["name"] == ask.get("column")), None) if asking else None
+        if column is None or not isinstance(relation, int) or column.get("fk_table") != label:
+            return None
+        conditions = self.relation_conditions(asking, column, relation)
+        if not conditions:
+            return None
+        subject = f"{self.where(asking, column)}{self.in_relation(asking, relation)}"
+        late = self.late_columns(table)
+        for condition in conditions:
+            if condition.get("column") in late:
+                raise RuntimeError(
+                    f'{subject}: missing records cannot be created in {label} — the condition on '
+                    f'"{condition.get("column")}" looks at a column that is filled in afterwards'
+                )
+        keys = self.values(label, column.get("fk_column"))
+        if keys is None:
+            raise RuntimeError(f'{subject}: referenced values {label}.{column.get("fk_column")} are not available')
+        keys = pd.Series(keys).reset_index(drop=True)
+        codes = pd.factorize(keys)[0]
+        has_key = keys.notna().to_numpy()
+        found = {}
+
+        def candidates(other):
+            """The distinct keys the column can point at in one relationship of its table (see fk_candidates)."""
+            if other not in found:
+                mask = self.fk_condition_mask(asking, column, other)
+                found[other] = np.unique(codes[np.flatnonzero(has_key if mask is None else has_key & mask)])
+            return found[other]
+
+        mine = candidates(relation)
+        one = {"deficit": 0 if len(mine) > 0 else 1, "most": 1, "conditions": conditions}
+        rows = self.planned_rows(asking)
+        if rows is None:
+            # How many records will ask is not known yet: that there is one to point at is all that can be seen to.
+            return one
+        wanted = self.wanted_parents(asking, column, rows)
+        own = wanted[relation] if relation < len(wanted) else 0
+        if own == 0:
+            # No record of the relationship points anywhere: nothing is missing.
+            return {**one, "deficit": 0}
+        unique, _composite_key = self.unique_plan(asking)
+        if column["name"] not in unique:
+            return one
+        # Every parent at most once across the relationships, which take theirs
+        # one after the other (see unique_parents): at worst every parent an
+        # earlier one takes is one of these.
+        lost = 0
+        for _size, other in sorted((len(candidates(other)), other) for other in range(len(wanted))):
+            if other == relation:
+                break
+            lost += min(wanted[other], int(np.isin(candidates(other), mine).sum()))
+        return {"deficit": max(own - max(len(mine) - lost, 0), 0), "most": sum(wanted), "conditions": conditions}
+
+    def fill_missing(self, table, n):
+        """
+        Called once a table is generated: creates the records relationships of
+        other tables are missing in it (see missing_need) and returns the
+        number of records the table has then.
+
+        Whether a record is missing only the generated values can tell. So the
+        table is generated — and where records are missing, generated AGAIN
+        with that many on top, made to meet the conditions (see
+        plan_additional). Its own records can come out differently then (a
+        column that has to be unique draws among more records), so what is
+        missing is counted once more afterwards; the last time round every
+        relationship gets as many records as it could be missing at all.
+        """
+        label = table["label"]
+        asks = table.get("missing_records") or []
+        if not asks:
+            return n
+        created = [0] * len(asks)
+        for attempt in range(MISSING_PASSES + 1):
+            needs = [self.missing_need(table, ask) for ask in asks]
+            short = [number for number, need in enumerate(needs) if need is not None and need["deficit"] > 0]
+            if not short:
+                return n
+            if attempt == MISSING_PASSES:
+                break
+            groups = []
+            for number, (ask, need) in enumerate(zip(asks, needs)):
+                if need is None:
+                    continue
+                if need["deficit"] > 0:
+                    created[number] = (
+                        need["most"] if attempt == MISSING_PASSES - 1 else min(need["most"], created[number] + need["deficit"])
+                    )
+                    asking = self.tables[ask["table"]]
+                    emit(
+                        "log",
+                        table=label,
+                        message=(
+                            f'{ask["table"]}.{ask["column"]}{self.in_relation(asking, ask["relation"])} is missing '
+                            f'{need["deficit"]} record{"" if need["deficit"] == 1 else "s"} that meet'
+                            f'{"s" if need["deficit"] == 1 else ""} {self.describe_conditions(need["conditions"])} — '
+                            f"generating {label} again with {created[number]} such "
+                            f'record{"" if created[number] == 1 else "s"}.'
+                        ),
+                    )
+                groups += self.missing_groups(ask, need["conditions"], created[number])
+            self.missing[label] = groups
+            # From scratch: nothing of the time before is kept.
+            for key in [key for key in self.lookup_row_indices if key[0] == label]:
+                del self.lookup_row_indices[key]
+            self.unfinished.pop(label, None)
+            n = self.run_table(table)
+        ask, need = asks[short[0]], needs[short[0]]
+        asking = self.tables[ask["table"]]
+        column = next(c for c in asking["columns"] if c["name"] == ask["column"])
+        raise RuntimeError(
+            f'{self.where(asking, column)}{self.in_relation(asking, ask["relation"])}: {need["deficit"]} of the records it '
+            f'needs in {label} are still missing after generating the table {MISSING_PASSES + 1} times — the records '
+            f'created there need a value in {label}.{column.get("fk_column")} that no other record has'
+        )
+
     def asking(self, group):
-        """The foreign key that asks for a group of additional records, as the messages of its conditions name it."""
+        """The foreign key a group of records was created for, as the messages of its conditions name it."""
         return {"label": group.get("table")}, {"name": group.get("column")}
 
     def conditions_met(self, group, conditions, values, ctype):
@@ -2388,8 +2612,8 @@ class Runner:
     def pin_lookup_rows(self, table, column, n):
         """
         Called before a column that reads a lookup list is generated: the
-        additional records of the table get rows of that list which meet the
-        conditions on the columns read from it. Settling the ROW rather than
+        records created in the table for others (see plan_additional) get rows
+        of that list which meet the conditions on the columns read from it. Settling the ROW rather than
         the value keeps what else is read from the list in step — the status
         "shipped" and the flag "completed" still come from one row.
         """
@@ -2425,8 +2649,8 @@ class Runner:
             if weights.sum() <= 0:
                 raise RuntimeError(
                     f'{self.where(*self.asking(group))}: no row of lookup list "{list_name}" meets '
-                    f'{self.describe_conditions(conditions)}, so no additional record of '
-                    f'{table["label"]} can either'
+                    f'{self.describe_conditions(conditions)}, so no missing record can be created in '
+                    f'{table["label"]}'
                 )
             if indices is None:
                 indices = np.array(self.lookup_indices(table, list_name, n), dtype=np.int64, copy=True)
@@ -2437,8 +2661,9 @@ class Runner:
 
     def meet_conditions(self, table, column, n):
         """
-        Called once a column is generated: makes the additional records of the
-        table meet the conditions that look at this column.
+        Called once a column is generated: makes the records created in the
+        table for others (see plan_additional) meet the conditions that look
+        at this column.
 
         A value the conditions name (`=`, `in`) is simply set — one of them at
         random where there are several. Where they only fence the value in
@@ -2494,7 +2719,7 @@ class Runner:
                 generator_id = (column.get("generator") or {}).get("id", "")
                 if not self.draws_again(column):
                     raise RuntimeError(
-                        f"{subject} cannot be met by the additional records of {label}: the values of {name} follow from "
+                        f"{subject} cannot be met by the records created in {label}: the values of {name} follow from "
                         f'the rest of the record (generator "{generator_id}") and cannot be drawn again — '
                         'compare with "=" or "in" to have the value set'
                     )
@@ -2508,7 +2733,7 @@ class Runner:
                         break
                 else:
                     raise RuntimeError(
-                        f"{subject}: {int(miss.sum())} of the {len(rows)} additional records of {label} still do not "
+                        f"{subject}: {int(miss.sum())} of the {len(rows)} records created in {label} still do not "
                         f"meet it after {ADDITIONAL_ATTEMPTS} attempts — the generator of {label}.{name} does not yield "
                         "such values"
                     )
@@ -2528,8 +2753,9 @@ class Runner:
 
     def check_additional(self, table, late=False):
         """
-        The last word on the additional records of a table: every one of them
-        meets every condition it was created for — or the run stops. What was
+        The last word on the records created in a table for others (see
+        plan_additional): every one of them meets every condition it was
+        created for — or the run stops. What was
         set can be undone later (a column that has to be unique draws its
         duplicates again), and records that only claim to fit would be worse
         than none. `late` asks about the conditions on the columns that were
@@ -2545,7 +2771,7 @@ class Runner:
                     continue
                 subject = f'{self.where(*self.asking(group))}: {self.describe_conditions([condition])}'
                 if name not in self.data[label]:
-                    raise RuntimeError(f'{subject} cannot be met by additional records — {label} has no column "{name}"')
+                    raise RuntimeError(f'{subject} cannot be met by created records — {label} has no column "{name}"')
                 values = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[group["rows"]]
                 miss = ~self.conditions_met(group, [condition], values, types.get(name))
                 if miss.any():
@@ -2555,7 +2781,7 @@ class Runner:
                         else ""
                     )
                     raise RuntimeError(
-                        f"{subject}: {int(miss.sum())} of the {len(values)} additional records of {label} do not meet it{why}"
+                        f"{subject}: {int(miss.sum())} of the {len(values)} records created in {label} do not meet it{why}"
                     )
 
     def null_mask(self, label, name, n, share):
@@ -2600,7 +2826,7 @@ class Runner:
         of this attempt's own — so that asking for uniqueness changes nothing
         about the values that were unique to begin with. `kind` keeps the
         streams of the two who ask apart: uniqueness, and the conditions the
-        additional records of a table have to meet (see meet_conditions).
+        records created in a table for others have to meet (see meet_conditions).
         """
         generator = column.get("generator") or {}
         params = generator.get("params", {})
@@ -2832,8 +3058,8 @@ class Runner:
         """
         label = table["label"]
         late = self.late_columns(table)
-        # The records other tables add to this one need a parent of their own, too.
-        asked = sum(max(int(group.get("count") or 0), 0) for group in table.get("additional_records") or [])
+        # The records created in this one for other tables need a parent of their own, too.
+        asked = sum(max(int(group.get("count") or 0), 0) for group in self.missing.get(label) or [])
         for column in table["columns"]:
             name = column["name"]
             gen_id = (column.get("generator") or {}).get("id", "")
@@ -2873,12 +3099,12 @@ class Runner:
         foreign key column that the relationships restrict: no more than the
         records each of them can point at — less what the relationships that
         take their parents before it (see unique_order) may take away from
-        those, and less the parents the records other tables add need.
+        those, and less the parents the records created for other tables need.
         """
         count = len(shares)
         keys, _everything = self.fk_candidates(table, column, None)
         codes = pd.factorize(keys)[0]
-        # The additional records follow the others, one relationship after the other (see run_table).
+        # The records created for other tables follow the others, one relationship after the other (see run_table).
         extra = [len(range(relation, asked, count)) for relation in range(count)]
         shares = list(shares)
         earlier = []
@@ -2950,14 +3176,14 @@ class Runner:
             n = len(lookup["rows"])
             self.lookup_row_indices[(label, driving_lookup)] = np.arange(n, dtype=np.int64)
             if several:
-                # The list rows shared out evenly, one relationship after the other.
-                self.row_relation = np.repeat(np.arange(len(relations)), self.relation_shares(len(relations), n))
-            asked = next((g for g in table.get("additional_records") or [] if int(g.get("count") or 0) > 0), None)
+                # The list rows shared out by the shares, one relationship after the other.
+                self.row_relation = np.repeat(np.arange(len(relations)), self.relation_shares(table, n))
+            asked = next(iter(table.get("missing_records") or []), None)
             if asked is not None:
                 # One record per list row, each row once: there is none left for another record.
                 raise RuntimeError(
                     f'{self.where(*self.asking(asked))}: table {label} gets exactly one record per row of lookup list '
-                    f'"{driving_lookup}", so no additional records can be created in it'
+                    f'"{driving_lookup}", so no missing records can be created in it'
                 )
         elif table.get("driving_fk"):
             driving = table["driving_fk"]
@@ -2984,20 +3210,18 @@ class Runner:
 
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
             # Every relationship creates records of its own for the records the
-            # foreign key can point at in it — as many per record as it says
-            # itself, or as the project says for the table. One after the
-            # other; a table without relationships is the one case of all records.
+            # foreign key can point at in it — as many per record as the project
+            # says for the table. One after the other; a table without
+            # relationships is the one case of all records.
             parts = []
             for relation in range(len(relations)) if relations else [None]:
-                own = relations[relation].get("records") if relation is not None else None
-                low, high = (int(own["min"]), int(own["max"])) if own else (lo, hi)
                 parent_values = parents_in(relation)
-                counts = self.rng.integers(low, high + 1, size=len(parent_values))
+                counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
                 # The driving FK column is produced right during row construction:
                 # every record of the referenced table gets `counts` related
                 # records. Repeated by position, which keeps the parent's type.
                 children = parent_values.iloc[np.repeat(np.arange(len(parent_values)), counts)]
-                parts.append({"relation": relation, "parents": parent_values, "children": children, "low": low, "high": high})
+                parts.append({"relation": relation, "parents": parent_values, "children": children})
             taken = (
                 parts[0]["children"].reset_index(drop=True)
                 if len(parts) == 1
@@ -3013,7 +3237,7 @@ class Runner:
                     if part["children"].duplicated().any():
                         raise RuntimeError(
                             f"Column {label}.{driving_name}{self.in_relation(table, part['relation'])} must be unique, but "
-                            f"the number of records per record of {parent_label} is {part['low']}..{part['high']} — use "
+                            f"the number of records per record of {parent_label} is {lo}..{hi} — use "
                             f'"1" or "0..1" in the project, or a value of {parent_label}.{parent_column} that occurs '
                             "only once"
                         )
@@ -3024,8 +3248,8 @@ class Runner:
                 )
             total = self.plan_additional(table, n)
             if total > n:
-                # The additional records need a parent, too: one of the same
-                # records, drawn as a foreign key that does not decide the rows
+                # The records created for other tables need a parent, too: one of the
+                # same records, drawn as a foreign key that does not decide the rows
                 # draws it — or, where every parent has one record at most, one
                 # of those that are still without. With several relationships
                 # they take turns, and each record gets a parent of its own one.
@@ -3042,7 +3266,7 @@ class Runner:
                         if len(free) < len(rows):
                             raise RuntimeError(
                                 f"Column {label}.{driving_name}{self.in_relation(table, part['relation'])} must be unique, "
-                                f"but the {len(rows)} additional records of {label} need a record of {parent_label} of "
+                                f"but the {len(rows)} records created in {label} need a record of {parent_label} of "
                                 f"their own and only {len(free)} are without one"
                             )
                         picked = free.iloc[self.rng.permutation(len(free))[: len(rows)]]
@@ -3065,14 +3289,14 @@ class Runner:
                 self.meet_conditions(table, driving_column, n)
         else:
             n = int(table["records"])
-            shares = self.relation_shares(len(relations), n) if several else None
+            shares = self.relation_shares(table, n) if several else None
             if self.plan.get("preview"):
                 n, shares = self.preview_records(table, n, unique, shares)
             own = n
             n = self.plan_additional(table, n)
             if several:
                 # The table's own records one relationship after the other, the
-                # records other tables add to it taking turns.
+                # records created in it for other tables taking turns.
                 self.row_relation = np.concatenate(
                     [np.repeat(np.arange(len(relations)), shares), np.arange(n - own) % len(relations)]
                 )
@@ -4135,7 +4359,8 @@ class Runner:
         for index, table in enumerate(ordered):
             label = table["label"]
             emit("table_start", table=label, index=index, total=total)
-            n = self.run_table(table)
+            # ...and once more where relationships of other tables are missing records in it.
+            n = self.fill_missing(table, self.run_table(table))
             started.add(label)
             if label in self.unfinished:
                 # Some of its columns wait for tables that follow. What is

@@ -65,7 +65,7 @@ test('an edge names the conditions a relationship has for its foreign key, and n
 	const narrowed = related([
 		{
 			name: '',
-			records: '',
+			share: '',
 			keys: [
 				{
 					column: 'customer',
@@ -92,34 +92,35 @@ test('an edge names the conditions a relationship has for its foreign key, and n
 	const [plain] = diagramOf(['customers.td', customers], ['orders.td', orders]).edges;
 	assert.equal(plain.conditions, undefined);
 	// A relationship that says nothing about the foreign key leaves the edge as it is.
-	const [silent] = diagramOf(['customers.td', customers], ['orders.td', related([{ name: 'x', records: '2', keys: [] }])]).edges;
+	const [silent] = diagramOf(['customers.td', customers], ['orders.td', related([{ name: 'x', share: '2', keys: [] }])]).edges;
 	assert.equal(silent.conditions, undefined);
 });
 
-test('an edge tells several relationships apart by their names, and says which has a number of records of its own', () => {
+test('an edge tells several relationships apart by their names', () => {
 	const several = related([
-		{ name: 'named', records: '0..2', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] },
-		{ name: '', records: '', keys: [] },
-		{ name: '', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Grace' }] }] },
+		{ name: 'named', share: '70', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] },
+		{ name: '', share: '', keys: [] },
+		{ name: '', share: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Grace' }] }] },
 	]);
 	const [edge] = diagramOf(['customers.td', customers], ['orders.td', several]).edges;
 	// The one without a name is told by its position.
-	assert.deepEqual(edge.conditions, ['named (0..2): name = Ada', '3: name = Grace']);
+	assert.deepEqual(edge.conditions, ['named: name = Ada', '3: name = Grace']);
 	// A single relationship is only named where it has a name.
-	const single = related([{ name: 'named', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] }]);
+	const single = related([{ name: 'named', share: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] }]);
 	assert.deepEqual(diagramOf(['customers.td', customers], ['orders.td', single]).edges[0].conditions, ['named: name = Ada']);
 });
 
-test('an edge says how many records the relationships add to the table it points at', () => {
-	const asking = (...additional: string[]) =>
-		related(additional.map((additionalRecords) => ({ name: '', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '!=', value: '' }], additionalRecords }] })));
-	const additional = (orderTable: Table) => diagramOf(['customers.td', customers], ['orders.td', orderTable]).edges[0].additional;
-	assert.equal(additional(asking('25')), 25);
-	assert.equal(additional(asking('')), undefined);
-	assert.equal(additional(asking('viele')), undefined);
-	assert.equal(additional(orders), undefined);
-	// All of them together; one that is no number adds nothing.
-	assert.equal(additional(asking('25', '5', 'viele')), 30);
+test('an edge says where a relationship has the records it is missing created in the table it points at', () => {
+	const asking = (...createMissing: boolean[]) =>
+		related(createMissing.map((tick) => ({ name: '', share: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '!=', value: '' }], createMissing: tick }] })));
+	const creates = (orderTable: Table) => diagramOf(['customers.td', customers], ['orders.td', orderTable]).edges[0].createsMissing;
+	assert.equal(creates(asking(true)), true);
+	assert.equal(creates(asking(false)), undefined);
+	assert.equal(creates(orders), undefined);
+	// One of several is enough.
+	assert.equal(creates(asking(false, true, false)), true);
+	// A tick without conditions asks for nothing.
+	assert.equal(creates(related([{ name: '', share: '', keys: [{ column: 'customer', conditions: [], createMissing: true }] }])), undefined);
 });
 
 test('PK and FK columns are key columns', () => {

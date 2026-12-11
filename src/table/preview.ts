@@ -11,7 +11,7 @@ import { resolveAnyInterpreter } from '../project/python';
 import {
 	Plan,
 	PlanTable,
-	attachAdditionalRecords,
+	attachMissingRecords,
 	buildPlanColumns,
 	buildPlanRelations,
 	toPlanCustomGenerators,
@@ -148,16 +148,15 @@ export function previewTables(
 			// A leading lookup list also governs the preview — the record count
 			// then comes from the list, not from PREVIEW_LIMIT.
 			driving_lookup: table.drivingLookup.trim() || null,
-			additional_records: [],
-			// No foreign key decides the records of a preview: a relationship's own number of them is not read.
-			relations: buildPlanRelations(table, label, errors, false),
+			missing_records: [],
+			relations: buildPlanRelations(table, label, errors),
 			columns: buildPlanColumns(table, label, generators, errors, usedCustomGenerators),
 			output: toPlanOutput(table, label, generators),
 		});
 	}
-	// The records a foreign key adds to the table it points at are part of the
-	// preview as well — a handful of them: enough to see the reference at work.
-	attachAdditionalRecords(tables, errors, PREVIEW_LIMIT);
+	// The records a relationship is missing in the table it points at are
+	// created in a preview as well: it shows the reference at work.
+	attachMissingRecords(tables, errors);
 	return tables;
 }
 

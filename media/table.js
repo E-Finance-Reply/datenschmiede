@@ -72,8 +72,8 @@
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
 	 * @typedef {{column:string,operator:string,value:string,connector?:string}} FkCondition One condition of a relationship on a foreign key (counterpart to FkCondition in src/table/model.ts).
-	 * @typedef {{column:string,conditions:FkCondition[],additionalRecords?:string}} RelationKey What a relationship says about one foreign key column (counterpart to RelationKey in src/table/model.ts).
-	 * @typedef {{name:string,records:string,keys:RelationKey[]}} Relation One relationship of the table: for all its foreign keys at once, which records each can point at (counterpart to Relation in src/table/model.ts).
+	 * @typedef {{column:string,conditions:FkCondition[],createMissing?:boolean}} RelationKey What a relationship says about one foreign key column (counterpart to RelationKey in src/table/model.ts).
+	 * @typedef {{name:string,share:string,keys:RelationKey[]}} Relation One relationship of the table: for all its foreign keys at once, which records each can point at (counterpart to Relation in src/table/model.ts).
 	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkDeferred?:boolean,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
 	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
@@ -353,7 +353,7 @@
 			// The relationships as the tab edits them: a list of complete entries.
 			state.relations = (Array.isArray(state.relations) ? state.relations : []).map((relation) => ({
 				name: typeof relation.name === 'string' ? relation.name : '',
-				records: typeof relation.records === 'string' ? relation.records : '',
+				share: typeof relation.share === 'string' ? relation.share : '',
 				keys: (Array.isArray(relation.keys) ? relation.keys : []).map((key) => ({
 					...key,
 					column: typeof key.column === 'string' ? key.column : '',
@@ -453,13 +453,13 @@
 	}
 
 	/**
-	 * The number of additional matching records an entry of a relationship
-	 * asks for, as typed — empty where it asks for none (counterpart to
-	 * relationAdditionalRecordsOf in src/table/model.ts).
+	 * `true` where an entry of a relationship asks for the records that are
+	 * missing in the referenced table to be created — never without conditions
+	 * (counterpart to relationCreatesMissing in src/table/model.ts).
 	 * @param {RelationKey | undefined} key
 	 */
-	function relationAdditionalRecordsOf(key) {
-		return key && key.conditions.length > 0 ? (key.additionalRecords || '').trim() : '';
+	function relationCreatesMissing(key) {
+		return !!key && key.conditions.length > 0 && key.createMissing === true;
 	}
 
 	/**
@@ -511,43 +511,87 @@
 	}
 
 	/**
-	 * Parses a number of records per referenced record: `2`, or `0..3` — the
-	 * counterpart to parseCardinality in src/table/cardinality.ts.
+	 * Parses the share of a relationship: a number from 0 on, with a point or a
+	 * comma — the counterpart to parseRelationShare in src/table/model.ts.
 	 * @param {string} raw
-	 * @returns {{min:number,max:number} | null}
+	 * @returns {number | null}
 	 */
-	function parseCardinality(raw) {
-		const match = /^\s*(\d+)\s*(?:\.\.\s*(\d+)\s*)?$/.exec(raw || '');
-		if (!match) {
+	function parseRelationShare(raw) {
+		const text = (raw || '').trim().replace(',', '.');
+		if (!/^\d+(\.\d+)?$/.test(text)) {
 			return null;
 		}
-		const min = Number(match[1]);
-		const max = match[2] !== undefined ? Number(match[2]) : min;
-		return min > max || !Number.isSafeInteger(max) ? null : { min, max };
+		const share = Number(text);
+		return Number.isFinite(share) ? share : null;
 	}
 
 	/**
-	 * What is wrong with the number of records a relationship sets for itself,
-	 * or '' — the counterpart to the `relation-records-*` checks of
-	 * validateRelations in src/table/validation.ts.
+	 * The part of the table's records every relationship gets, from 0 to 1: the
+	 * shares are weights, and without any the records are shared out evenly.
+	 * `null` while they cannot be read — one is missing, is no number, or all
+	 * are 0 (counterpart to relationFractions in src/table/model.ts).
+	 * @returns {number[] | null}
+	 */
+	function relationFractions() {
+		const relations = relationsOf();
+		const typed = relations.map((relation) => (relation.share || '').trim());
+		if (typed.every((share) => share === '')) {
+			return relations.map(() => 1 / relations.length);
+		}
+		const weights = typed.map((share) => (share === '' ? null : parseRelationShare(share)));
+		const total = weights.reduce((sum, weight) => sum + (weight || 0), 0);
+		if (weights.some((weight) => weight === null) || total <= 0) {
+			return null;
+		}
+		return weights.map((weight) => (weight || 0) / total);
+	}
+
+	/**
+	 * What is wrong with the share of a relationship, or nothing — the
+	 * counterpart to the `relation-share-*` checks of validateRelations in
+	 * src/table/validation.ts. A share nothing reads is a warning only.
+	 * @param {Relation} relation
+	 * @returns {{message:string,warning:boolean}}
+	 */
+	function relationShareProblem(relation) {
+		const relations = relationsOf();
+		const shares = relations.map((entry) => (entry.share || '').trim());
+		const share = (relation.share || '').trim();
+		if (relations.length < 2) {
+			// Nothing to share the records with.
+			return { message: share === '' ? '' : strings.relationShareSingleError, warning: true };
+		}
+		if (shares.every((entry) => entry === '')) {
+			return { message: '', warning: false };
+		}
+		if (drivingFkColumn()) {
+			return { message: share === '' ? '' : strings.relationShareUnusedError, warning: true };
+		}
+		if (share === '') {
+			return { message: strings.relationShareMissingError, warning: false };
+		}
+		if (parseRelationShare(share) === null) {
+			return { message: strings.relationShareInvalidError, warning: false };
+		}
+		const zero = shares.every((entry) => parseRelationShare(entry) === 0);
+		return { message: zero ? strings.relationShareZeroError : '', warning: false };
+	}
+
+	/**
+	 * The part of the table's records a relationship gets, as the text next to
+	 * its share: `70 %` — empty where the shares are not read or cannot be.
 	 * @param {Relation} relation
 	 */
-	function relationRecordsProblem(relation) {
-		const raw = (relation.records || '').trim();
-		if (raw === '') {
+	function relationSharePercentText(relation) {
+		const relations = relationsOf();
+		const fractions = relations.length > 1 && !drivingFkColumn() ? relationFractions() : null;
+		const index = relations.indexOf(relation);
+		if (!fractions || index < 0) {
 			return '';
 		}
-		const cardinality = parseCardinality(raw);
-		if (!cardinality) {
-			return strings.relationRecordsInvalidError;
-		}
-		const driving = drivingFkColumn();
-		if (!driving) {
-			return strings.relationRecordsUnusedError;
-		}
-		const keys = primaryKeyColumns();
-		const unique = !!driving.unique || (keys.length === 1 && keys[0] === driving);
-		return cardinality.max > 1 && unique ? strings.relationRecordsUniqueError.replace('{0}', raw) : '';
+		const percent = Math.round(fractions[index] * 1000) / 10;
+		const text = percent.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 });
+		return strings.relationSharePercent.replace('{0}', text);
 	}
 
 	/**
@@ -561,27 +605,23 @@
 	}
 
 	/**
-	 * What is wrong with the number of additional records an entry of a
-	 * relationship asks for, or '' — the counterpart to
-	 * validateFkAdditionalRecords in src/table/validation.ts.
+	 * Why an entry of a relationship cannot have the records it is missing
+	 * created, or '' — the counterpart to validateCreateMissing in
+	 * src/table/validation.ts.
 	 * @param {Column} column The foreign key column the entry is about.
 	 * @param {RelationKey | undefined} key
 	 */
-	function fkAdditionalProblem(column, key) {
-		const raw = relationAdditionalRecordsOf(key);
-		if (raw === '') {
+	function fkCreateMissingProblem(column, key) {
+		if (!relationCreatesMissing(key)) {
 			return '';
 		}
-		if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < 1) {
-			return strings.fkAdditionalInvalidError;
-		}
 		if (isSelfReference(column)) {
-			return strings.fkAdditionalSelfError;
+			return strings.fkCreateMissingSelfError;
 		}
 		// A table led by a lookup list has one record per list row, and no more.
 		const known = tableOptions.find((t) => t.label === column.fkTable.trim());
 		const list = known && typeof known.drivingLookup === 'string' ? known.drivingLookup.trim() : '';
-		return list ? strings.fkAdditionalLookupLedError.replace('{0}', column.fkTable.trim()).replace('{1}', list) : '';
+		return list ? strings.fkCreateMissingLookupLedError.replace('{0}', column.fkTable.trim()).replace('{1}', list) : '';
 	}
 
 	/**
@@ -2582,9 +2622,9 @@
 			if (entries.length > 1) {
 				return `${text} (${strings.fkGeneratorRelations.replace('{0}', String(entries.length))})`;
 			}
-			// "+25": the records that meet them and are created on top.
-			const additional = relationAdditionalRecordsOf(entries[0].key);
-			return `${text} (${fkConditionsText(entries[0].key.conditions)}${additional ? `; +${additional}` : ''})`;
+			// ...and that such records are created where they are missing.
+			const creates = relationCreatesMissing(entries[0].key) ? `; ${strings.fkGeneratorCreatesMissing}` : '';
+			return `${text} (${fkConditionsText(entries[0].key.conditions)}${creates})`;
 		}
 		if (!config || !config.id) {
 			return '';
@@ -2821,9 +2861,9 @@
 						return problems[0].message;
 					}
 				}
-				const additionalProblem = fkAdditionalProblem(column, key);
-				if (additionalProblem) {
-					return additionalProblem;
+				const missingProblem = fkCreateMissingProblem(column, key);
+				if (missingProblem) {
+					return missingProblem;
 				}
 			}
 			if (toItself && fkDeferredOf(column)) {
@@ -4407,9 +4447,9 @@
 	/**
 	 * The relationships tab: for all foreign keys of the table at once, which
 	 * records each of them can point at (see Relation in src/table/model.ts).
-	 * One card per relationship — its name, its own number of records where a
-	 * foreign key decides them, and per foreign key column the conditions the
-	 * referenced record has to meet. Like everywhere in the editor, a change is
+	 * One card per relationship — its name, its share of the table's records
+	 * where there are several and no foreign key decides them, and per foreign
+	 * key column the conditions the referenced record has to meet. Like everywhere in the editor, a change is
 	 * written as it is made.
 	 */
 	function renderRelationsTab() {
@@ -4418,7 +4458,7 @@
 		const foreignKeys = state.columns.filter((column) => column.fk && (column.name || '').trim() !== '');
 
 		const addRelation = () => {
-			state.relations = [...relations, { name: '', records: '', keys: [] }];
+			state.relations = [...relations, { name: '', share: '', keys: [] }];
 			postEdit();
 			render();
 			const names = app.querySelectorAll('input[data-role="relation-name"]');
@@ -4450,17 +4490,25 @@
 
 		section.appendChild(el('p', { className: 'hint', text: strings.relationsValueHint }));
 		const driving = drivingFkColumn();
-		if (driving) {
-			// What the "records" field of every relationship is about.
+		if (relations.length > 1) {
+			// How the records of the table come to the relationships: by their
+			// shares — or, where a foreign key decides the records, by what it
+			// can point at in each of them.
 			section.appendChild(
 				el('p', {
 					className: 'hint',
-					text: strings.relationRecordsHint.replace('{0}', driving.name.trim()).replace('{1}', driving.fkTable.trim()),
+					text: driving
+						? // The column is named twice in it.
+							strings.relationShareDrivingHint.replace(/\{0\}/g, () => driving.name.trim()).replace('{1}', () => driving.fkTable.trim())
+						: strings.relationShareHint,
 				}),
 			);
 		}
+		// Every share says something about the others: all of them are marked anew when one changes.
+		/** @type {(() => void)[]} */
+		const shareMarks = [];
 		relations.forEach((relation, index) => {
-			section.appendChild(renderRelationCard(relation, index, foreignKeys, driving));
+			section.appendChild(renderRelationCard(relation, index, foreignKeys, driving, shareMarks));
 		});
 		return section;
 	}
@@ -4471,8 +4519,9 @@
 	 * @param {number} index
 	 * @param {Column[]} foreignKeys The foreign key columns of the table, in grid order.
 	 * @param {Column | undefined} driving The foreign key that decides the records of the table, if one does.
+	 * @param {(() => void)[]} shareMarks What marks the share fields of the tab anew; the card adds its own.
 	 */
-	function renderRelationCard(relation, index, foreignKeys, driving) {
+	function renderRelationCard(relation, index, foreignKeys, driving, shareMarks) {
 		const card = el('section', { className: 'card relation-card' });
 		const title = strings.relationTitle.replace('{0}', String(index + 1));
 		card.setAttribute('role', 'group');
@@ -4502,35 +4551,47 @@
 		nameField.appendChild(nameInput);
 		head.appendChild(nameField);
 
-		// Its own number of records per referenced record: only a foreign key
-		// that decides the records reads it. Without one the field is shown
-		// only while it holds something — so that it can be emptied.
-		if (driving || (relation.records || '').trim() !== '') {
-			const recordsField = el('div', { className: 'field relation-records' });
-			const recordsLabel = el('label', { text: strings.relationRecordsLabel });
-			const recordsInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
-			recordsInput.type = 'text';
-			recordsInput.id = `relation-records-${index}`;
-			recordsLabel.htmlFor = recordsInput.id;
-			recordsInput.placeholder = strings.relationRecordsPlaceholder;
-			recordsInput.value = relation.records || '';
-			const markRecords = () => {
-				const problem = relationRecordsProblem(relation);
-				updateFieldError(recordsInput, problem, problem !== '');
+		// Its share of the table's records: read where there are several
+		// relationships and no foreign key decides the records. Elsewhere the
+		// field is shown only while it holds something — so that it can be emptied.
+		if ((relationsOf().length > 1 && !driving) || (relation.share || '').trim() !== '') {
+			const shareField = el('div', { className: 'field relation-share' });
+			const shareLabel = el('label', { text: strings.relationShareLabel });
+			const shareRow = el('div', { className: 'relation-share-row' });
+			const shareInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+			shareInput.type = 'text';
+			shareInput.inputMode = 'decimal';
+			shareInput.id = `relation-share-${index}`;
+			shareLabel.htmlFor = shareInput.id;
+			shareInput.placeholder = strings.relationSharePlaceholder;
+			shareInput.value = relation.share || '';
+			// What the share comes to among the others: "70 %".
+			const sharePercent = el('span', { className: 'relation-share-percent' });
+			const markShare = () => {
+				const problem = relationShareProblem(relation);
+				updateFieldError(shareInput, problem.message, problem.message !== '' && !problem.warning);
+				shareInput.classList.toggle('has-warning', problem.message !== '' && problem.warning);
+				if (problem.message !== '') {
+					shareInput.title = problem.message;
+				}
+				sharePercent.textContent = problem.message === '' ? relationSharePercentText(relation) : '';
 			};
+			shareMarks.push(markShare);
 			bindText(
-				recordsInput,
+				shareInput,
 				(v) => {
-					relation.records = v.trim();
-					markRecords();
+					relation.share = v.trim();
+					shareMarks.forEach((mark) => mark());
 				},
 				postEditDebounced,
 				postEdit,
 			);
-			recordsField.appendChild(recordsLabel);
-			recordsField.appendChild(recordsInput);
-			head.appendChild(recordsField);
-			markRecords();
+			shareRow.appendChild(shareInput);
+			shareRow.appendChild(sharePercent);
+			shareField.appendChild(shareLabel);
+			shareField.appendChild(shareRow);
+			head.appendChild(shareField);
+			markShare();
 		}
 
 		const removeBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'icon-button icon-button-danger relation-remove' }));
@@ -4584,7 +4645,7 @@
 	 * What one relationship says about one foreign key column: one row per
 	 * condition — how it is joined with the one before it, a column of the
 	 * referenced table, a comparison and the value to compare with — the button
-	 * that adds one, and the number of additional matching records.
+	 * that adds one, and whether the records that are missing are created.
 	 * @param {Relation} relation
 	 * @param {number} relationIndex
 	 * @param {Column} column The foreign key column.
@@ -4769,9 +4830,8 @@
 				removeBtn.addEventListener('click', () => {
 					setConditions(conditionsOf().filter((candidate) => candidate !== condition));
 					if (conditionsOf().length === 0) {
-						// Without a condition there is nothing for additional records to meet.
-						additionalInput.value = '';
-						updateFieldError(additionalInput, '', false);
+						// Without a condition there is nothing for a record to be missing.
+						missingBox.checked = false;
 					}
 					postEdit();
 					renderRows();
@@ -4797,10 +4857,11 @@
 					? strings.relationKeyUnrestrictedSelf
 					: strings.relationKeyUnrestricted.replace('{0}', target);
 			note.hidden = note.textContent === '';
-			// Records that meet the conditions can only be asked for where there
-			// are conditions — and not of the table itself, whose records are
-			// the very ones that point.
-			additionalField.hidden = toItself || !restricted;
+			// Records can only be missing where there are conditions — and not
+			// in the table itself, whose records are the very ones that point:
+			// there the box is only shown to be unticked.
+			missingField.hidden = !restricted || (toItself && !relationCreatesMissing(entry()));
+			markMissing();
 		};
 
 		const addBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'link-button fk-condition-add' }));
@@ -4815,47 +4876,49 @@
 		});
 		block.appendChild(addBtn);
 
-		// How many records that meet the conditions a run creates in the
-		// referenced table on top of the ones it has anyway.
-		const additionalField = el('div', { className: 'field fk-additional' });
-		const additionalLabel = el('label', { text: strings.fkAdditionalLabel });
-		const additionalInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
-		additionalInput.type = 'text';
-		additionalInput.inputMode = 'numeric';
-		additionalInput.id = `relation-additional-${relationIndex}-${state.columns.indexOf(column)}`;
-		additionalLabel.htmlFor = additionalInput.id;
-		additionalInput.placeholder = strings.fkAdditionalPlaceholder;
-		additionalInput.value = (entry() || {}).additionalRecords || '';
-		const markAdditional = () => {
-			const problem = fkAdditionalProblem(column, entry());
-			updateFieldError(additionalInput, problem, problem !== '');
-			if (problem === '') {
-				// What the field is for, where it has nothing to complain about.
-				additionalInput.title = strings.fkAdditionalHint.replace('{0}', target);
-			}
+		// Whether a run creates the records the relationship is missing in the
+		// referenced table: one where none meets the conditions, and for a
+		// foreign key that has to be unique one for each of its records.
+		const missingField = el('div', { className: 'field fk-create-missing' });
+		const missingWrap = el('label', { className: 'checkbox-field' });
+		// Only as wide as its text, so that a click next to it does not tick the box.
+		missingWrap.style.alignSelf = 'flex-start';
+		const missingBox = /** @type {HTMLInputElement} */ (el('input'));
+		missingBox.type = 'checkbox';
+		missingBox.id = `relation-missing-${relationIndex}-${state.columns.indexOf(column)}`;
+		missingBox.checked = relationCreatesMissing(entry());
+		missingWrap.appendChild(missingBox);
+		missingWrap.appendChild(el('span', { text: strings.fkCreateMissingLabel }));
+		missingField.appendChild(missingWrap);
+		const missingHint = el('p', { className: 'hint' });
+		// Directly below the box it explains.
+		missingHint.style.margin = '0';
+		missingHint.id = `${missingBox.id}-hint`;
+		missingBox.setAttribute('aria-describedby', missingHint.id);
+		missingField.appendChild(missingHint);
+		const markMissing = () => {
+			// What stands in the way is said in place of the hint.
+			const problem = fkCreateMissingProblem(column, entry());
+			missingHint.textContent = problem || strings.fkCreateMissingHint.replace('{0}', target);
+			updateFieldError(missingBox, problem, problem !== '');
 		};
-		bindText(
-			additionalInput,
-			(v) => {
-				const key = entry();
-				if (!key) {
-					return;
-				}
-				const value = v.trim();
-				if (value === '') {
-					delete key.additionalRecords;
-				} else {
-					key.additionalRecords = value;
-				}
-				markAdditional();
-			},
-			postEditDebounced,
-			postEdit,
-		);
-		additionalField.appendChild(additionalLabel);
-		additionalField.appendChild(additionalInput);
-		block.appendChild(additionalField);
-		markAdditional();
+		missingBox.addEventListener('change', () => {
+			const key = entry();
+			if (!key) {
+				missingBox.checked = false;
+				return;
+			}
+			if (missingBox.checked) {
+				key.createMissing = true;
+			} else {
+				delete key.createMissing;
+			}
+			postEdit();
+			// A box that was only there to be unticked goes with its tick.
+			missingField.hidden = toItself && !missingBox.checked;
+			markMissing();
+		});
+		block.appendChild(missingField);
 
 		renderRows();
 		return block;

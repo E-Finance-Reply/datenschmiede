@@ -32,8 +32,8 @@ export interface CliStrings {
 	planPerParent: string;
 	/** `{1}` = the lookup list that leads the table. */
 	planPerLookupRow: string;
-	/** Records a foreign key adds to the table above: `{0}` = how many, `{1}` = the foreign key (`table.column`). */
-	planAdditional: string;
+	/** Below a table in which a relationship has the records it is missing created: `{0}` = its foreign key (`table.column`). */
+	planMissing: string;
 	pythonNotStarted: string;
 	pythonTooOld: string;
 	requirementsFileMissing: string;
@@ -123,7 +123,7 @@ Exit codes
 	planFixed: '  {0}: {1} records',
 	planPerParent: '  {0}: {1} for each record of {2}',
 	planPerLookupRow: '  {0}: one record for each row of lookup list "{1}"',
-	planAdditional: '    plus {0} that meet the conditions of {1}',
+	planMissing: '    plus the records that {0} is missing',
 	pythonNotStarted: 'The Python interpreter "{0}" could not be started: {1}',
 	pythonTooOld: 'The Python interpreter "{0}" is version {1} — Python 3.10 or newer is required.',
 	requirementsFileMissing: 'The requirements file "{0}" was not found.',
@@ -210,7 +210,7 @@ Rückgabewerte
 	planFixed: '  {0}: {1} Datensätze',
 	planPerParent: '  {0}: {1} je Datensatz von {2}',
 	planPerLookupRow: '  {0}: ein Datensatz je Zeile der Nachschlageliste „{1}“',
-	planAdditional: '    dazu {0}, die die Bedingungen von {1} erfüllen',
+	planMissing: '    dazu die Datensätze, die {0} fehlen',
 	pythonNotStarted: 'Der Python-Interpreter „{0}“ ließ sich nicht starten: {1}',
 	pythonTooOld: 'Der Python-Interpreter „{0}“ hat die Version {1} — nötig ist Python 3.10 oder neuer.',
 	requirementsFileMissing: 'Die Requirements-Datei „{0}“ wurde nicht gefunden.',

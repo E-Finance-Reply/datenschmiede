@@ -895,7 +895,7 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	padding: 16px 20px 18px;
 }
 
-/* Heading, name, number of records and the remove button in one row. */
+/* Heading, name, share of the records and the remove button in one row. */
 .relation-head {
 	display: flex;
 	align-items: flex-end;
@@ -920,8 +920,26 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	max-width: 340px;
 }
 
-.relation-records {
-	flex: 0 0 150px;
+.relation-share {
+	flex: 0 0 190px;
+}
+
+/* The share as typed, and next to it what it comes to: "= 70 %". */
+.relation-share-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.relation-share-row .text-input {
+	flex: 0 0 90px;
+	min-width: 0;
+}
+
+.relation-share-percent {
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
 }
 
 .relation-remove {
@@ -1020,13 +1038,17 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	gap: 4px;
 }
 
-/* The number of records a run creates on top: one short field below the conditions. */
-.fk-additional {
+/* "Create missing records": a box with its hint below the conditions. */
+.fk-create-missing {
 	margin-top: 6px;
 }
 
-.fk-additional .text-input {
-	max-width: 140px;
+/* Both are taken away with the `hidden` attribute where a foreign key has no
+   conditions. Their own `display` would win over the rule of the browser for
+   that attribute, so it is repeated here. */
+.fk-conditions-list[hidden],
+.fk-create-missing[hidden] {
+	display: none;
 }
 
 /* ---------- Table Editor: Zielstruktur (Tab „JSON-/XML-Struktur“) ---------- */

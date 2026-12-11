@@ -10,11 +10,12 @@ import {
 	logicalTableName,
 	outgoingFkColumn,
 	outputExtension,
-	parseAdditionalRecords,
-	relationAdditionalRecordsOf,
 	relationConditionsOf,
+	relationCreatesMissing,
+	relationFractions,
 	relationKeyOf,
 	relationsOf,
+	uniqueColumns,
 } from '../table/model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import type { FileGeneratorOption, LookupItem, SetItem, TableItem } from '../workspace/items';
@@ -120,35 +121,6 @@ export function buildOutputFiles(
 		}
 	}
 
-	/**
-	 * The number of additional records a relationship of table `ownLabel`
-	 * really adds to the table one of its foreign key columns points at: none
-	 * where the number is none, for a reference to the table itself or to one
-	 * a lookup list leads (see attachAdditionalRecords in project/plan.ts).
-	 */
-	function additionalOf(relation: Relation, column: Column, ownLabel: string): number {
-		const target = column.fkTable.trim();
-		const count = parseAdditionalRecords(relationAdditionalRecordsOf(relationKeyOf(relation, column.name)));
-		if (count === null || target === ownLabel || byLabel.get(target)?.entry.table?.drivingLookup.trim()) {
-			return 0;
-		}
-		return byLabel.has(target) ? count : 0;
-	}
-
-	/** Per table, what the relationships of the selected tables add to it. */
-	const additionalByLabel = new Map<string, number>();
-	for (const [label, selected] of byLabel) {
-		const table = selected.entry.table;
-		for (const relation of table ? relationsOf(table) : []) {
-			for (const column of table ? foreignKeyColumns(table) : []) {
-				const count = additionalOf(relation, column, label);
-				if (count > 0) {
-					additionalByLabel.set(column.fkTable.trim(), (additionalByLabel.get(column.fkTable.trim()) ?? 0) + count);
-				}
-			}
-		}
-	}
-
 	/** First outgoing FK reference (the same rule as the run's driving FK column, see project/run.ts). */
 	function outgoingLabel(entry: TableItem): string | undefined {
 		if (!entry.table) {
@@ -156,6 +128,71 @@ export function buildOutputFiles(
 		}
 		const label = labelOf(entry.table, entry.relativePath);
 		return outgoingFkColumn(entry.table, label)?.fkTable.trim();
+	}
+
+	/**
+	 * `true` where a relationship of table `ownLabel` has the records that are
+	 * missing created in the table one of its foreign key columns points at:
+	 * never for a reference to the table itself or to one a lookup list leads
+	 * (see attachMissingRecords in project/plan.ts).
+	 */
+	function createsMissingIn(relation: Relation, column: Column, ownLabel: string): boolean {
+		const target = column.fkTable.trim();
+		if (!relationCreatesMissing(relationKeyOf(relation, column.name)) || target === ownLabel) {
+			return false;
+		}
+		const referenced = byLabel.get(target);
+		return referenced !== undefined && !referenced.entry.table?.drivingLookup.trim();
+	}
+
+	/**
+	 * The number of records of a table where the project alone decides it — its
+	 * own count, or the rows of its leading lookup list —, and `null` where a
+	 * foreign key does: that number only the run can tell.
+	 */
+	function plannedCount(label: string): number | null {
+		const selected = byLabel.get(label);
+		const table = selected?.entry.table;
+		if (!selected || !table) {
+			return null;
+		}
+		const driving = table.drivingLookup.trim();
+		if (driving) {
+			return lookupRows.get(driving) ?? null;
+		}
+		const parentLabel = outgoingLabel(selected.entry);
+		return parentLabel && byLabel.has(parentLabel) ? null : parseCount((selected.records ?? '').trim());
+	}
+
+	/**
+	 * Per table, how many records "create missing records" of the selected
+	 * tables can add to it at most: one per asking foreign key — the one the run
+	 * creates where no record meets the conditions —, and for a unique foreign
+	 * key as many as its relationship has records to place, which is known only
+	 * where the project decides the number of records of the asking table (see
+	 * Runner.fill_missing in python/generate.py). The run creates just the
+	 * records that are really missing, so the lower bound of a table stays as it is.
+	 */
+	const missingByLabel = new Map<string, number>();
+	for (const [label, selected] of byLabel) {
+		const table = selected.entry.table;
+		if (!table) {
+			continue;
+		}
+		const relations = relationsOf(table);
+		const fractions = relationFractions(relations);
+		const planned = plannedCount(label);
+		const unique = new Set(uniqueColumns(table).single);
+		relations.forEach((relation, index) => {
+			for (const column of foreignKeyColumns(table)) {
+				if (!createsMissingIn(relation, column, label)) {
+					continue;
+				}
+				const toPlace = unique.has(column) && planned !== null && fractions ? Math.ceil(planned * fractions[index]) : 0;
+				const target = column.fkTable.trim();
+				missingByLabel.set(target, (missingByLabel.get(target) ?? 0) + Math.max(1, toPlace));
+			}
+		});
 	}
 
 	/**
@@ -180,12 +217,12 @@ export function buildOutputFiles(
 		}
 		const raw = (selected.records ?? '').trim();
 		const parentLabel = outgoingLabel(selected.entry);
-		// What relationships of the other selected tables add to this one (see
-		// RelationKey.additionalRecords) comes on top of its own count.
-		const added = additionalByLabel.get(label) ?? 0;
+		// What relationships of the other selected tables may have created in
+		// this one (see RelationKey.createMissing) comes on top of its own count.
+		const missing = missingByLabel.get(label) ?? 0;
 		if (!parentLabel || !byLabel.has(parentLabel)) {
 			const count = parseCount(raw);
-			return count === null ? null : { min: count + added, max: count + added };
+			return count === null ? null : { min: count, max: count + missing };
 		}
 		const cardinality = parseCardinality(raw);
 		if (!cardinality) {
@@ -200,27 +237,21 @@ export function buildOutputFiles(
 		const table = selected.entry.table;
 		const relations = table ? relationsOf(table) : [];
 		if (relations.length === 0) {
-			return { min: parent.min * cardinality.min + added, max: parent.max * cardinality.max + added };
+			return { min: parent.min * cardinality.min, max: parent.max * cardinality.max + missing };
 		}
 		// Every relationship creates records of its own for the records the
 		// foreign key can point at in it (see Runner.run_table in python/generate.py).
 		const drivingColumn = table ? outgoingFkColumn(table, label) : undefined;
-		let min = added;
-		let max = added;
+		let min = 0;
+		let max = missing;
 		for (const relation of relations) {
-			// Its own number of records per referenced record, or the project's.
-			const ownRecords = (relation.records ?? '').trim();
-			const perRecord = ownRecords === '' ? cardinality : parseCardinality(ownRecords);
-			if (!perRecord) {
-				return null;
-			}
 			// Conditions on the foreign key leave out the referenced records that do
 			// not meet them: how many remain only the run can tell, at most all…
 			const narrowed = drivingColumn !== undefined && relationConditionsOf(relation, drivingColumn.name).length > 0;
-			// …at least the ones this very relationship has created to meet them.
-			const certain = narrowed ? (drivingColumn ? additionalOf(relation, drivingColumn, label) : 0) : parent.min;
-			min += certain * perRecord.min;
-			max += parent.max * perRecord.max;
+			// …at least the one the run creates where none does, if it is asked to.
+			const certain = narrowed ? (drivingColumn && createsMissingIn(relation, drivingColumn, label) ? 1 : 0) : parent.min;
+			min += certain * cardinality.min;
+			max += parent.max * cardinality.max;
 		}
 		return { min, max };
 	}

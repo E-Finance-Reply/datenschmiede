@@ -130,14 +130,14 @@ export interface RelationKey {
 	 */
 	conditions: FkCondition[];
 	/**
-	 * How many records that meet the conditions a run creates in the
-	 * referenced table IN ADDITION to the ones it has anyway — so that there
-	 * always is something to point at ("25 more customers that are active and
-	 * from Germany"). Kept as typed, so that validation can report what is no
-	 * number; empty or absent: none. Only relevant with conditions and for a
-	 * reference to another table (see relationAdditionalRecordsOf).
+	 * A run creates the records that are MISSING in the referenced table: one
+	 * that meets the conditions where none does, and — for a foreign key that
+	 * has to be unique, in a table whose number of records is known before the
+	 * run — as many as it takes for every record to find one of its own (see
+	 * Runner.fill_missing in python/generate.py). Only relevant with
+	 * conditions and for a reference to another table (see relationCreatesMissing).
 	 */
-	additionalRecords?: string;
+	createMissing?: boolean;
 }
 
 /**
@@ -148,27 +148,66 @@ export interface RelationKey {
  * point at records that meet the conditions this relationship has for them:
  * that is what a link table needs, whose two sides have to fit each other.
  *
- * Where a foreign key decides the number of records (see outgoingFkColumn),
- * every relationship creates records of its own for the records that foreign
- * key can point at in it; otherwise the table's records are shared out among
- * its relationships evenly (see Runner.run_table in python/generate.py).
+ * How many records a table gets is always said by the project. Where a
+ * foreign key decides that number (see outgoingFkColumn), every relationship
+ * creates records of its own for the records that foreign key can point at in
+ * it; otherwise the table's records are shared out among its relationships by
+ * their shares (see relationFractions and Runner.run_table in python/generate.py).
  */
 export interface Relation {
 	/** What the relationship is called in the editor and in messages; may be empty. */
 	name: string;
 	/**
-	 * How many records every record the deciding foreign key points at gets
-	 * in this relationship, as typed: `2`, `0..3` (see parseCardinality in
-	 * table/cardinality.ts). Empty: what the project says for the table.
+	 * The share of the table's records that belong to this relationship, as
+	 * typed: a weight next to those of the other relationships — `70` and `30`,
+	 * or just as well `7` and `3`. Empty in all of them: equal shares. Read only
+	 * where the table has several relationships and no foreign key decides its
+	 * number of records (see relationFractions).
 	 */
-	records: string;
+	share: string;
 	/** What the relationship says per foreign key; one without an entry here is not restricted. */
 	keys: RelationKey[];
 }
 
 /** A blank relationship (used by the relationships tab's "add relationship"). */
 export function createRelation(name = ''): Relation {
-	return { name, records: '', keys: [] };
+	return { name, share: '', keys: [] };
+}
+
+/**
+ * Parses the share of a relationship (see Relation.share): a number from 0
+ * on, with a point or a comma. `null` for anything else.
+ */
+export function parseRelationShare(raw: string): number | null {
+	const text = (raw ?? '').trim().replace(',', '.');
+	if (!/^\d+(\.\d+)?$/.test(text)) {
+		return null;
+	}
+	const share = Number(text);
+	return Number.isFinite(share) ? share : null;
+}
+
+/**
+ * The part of a table's records each of its relationships gets, as fractions
+ * that add up to 1 — the shares as typed are weights: `30` and `30` are a half
+ * each, `2` and `1` two thirds and one third. Without any share the
+ * relationships get the same part each.
+ *
+ * `null` where the shares say nothing a run could act on: one of them is no
+ * number, only some relationships have one, or they add up to nothing (see
+ * validateRelations in table/validation.ts for what is reported then).
+ */
+export function relationFractions(relations: readonly { share?: string }[]): number[] | null {
+	const typed = relations.map((relation) => (relation.share ?? '').trim());
+	if (typed.every((share) => share === '')) {
+		return relations.map(() => 1 / relations.length);
+	}
+	const weights = typed.map((share) => (share === '' ? null : parseRelationShare(share)));
+	const total = weights.reduce<number>((sum, weight) => sum + (weight ?? 0), 0);
+	if (weights.some((weight) => weight === null) || total <= 0) {
+		return null;
+	}
+	return weights.map((weight) => (weight ?? 0) / total);
 }
 
 /** A single column of a table definition. */
@@ -852,47 +891,33 @@ export function relationConditionsOf(relation: Relation, columnName: string): Fk
 }
 
 /**
- * The number of additional matching records an entry of a relationship asks
- * for, as typed — empty where it asks for none: without conditions there is
- * nothing for such records to match.
+ * `true` where an entry of a relationship asks for the records that are
+ * missing in the referenced table to be created (see RelationKey.createMissing)
+ * — never without conditions: there is nothing then for a record to be missing.
  */
-export function relationAdditionalRecordsOf(key: RelationKey | undefined): string {
-	return key && Array.isArray(key.conditions) && key.conditions.length > 0 ? (key.additionalRecords ?? '').trim() : '';
+export function relationCreatesMissing(key: RelationKey | undefined): boolean {
+	return !!key && Array.isArray(key.conditions) && key.conditions.length > 0 && key.createMissing === true;
 }
 
 /**
  * What the relationships of a table say about one of its foreign key columns,
- * relationship by relationship: the conditions, and the number of additional
- * records as typed. Only the relationships that restrict the column are
+ * relationship by relationship: the conditions, and whether the records that
+ * are missing are created. Only the relationships that restrict the column are
  * listed, each with its position in the table — none for a column that is no
  * foreign key (what is left of one that was unticked does not count).
  */
 export function relationEntriesOf(
 	table: { relations?: Relation[] },
 	column: { name: string; fk: boolean },
-): { relationIndex: number; relation: Relation; conditions: FkCondition[]; additionalRecords: string }[] {
+): { relationIndex: number; relation: Relation; conditions: FkCondition[]; createMissing: boolean }[] {
 	if (!column.fk) {
 		return [];
 	}
 	return relationsOf(table).flatMap((relation, relationIndex) => {
 		const key = relationKeyOf(relation, column.name);
 		const conditions = key && Array.isArray(key.conditions) ? key.conditions : [];
-		return conditions.length > 0 ? [{ relationIndex, relation, conditions, additionalRecords: relationAdditionalRecordsOf(key) }] : [];
+		return conditions.length > 0 ? [{ relationIndex, relation, conditions, createMissing: relationCreatesMissing(key) }] : [];
 	});
-}
-
-/**
- * Parses a number of additional records: a whole number from 1 on. `null` for
- * anything else — also for 0, which would be the option switched on to no
- * effect, and for a number too large to be exact.
- */
-export function parseAdditionalRecords(raw: string): number | null {
-	const text = (raw ?? '').trim();
-	if (!/^\d+$/.test(text)) {
-		return null;
-	}
-	const count = Number(text);
-	return Number.isSafeInteger(count) && count >= 1 ? count : null;
 }
 
 /**

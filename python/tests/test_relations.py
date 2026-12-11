@@ -142,6 +142,57 @@ def test_a_fixed_number_of_records_is_shared_out_evenly(tmp_path, run_plan, memo
     assert german == [True] * 151 + [False] * 150
 
 
+def by_country(german, austrian):
+    """The two relationships of BY_COUNTRY with a share each."""
+    return [{**entry, "share": share} for entry, share in zip(BY_COUNTRY, (german, austrian))]
+
+
+SHARES = [
+    # Per cent.
+    ((70, 30), 300, 210),
+    # Weights: what counts is one next to the other.
+    ((30, 30), 300, 150),
+    ((2, 1), 300, 200),
+    ((0.5, 1.5), 300, 75),
+    # A share of 0 gets no record at all.
+    ((0, 5), 300, 0),
+    ((100, 0), 300, 300),
+    # Whole records: what is left over goes to the one that lost the most by rounding down...
+    ((1, 2), 10, 3),
+    ((2, 1), 10, 7),
+    # ...and to the first one where both lost the same.
+    ((1, 1), 7, 4),
+]
+
+
+@pytest.mark.parametrize(("shares", "records", "german"), SHARES, ids=[f"{a}:{b} of {n}" for (a, b), n, _g in SHARES])
+def test_a_fixed_number_of_records_is_shared_out_by_the_shares(tmp_path, run_plan, memory_store, shares, records, german):
+    rows = ordered(tmp_path, run_plan, by_country(*shares), records=records)
+
+    assert [row["customer_id"] in GERMAN for row in rows] == [True] * german + [False] * (records - german)
+    assert {row["customer_id"] for row in rows} <= GERMAN | AUSTRIAN
+
+
+def test_three_shares_add_up_to_the_records_of_the_table(tmp_path, run_plan, memory_store):
+    relations = [
+        relation("DE", share=1, customer_id=[condition("country", "=", "DE")]),
+        relation("AT", share=1, customer_id=[condition("country", "=", "AT")]),
+        relation("CH", share=1, customer_id=[condition("country", "=", "CH")]),
+    ]
+    rows = ordered(tmp_path, run_plan, relations, records=100)
+
+    assert [row["customer_id"] for row in rows].count("4") == 33
+    assert sum(row["customer_id"] in GERMAN for row in rows) == 34
+    assert sum(row["customer_id"] in AUSTRIAN for row in rows) == 33
+
+
+def test_shares_do_not_count_where_a_foreign_key_decides_the_records(tmp_path, run_plan, memory_store):
+    plain = ordered(tmp_path / "plain", run_plan, BY_COUNTRY, records={"min": 3, "max": 3}, driving="customer_id")
+    shared = ordered(tmp_path / "shared", run_plan, by_country(90, 10), records={"min": 3, "max": 3}, driving="customer_id")
+
+    assert shared == plain
+
+
 def test_a_relationship_without_an_entry_for_a_foreign_key_does_not_restrict_it(tmp_path, run_plan, memory_store):
     relations = [relation("DE", customer_id=[condition("country", "=", "DE")]), relation("any")]
     rows = ordered(tmp_path, run_plan, relations, records=400)
@@ -209,17 +260,6 @@ def test_every_relationship_creates_records_for_the_records_it_can_point_at(tmp_
     assert all(country[row["customer_id"]] == market[row["product_id"]] for row in rows)
 
 
-def test_a_relationship_can_have_a_number_of_records_of_its_own(tmp_path, run_plan, memory_store):
-    relations = [
-        relation("DE", records={"min": 2, "max": 2}, customer_id=[condition("country", "=", "DE")]),
-        relation("AT", customer_id=[condition("country", "=", "AT")]),
-        relation("CH", records={"min": 0, "max": 0}, customer_id=[condition("country", "=", "CH")]),
-    ]
-    rows = ordered(tmp_path, run_plan, relations, records={"min": 5, "max": 5}, driving="customer_id")
-
-    assert per_customer(rows) == {**{number: 2 for number in GERMAN}, **{number: 5 for number in AUSTRIAN}}
-
-
 def test_a_record_two_relationships_can_point_at_gets_records_from_both(tmp_path, run_plan, memory_store):
     relations = [
         relation("active", customer_id=[condition("status", "=", "aktiv")], product_id=[condition("market", "=", "CH")]),
@@ -246,12 +286,16 @@ def test_a_unique_deciding_foreign_key_is_fine_with_relationships_that_do(tmp_pa
     assert sorted(row["customer_id"] for row in rows) == sorted(GERMAN | AUSTRIAN)
 
 
-def test_records_other_tables_add_take_turns_among_the_relationships(tmp_path, run_plan, memory_store):
+def test_records_created_for_other_tables_take_turns_among_the_relationships(tmp_path, run_plan, memory_store):
     definition = orders(BY_COUNTRY, records={"min": 1, "max": 1}, driving="customer_id")
-    definition["additional_records"] = [
-        {"count": 4, "conditions": [{"column": "no", "operator": ">=", "value": "0"}], "table": "shop.invoices", "column": "order_no"}
-    ]
-    rows = rows_of(run(tmp_path, run_plan, [customers(), products(), definition]))
+    # Eleven invoices, each for an order of its own: four more than the seven there are.
+    invoices = table(
+        "shop.invoices",
+        [fk_column("order_no", "shop.orders", "no", unique=True)],
+        records=11,
+        relations=[relation(order_no=[condition("no", ">=", "0")], missing=("order_no",))],
+    )
+    rows = rows_of(run(tmp_path, run_plan, [customers(), products(), definition, invoices]))
 
     assert len(rows) == 7 + 4
     assert [row["customer_id"] in GERMAN for row in rows[7:]] == [True, False, True, False]
@@ -307,18 +351,22 @@ def test_a_preview_leaves_for_a_wider_relationship_what_a_narrower_one_does_not_
 # --- A table led by a lookup list ---------------------------------------------
 
 
-def test_the_rows_of_a_leading_list_are_shared_out_as_well(tmp_path, run_plan, memory_store):
+@pytest.mark.parametrize(("shares", "german"), [((None, None), 3), ((2, 1), 4), ((1, 5), 1)], ids=["even", "2:1", "1:5"])
+def test_the_rows_of_a_leading_list_are_shared_out_as_well(tmp_path, run_plan, memory_store, shares, german):
     codes = lookup("codes", ["code"], [(f"C{number}", 1) for number in range(1, 7)])
     definition = table(
         "shop.orders",
         [column("code", generator="lookup", params={"list": "codes", "column": "code"}), fk_column("customer_id", "shop.customers", "id")],
         driving_lookup="codes",
-        relations=[relation("DE", customer_id=[condition("country", "=", "DE")]), relation("AT", customer_id=[condition("country", "=", "AT")])],
+        relations=[
+            relation("DE", share=shares[0], customer_id=[condition("country", "=", "DE")]),
+            relation("AT", share=shares[1], customer_id=[condition("country", "=", "AT")]),
+        ],
     )
     rows = rows_of(run(tmp_path, run_plan, [customers(), definition], lookups=[codes]))
 
     assert [row["code"] for row in rows] == [f"C{number}" for number in range(1, 7)]
-    assert [row["customer_id"] in GERMAN for row in rows] == [True] * 3 + [False] * 3
+    assert [row["customer_id"] in GERMAN for row in rows] == [True] * german + [False] * (6 - german)
 
 
 # --- A foreign key to the table itself ----------------------------------------

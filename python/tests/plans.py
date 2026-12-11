@@ -40,16 +40,21 @@ def condition(column, operator="=", value="", connector="and"):
     return {"column": column, "operator": operator, "value": value, "connector": connector}
 
 
-def relation(name="", records=None, **keys):
+def relation(name="", share=None, missing=(), **keys):
     """
     One relationship of a plan table: per foreign key column (the keyword) the
-    conditions the referenced record has to meet. `records` is its own number
-    of rows per parent row, as `{"min": …, "max": …}`.
+    conditions the referenced record has to meet. `share` is its share of the
+    table's records, as a weight next to those of the others; `missing` names
+    the foreign key columns that have the records they are missing created in
+    the table they point at.
     """
     return {
         "name": name,
-        "records": records,
-        "keys": [{"column": column, "conditions": list(conditions), "additional_records": 0} for column, conditions in keys.items()],
+        "share": share,
+        "keys": [
+            {"column": column, "conditions": list(conditions), "create_missing": column in missing}
+            for column, conditions in keys.items()
+        ],
     }
 
 
@@ -59,7 +64,8 @@ def table(label, columns, records=10, driving=None, driving_lookup=None, output=
     count — `records` is then the number of rows per parent row, as
     `{"min": …, "max": …}`.
 
-    A column may carry `fk_conditions`: the conditions of its foreign key. They
+    A column may carry `fk_conditions`: the conditions of its foreign key —
+    and `fk_create_missing`, to have the records it is missing created. They
     make up ONE relationship of the table, all columns together — what a table
     file from before the relationships says (see toLegacyRelation in
     src/table/toml.ts). `relations` lists the relationships as they are.
@@ -70,13 +76,13 @@ def table(label, columns, records=10, driving=None, driving_lookup=None, output=
             {
                 "column": c["name"],
                 "conditions": [{"connector": "and", **entry} for entry in c["fk_conditions"]],
-                "additional_records": 0,
+                "create_missing": bool(c.get("fk_create_missing")),
             }
             for c in columns
             if c.get("fk_conditions")
         ]
-        relations = [{"name": "", "records": None, "keys": keys}] if keys else []
-    columns = [{key: value for key, value in c.items() if key != "fk_conditions"} for c in columns]
+        relations = [{"name": "", "share": None, "keys": keys}] if keys else []
+    columns = [{key: value for key, value in c.items() if key not in ("fk_conditions", "fk_create_missing")} for c in columns]
     result = {
         "path": f"{label}.td",
         "schema": schema,
@@ -86,6 +92,7 @@ def table(label, columns, records=10, driving=None, driving_lookup=None, output=
         "driving_fk": None,
         "driving_fk_column": None,
         "driving_lookup": driving_lookup,
+        "missing_records": [],
         "relations": relations,
         "columns": columns,
         "output": {"file_name": "", "format": "csv", **(output or {})},
@@ -118,8 +125,30 @@ def custom_generator(name, generate, parse_params=""):
     }
 
 
+def attach_missing(tables):
+    """
+    Tells every table which relationships of the others want the records they
+    are missing created in it — what attachMissingRecords in
+    src/project/plan.ts does for a real plan. Counted anew on every call, so a
+    table can be part of more than one plan.
+    """
+    by_label = {entry["label"]: entry for entry in tables}
+    for entry in tables:
+        entry["missing_records"] = []
+    for entry in tables:
+        columns = {c["name"]: c for c in entry["columns"]}
+        for number, own in enumerate(entry.get("relations") or []):
+            for key in own.get("keys") or []:
+                source = columns.get(key["column"])
+                target = by_label.get(source["fk_table"]) if source and key.get("create_missing") else None
+                if target is not None and target is not entry:
+                    target["missing_records"].append({"table": entry["label"], "column": key["column"], "relation": number})
+
+
 def plan(project_dir, tables, lookups=(), custom_generators=(), file_generators=(), **extra):
     """A complete plan writing below `project_dir`."""
+    tables = list(tables)
+    attach_missing(tables)
     return {
         "project_dir": str(project_dir),
         "output_path": "",

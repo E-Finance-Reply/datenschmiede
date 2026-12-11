@@ -12,7 +12,7 @@
  */
 
 import { Project } from './model';
-import { FkConnectorWords, Table, fkConditionsText, fkDeferredOf, logicalTableName, parseAdditionalRecords, relationEntriesOf, relationLabel, relationsOf } from '../table/model';
+import { FkConnectorWords, Table, fkConditionsText, fkDeferredOf, logicalTableName, relationEntriesOf, relationLabel, relationsOf } from '../table/model';
 
 /**
  * A column inside a diagram box — only the fields needed for drawing. Every
@@ -79,13 +79,11 @@ export interface DiagramEdge {
 	 * What the relationships of the table say about the foreign key: one text
 	 * per relationship that has conditions for it, as they read (`status =
 	 * active and country = DE`) — led by the relationship's name where there
-	 * is more than one to tell apart (`DE: country = DE`), and for the foreign
-	 * key that decides the records by its own number of them (`DE (0..2): …`).
-	 * Absent without any.
+	 * is more than one to tell apart (`DE: country = DE`). Absent without any.
 	 */
 	conditions?: string[];
-	/** How many records that meet the conditions the relationships add to the referenced table in all — absent for none. */
-	additional?: number;
+	/** `true` where a relationship has the records that are missing created in the referenced table (see RelationKey.createMissing). */
+	createsMissing?: boolean;
 	/**
 	 * `true` for a foreign key that is filled in afterwards (see fkDeferredOf in
 	 * table/model.ts) — the one that lets two tables reference each other. The
@@ -203,15 +201,12 @@ export function buildProjectDiagram(
 			if (entries.length > 0) {
 				const several = relationsOf(item.table).length > 1;
 				edge.conditions = entries.map(({ relation, relationIndex, conditions }) => {
-					const ownRecords = isDriving ? (relation.records ?? '').trim() : '';
 					const name = several || relation.name.trim() !== '' ? relationLabel(relation, relationIndex) : '';
-					const lead = `${name}${ownRecords ? ` (${ownRecords})` : ''}`.trim();
-					return `${lead ? `${lead}: ` : ''}${fkConditionsText(conditions, connectorWords)}`;
+					return `${name ? `${name}: ` : ''}${fkConditionsText(conditions, connectorWords)}`;
 				});
 			}
-			const additional = toItself ? 0 : entries.reduce((sum, entry) => sum + (parseAdditionalRecords(entry.additionalRecords) ?? 0), 0);
-			if (additional > 0) {
-				edge.additional = additional;
+			if (!toItself && entries.some((entry) => entry.createMissing)) {
+				edge.createsMissing = true;
 			}
 			if (deferred) {
 				edge.deferred = true;
