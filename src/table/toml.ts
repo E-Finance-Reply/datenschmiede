@@ -12,6 +12,8 @@ import {
 	PARQUET_COMPRESSIONS,
 	PARQUET_TIMESTAMP_UNITS,
 	ParquetOptions,
+	Relation,
+	RelationKey,
 	SQL_CREATE_MODES,
 	SQL_DIALECTS,
 	STRUCTURE_NODE_KINDS,
@@ -33,10 +35,11 @@ import {
 	createDefaultSqlOptions,
 	createDefaultXlsxOptions,
 	createDefaultXmlOptions,
-	fkAdditionalRecordsOf,
+	fkConditionConnector,
 	fkDeferredOf,
-	fkConditionsOf,
 	parseNullPercent,
+	relationAdditionalRecordsOf,
+	relationsOf,
 } from './model';
 import { parseToml, subTable, toStr, tomlInteger, tomlString } from '../tomlUtil';
 import { encodeGeneratorConfigLines, parseGeneratorConfig } from '../generator/configToml';
@@ -51,7 +54,7 @@ export function parseTableText(text: string): Table {
 	const rawColumns = Array.isArray(data.columns) ? data.columns : [];
 	const columns: Column[] = rawColumns.map((raw) => toColumn(raw));
 
-	return {
+	const table: Table = {
 		schema: toStr(data.schema),
 		name: toStr(data.name),
 		description: toStr(data.description),
@@ -59,6 +62,67 @@ export function parseTableText(text: string): Table {
 		columns,
 		output: toOutput(data.output),
 	};
+	// Only carried where there are any, so that a table without stays what it was.
+	const relations = [...toLegacyRelation(rawColumns), ...toRelations(data.relations)];
+	if (relations.length > 0) {
+		table.relations = relations;
+	}
+	return table;
+}
+
+/** `true` for what TOML reads as a table: an object that is neither a list nor a date. */
+function isTomlTable(entry: unknown): boolean {
+	return entry !== null && typeof entry === 'object' && !Array.isArray(entry) && !(entry instanceof Date);
+}
+
+/**
+ * Reads the `[[relations]]` blocks: the relationships of the table, each with
+ * its `[[relations.keys]]` — what it says about one foreign key column. An
+ * entry that is no table is dropped.
+ */
+function toRelations(raw: unknown): Relation[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return raw.filter(isTomlTable).map((entry): Relation => {
+		const relation = subTable(entry);
+		const keys = Array.isArray(relation.keys) ? relation.keys : [];
+		return {
+			name: toStr(relation.name),
+			records: toNumberText(relation.records),
+			keys: keys.filter(isTomlTable).map((rawKey): RelationKey => {
+				const key = subTable(rawKey);
+				const additional = toNumberText(key.additional_records);
+				return {
+					column: toStr(key.column),
+					conditions: toFkConditions(key.conditions),
+					...(additional !== '' ? { additionalRecords: additional } : {}),
+				};
+			}),
+		};
+	});
+}
+
+/**
+ * What a file from before the relationships tab says: there the conditions
+ * stood with the foreign key column itself (`fk_conditions`, and with them
+ * `fk_additional_records`), each column for itself and all of them at once —
+ * which is exactly ONE relationship with an entry per such column. It is read
+ * as that, and written as `[[relations]]` the next time the table is saved.
+ * What an unticked foreign key had left never counted, and still does not.
+ */
+function toLegacyRelation(rawColumns: unknown[]): Relation[] {
+	const keys: RelationKey[] = [];
+	for (const raw of rawColumns) {
+		const c = subTable(raw);
+		const conditions = c.fk === true ? toFkConditions(c.fk_conditions) : [];
+		if (conditions.length === 0) {
+			continue;
+		}
+		const additional = toNumberText(c.fk_additional_records);
+		keys.push({ column: toStr(c.name), conditions, ...(additional !== '' ? { additionalRecords: additional } : {}) });
+	}
+	return keys.length > 0 ? [{ name: '', records: '', keys }] : [];
 }
 
 /** Reads one `[[columns]]` block; unknown or missing values fall back to defaults. */
@@ -76,14 +140,6 @@ function toColumn(raw: unknown): Column {
 		unique: c.unique === true,
 		nullPercent: toNumberText(c.null_percent),
 	};
-	const conditions = toFkConditions(c.fk_conditions);
-	if (conditions.length > 0) {
-		column.fkConditions = conditions;
-	}
-	const additional = toNumberText(c.fk_additional_records);
-	if (additional !== '') {
-		column.fkAdditionalRecords = additional;
-	}
 	if (c.fk_deferred === true) {
 		column.fkDeferred = true;
 	}
@@ -97,24 +153,28 @@ function toColumn(raw: unknown): Column {
 }
 
 /**
- * Reads the `fk_conditions` of a column: an array of inline tables, one per
+ * Reads the conditions of a foreign key: an array of inline tables, one per
  * condition. A comparison that is left out is `=`; one nobody knows is kept
- * for validation to report. An entry that is no table is dropped.
+ * for validation to report, and so is a `connector` that is neither `and` nor
+ * `or`. The first condition has nothing before it to be joined with, so what
+ * it says there is dropped. An entry that is no table is dropped.
  */
 function toFkConditions(raw: unknown): FkCondition[] {
 	if (!Array.isArray(raw)) {
 		return [];
 	}
-	return raw
-		.filter((entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry) && !(entry instanceof Date))
-		.map((entry): FkCondition => {
-			const condition = subTable(entry);
-			return {
-				column: toStr(condition.column),
-				operator: toStr(condition.operator).trim() || '=',
-				value: toConditionValue(condition.value),
-			};
-		});
+	return raw.filter(isTomlTable).map((entry, index): FkCondition => {
+		const condition = subTable(entry);
+		const connector = toStr(condition.connector).trim();
+		const joined = connector.toLowerCase();
+		return {
+			column: toStr(condition.column),
+			operator: toStr(condition.operator).trim() || '=',
+			value: toConditionValue(condition.value),
+			// `and` is what a condition is without saying so.
+			...(index > 0 && joined !== '' && joined !== 'and' ? { connector: joined === 'or' ? 'or' : connector } : {}),
+		};
+	});
 }
 
 /**
@@ -436,28 +496,6 @@ export function serializeTable(table: Table): string {
 				// (see Column.fkDeferred in the model).
 				lines.push('fk_deferred = true');
 			}
-			const conditions = fkConditionsOf(column);
-			if (conditions.length > 0) {
-				// Only written when there are any — one condition per line, so
-				// that changing one shows as one line of a diff. An inline table
-				// has to stay on its line, hence JSON.stringify for the strings
-				// (TOML's escapes are JSON's) rather than tomlString, which would
-				// spread a value with a line break over several lines.
-				lines.push('fk_conditions = [');
-				for (const condition of conditions) {
-					lines.push(
-						`\t{ column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`,
-					);
-				}
-				lines.push(']');
-				// How many records that meet them a run adds to the referenced
-				// table — a bare number where it is one, otherwise as typed, so
-				// that the Problems view can still say what is wrong with it.
-				const additional = fkAdditionalRecordsOf(column);
-				if (additional !== '') {
-					lines.push(`fk_additional_records = ${tomlInteger(additional) ?? tomlString(additional)}`);
-				}
-			}
 		}
 		if (column.hidden) {
 			// Only written when set — the column is generated but not carried
@@ -482,8 +520,64 @@ export function serializeTable(table: Table): string {
 		lines.push(...encodeGeneratorConfigLines(column.generator, tomlString));
 	}
 
+	// The relationships come last: they name the foreign key columns above, and
+	// a `[[relations]]` header ends the last column's block whatever it held.
+	lines.push(...serializeRelations(relationsOf(table)));
+
 	lines.push('');
 	return lines.join('\n');
+}
+
+/**
+ * Writes the relationships of a table as `[[relations]]` blocks, each followed
+ * by one `[[relations.keys]]` block per foreign key it restricts. An entry
+ * without conditions says nothing and is not written.
+ */
+function serializeRelations(relations: Relation[]): string[] {
+	const lines: string[] = [];
+	for (const relation of relations) {
+		lines.push('');
+		lines.push('[[relations]]');
+		lines.push(`name = ${tomlString(relation.name ?? '')}`);
+		const records = (relation.records ?? '').trim();
+		if (records !== '') {
+			// Only written when set — a bare number where it is one, otherwise as
+			// typed (`0..3`, or what the Problems view has to report).
+			lines.push(`records = ${tomlInteger(records) ?? tomlString(records)}`);
+		}
+		for (const key of relation.keys ?? []) {
+			const conditions = Array.isArray(key.conditions) ? key.conditions : [];
+			if (conditions.length === 0) {
+				continue;
+			}
+			lines.push('');
+			lines.push('[[relations.keys]]');
+			lines.push(`column = ${tomlString(key.column ?? '')}`);
+			// One condition per line, so that changing one shows as one line of a
+			// diff. An inline table has to stay on its line, hence JSON.stringify
+			// for the strings (TOML's escapes are JSON's) rather than tomlString,
+			// which would spread a value with a line break over several lines.
+			lines.push('conditions = [');
+			conditions.forEach((condition, index) => {
+				// `and` is what a condition is without saying so; the first has
+				// nothing before it to be joined with.
+				const connector = (condition.connector ?? '').trim();
+				const joined = index > 0 && connector !== '' && connector.toLowerCase() !== 'and' ? (fkConditionConnector(condition) === 'or' ? 'or' : connector) : '';
+				lines.push(
+					`\t{ ${joined ? `connector = ${JSON.stringify(joined)}, ` : ''}column = ${JSON.stringify(condition.column ?? '')}, operator = ${JSON.stringify(condition.operator || '=')}, value = ${JSON.stringify(condition.value ?? '')} },`,
+				);
+			});
+			lines.push(']');
+			// How many records that meet them a run adds to the referenced
+			// table — a bare number where it is one, otherwise as typed, so
+			// that the Problems view can still say what is wrong with it.
+			const additional = relationAdditionalRecordsOf(key);
+			if (additional !== '') {
+				lines.push(`additional_records = ${tomlInteger(additional) ?? tomlString(additional)}`);
+			}
+		}
+	}
+	return lines;
 }
 
 /**
@@ -776,6 +870,13 @@ export function findTableNameLine(lines: string[]): number {
 	return 0;
 }
 
+/**
+ * A line that is the header of a TOML table (`[output]`, `[[columns]]`) and
+ * nothing else — unlike a line of a multi-line text that merely starts with a
+ * bracket, such as a link at the beginning of a description's line.
+ */
+const TABLE_HEADER = /^\s*\[\[?[^\[\]]+\]\]?\s*(#.*)?$/;
+
 /** Line position of a `[[columns]]` table in the raw text, used for diagnostics. */
 export interface ColumnLineInfo {
 	/** 0-based line of the `[[columns]]` marker itself. */
@@ -798,14 +899,15 @@ export function findColumnLineInfo(text: string): ColumnLineInfo[] {
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		if (/^\s*\[\[columns\]\]/.test(line)) {
+		if (/^\s*\[\[columns\]\]\s*(#.*)?$/.test(line)) {
 			current = { columnsLine: i, nameLine: null };
 			result.push(current);
 			continue;
 		}
-		if (/^\s*\[columns\.generator_params\]/.test(line)) {
-			// From here on keys (including `name`) belong to the parameter
-			// sub-table, no longer to the column itself.
+		if (TABLE_HEADER.test(line)) {
+			// From here on keys (including `name`) belong to another table — the
+			// parameter sub-table of the column, or what follows the columns
+			// (the relationships) — and no longer to the column itself.
 			current = null;
 			continue;
 		}
@@ -814,5 +916,45 @@ export function findColumnLineInfo(text: string): ColumnLineInfo[] {
 		}
 	}
 
+	return result;
+}
+
+/** Line position of a `[[relations]]` table in the raw text, used for diagnostics. */
+export interface RelationLineInfo {
+	/** 0-based line of the `[[relations]]` marker itself. */
+	relationLine: number;
+	/** 0-based line of its `records` entry, if present. */
+	recordsLine: number | null;
+	/** 0-based line of every `[[relations.keys]]` marker below it, in document order (as in `Relation.keys` as read). */
+	keyLines: number[];
+}
+
+/**
+ * Determines the line position of every `[[relations]]` table in the raw text,
+ * in document order — for a file as the editor writes it that is the order of
+ * `Table.relations` (see findColumnLineInfo for why this is a scan of lines).
+ */
+export function findRelationLineInfo(text: string): RelationLineInfo[] {
+	const lines = text.split('\n');
+	const result: RelationLineInfo[] = [];
+	let current: RelationLineInfo | null = null;
+	/** `true` while the lines read belong to the relationship itself rather than to one of its entries. */
+	let own = false;
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (/^\s*\[\[relations\]\]\s*(#.*)?$/.test(line)) {
+			current = { relationLine: i, recordsLine: null, keyLines: [] };
+			result.push(current);
+			own = true;
+		} else if (/^\s*\[\[relations\.keys\]\]\s*(#.*)?$/.test(line)) {
+			current?.keyLines.push(i);
+			own = false;
+		} else if (TABLE_HEADER.test(line)) {
+			current = null;
+			own = false;
+		} else if (current && own && current.recordsLine === null && /^\s*records\s*=/.test(line)) {
+			current.recordsLine = i;
+		}
+	}
 	return result;
 }

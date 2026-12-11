@@ -4,7 +4,7 @@ name = "lieferungen"
 description = """
 **Die anspruchsvollste Tabelle des Beispiels** — genau eine Lieferung je
 versandter oder gelieferter Bestellung (Kardinalität `1`, eingeschränkt
-durch eine Bedingung am Fremdschlüssel), mit zwei Rechenoperationen über
+durch eine Beziehung mit einer Bedingung), mit zwei Rechenoperationen über
 den ganzen Datenbestand.
 
 **Was hier zu sehen ist**
@@ -30,11 +30,11 @@ den ganzen Datenbestand.
   mit reiner Uhrzeit, per **Time Range** auf die Zeit von 08:00 bis 18:00
   begrenzt
 - `bestell_nr` zeigt nur auf Bestellungen, die eine **Bedingung** erfüllen:
-  `status in VERSANDT, GELIEFERT` (im Dialog der Beziehung unter
-  „Bedingungen“). Weil dieser Fremdschlüssel die Datensatzanzahl bestimmt,
-  bekommen auch nur diese Bestellungen eine Lieferung — eine neue, bezahlte
-  oder stornierte hat keine, und im JSON der Bestellungen bleibt ihre Liste
-  `lieferungen` leer
+  `status in VERSANDT, GELIEFERT` — festgelegt im Tab **Beziehungen**, als
+  Beziehung „versandt oder geliefert“. Weil dieser Fremdschlüssel die
+  Datensatzanzahl bestimmt, bekommen auch nur diese Bestellungen eine
+  Lieferung — eine neue, bezahlte oder stornierte hat keine, und im JSON
+  der Bestellungen bleibt ihre Liste `lieferungen` leer
 - `bestell_nr` trägt außerdem das Häkchen **UQ** (eindeutig): jede
   Bestellung kommt höchstens einmal vor, die Beziehung ist also 1:1. Der
   Lauf beachtet das, und wer im Projekt statt `1` etwa `1..3` einträgt,
@@ -81,11 +81,8 @@ pk = false
 fk = true
 fk_table = "shop.sales.bestellungen"
 fk_column = "bestell_nr"
-fk_conditions = [
-	{ column = "status", operator = "in", value = "VERSANDT, GELIEFERT" },
-]
 unique = true
-description = "Zugehörige Bestellung — nur Bestellungen mit dem Status `VERSANDT` oder `GELIEFERT` (Bedingung am Fremdschlüssel); Kardinalität `1`, also genau eine Lieferung je solcher Bestellung; als **eindeutig** markiert, sodass eine größere Kardinalität im Projekt als Problem gemeldet würde"
+description = "Zugehörige Bestellung — nur Bestellungen mit dem Status `VERSANDT` oder `GELIEFERT` (Bedingung der Beziehung im Tab **Beziehungen**); Kardinalität `1`, also genau eine Lieferung je solcher Bestellung; als **eindeutig** markiert, sodass eine größere Kardinalität im Projekt als Problem gemeldet würde"
 
 [[columns]]
 name = "empfaenger"
@@ -189,3 +186,12 @@ pk = false
 fk = false
 description = "Erfolgreich zugestellt — Standard des Datentyps `boolean`"
 generator = "default"
+
+[[relations]]
+name = "versandt oder geliefert"
+
+[[relations.keys]]
+column = "bestell_nr"
+conditions = [
+	{ column = "status", operator = "in", value = "VERSANDT, GELIEFERT" },
+]

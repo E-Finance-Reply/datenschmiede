@@ -94,7 +94,7 @@ export class LookupEditorProvider implements vscode.CustomTextEditorProvider, vs
 			if (e.document.uri.toString() !== document.uri.toString()) {
 				return;
 			}
-			if (selfEdits.isOwnChange()) {
+			if (selfEdits.isOwnChange(e)) {
 				return;
 			}
 			postState();

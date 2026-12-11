@@ -103,7 +103,7 @@ export class SetEditorProvider implements vscode.CustomTextEditorProvider, vscod
 		};
 
 		const changeDocSub = vscode.workspace.onDidChangeTextDocument((e) => {
-			if (e.document.uri.toString() !== document.uri.toString() || selfEdits.isOwnChange()) {
+			if (e.document.uri.toString() !== document.uri.toString() || selfEdits.isOwnChange(e)) {
 				return;
 			}
 			postState();

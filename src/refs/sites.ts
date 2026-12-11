@@ -21,7 +21,7 @@ import { GeneratorBase } from '../generator/base';
 import { CUSTOM_GENERATOR_PREFIX, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { SetDefinition, operandColumn, setAsTable } from '../setop/model';
-import { StructureNode, Table, fkConditionsOf } from '../table/model';
+import { StructureNode, Table, relationLabel, relationsOf } from '../table/model';
 import { outputGeneratorConfig } from '../table/references';
 
 /** Something that has a name others refer to. */
@@ -42,7 +42,10 @@ export type RefSymbol =
 export type SiteField =
 	| 'fk_table'
 	| 'fk_column'
+	/** A column of the referenced table a condition of a relationship looks at; the detail names the relationship. */
 	| 'fk_condition'
+	/** The foreign key column of the table an entry of a relationship is about; the detail names the relationship. */
+	| 'relation_key'
 	| 'generator'
 	| 'param'
 	| 'placeholder'
@@ -72,6 +75,12 @@ export interface ReferenceSite {
 	field: SiteField;
 	/** What tells sites of one field apart: the parameter name, the path of a structure node. Empty where there is nothing to tell. */
 	detail: string;
+	/**
+	 * A place in a relationship of the table (see Relation): the position of
+	 * the relationship, and that of the entry in it. Absent anywhere else.
+	 */
+	relationIndex?: number;
+	keyIndex?: number;
 	/**
 	 * Makes the place name `value` instead: the new logical name of a table,
 	 * the new name of a column, a list, a generator. Changes the table the site
@@ -212,20 +221,6 @@ export function referenceSites(
 					},
 				});
 			}
-			// A condition names a column of the referenced table, too.
-			for (const condition of fkConditionsOf(column)) {
-				if (condition.column.trim() !== '') {
-					sites.push({
-						symbol: { kind: 'column', table: target, column: condition.column.trim() },
-						columnIndex,
-						field: 'fk_condition',
-						detail: '',
-						rename: (value) => {
-							condition.column = value;
-						},
-					});
-				}
-			}
 		}
 
 		const config = column.generator;
@@ -296,6 +291,50 @@ export function referenceSites(
 			},
 		});
 	}
+
+	// What the relationships say: every entry names a foreign key column of
+	// this table, and its conditions name columns of the table that one points at.
+	relationsOf(table).forEach((relation, relationIndex) => {
+		const detail = relationLabel(relation, relationIndex);
+		(relation.keys ?? []).forEach((key, keyIndex) => {
+			const name = (key.column ?? '').trim();
+			if (name === '') {
+				return;
+			}
+			const columnIndex = table.columns.findIndex((column) => column.name.trim() === name);
+			sites.push({
+				symbol: { kind: 'column', table: ownLabel, column: name },
+				columnIndex,
+				field: 'relation_key',
+				detail,
+				relationIndex,
+				keyIndex,
+				rename: (value) => {
+					key.column = value;
+				},
+			});
+			const column = columnIndex >= 0 ? table.columns[columnIndex] : undefined;
+			const target = column?.fk ? column.fkTable.trim() : '';
+			if (target === '') {
+				return;
+			}
+			for (const condition of Array.isArray(key.conditions) ? key.conditions : []) {
+				if (condition.column.trim() !== '') {
+					sites.push({
+						symbol: { kind: 'column', table: target, column: condition.column.trim() },
+						columnIndex,
+						field: 'fk_condition',
+						detail,
+						relationIndex,
+						keyIndex,
+						rename: (value) => {
+							condition.column = value;
+						},
+					});
+				}
+			}
+		});
+	});
 
 	const output = table.output;
 	if (isCustomFormat(output.format)) {

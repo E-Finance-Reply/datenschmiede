@@ -35,13 +35,48 @@ def fk_column(name, table, target, type="integer", **extra):
     return column(name, type, generator="foreign-key", fk=True, fk_table=table, fk_column=target, **extra)
 
 
-def table(label, columns, records=10, driving=None, driving_lookup=None, output=None):
+def condition(column, operator="=", value="", connector="and"):
+    """One condition of a relationship on a column of the referenced table."""
+    return {"column": column, "operator": operator, "value": value, "connector": connector}
+
+
+def relation(name="", records=None, **keys):
+    """
+    One relationship of a plan table: per foreign key column (the keyword) the
+    conditions the referenced record has to meet. `records` is its own number
+    of rows per parent row, as `{"min": …, "max": …}`.
+    """
+    return {
+        "name": name,
+        "records": records,
+        "keys": [{"column": column, "conditions": list(conditions), "additional_records": 0} for column, conditions in keys.items()],
+    }
+
+
+def table(label, columns, records=10, driving=None, driving_lookup=None, output=None, relations=None):
     """
     One plan table. `driving` names the foreign key column that decides the row
     count — `records` is then the number of rows per parent row, as
     `{"min": …, "max": …}`.
+
+    A column may carry `fk_conditions`: the conditions of its foreign key. They
+    make up ONE relationship of the table, all columns together — what a table
+    file from before the relationships says (see toLegacyRelation in
+    src/table/toml.ts). `relations` lists the relationships as they are.
     """
     schema, _, name = label.rpartition(".")
+    if relations is None:
+        keys = [
+            {
+                "column": c["name"],
+                "conditions": [{"connector": "and", **entry} for entry in c["fk_conditions"]],
+                "additional_records": 0,
+            }
+            for c in columns
+            if c.get("fk_conditions")
+        ]
+        relations = [{"name": "", "records": None, "keys": keys}] if keys else []
+    columns = [{key: value for key, value in c.items() if key != "fk_conditions"} for c in columns]
     result = {
         "path": f"{label}.td",
         "schema": schema,
@@ -51,6 +86,7 @@ def table(label, columns, records=10, driving=None, driving_lookup=None, output=
         "driving_fk": None,
         "driving_fk_column": None,
         "driving_lookup": driving_lookup,
+        "relations": relations,
         "columns": columns,
         "output": {"file_name": "", "format": "csv", **(output or {})},
     }

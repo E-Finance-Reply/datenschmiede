@@ -53,6 +53,13 @@ function withLf(text: string): string {
  * literally, no edit of a file with CRLF endings would be recognised as the
  * editor's own, and a field that was only entered and left would rewrite the
  * document.
+ *
+ * Own edits are written one after the other (see write): an edit is made for
+ * the version of the document it was built from, and VS Code turns it down
+ * once another one has landed in between — the second of two edits sent in
+ * the same breath (a checkbox that posts, and its handler that posts what
+ * follows from it) would be lost, and the form would show what the file does
+ * not hold.
  */
 export class SelfEdits {
 	/** The text the webview currently shows, with LF line endings. */
@@ -64,6 +71,10 @@ export class SelfEdits {
 	 * no longer what the webview shows.
 	 */
 	private readonly pending = new Set<string>();
+	/** The own edits one after the other: each is built once the one before it has landed (see write). */
+	private queue: Promise<void> = Promise.resolve();
+	/** Counts the times the form was handed the document: an edit still waiting from before is void (see write). */
+	private shown = 0;
 
 	constructor(private readonly document: vscode.TextDocument) {
 		this.webviewText = withLf(document.getText());
@@ -72,26 +83,47 @@ export class SelfEdits {
 	/** To be called when the webview is sent the document as it is now. */
 	public showsDocument(): void {
 		this.webviewText = withLf(this.document.getText());
+		this.shown++;
 	}
 
 	/**
 	 * Writes the text the form produced into the document — unless the form
 	 * already shows exactly this text. The comparison is with the most recent
 	 * own text: the document itself lags behind while edits are in flight.
+	 *
+	 * Resolves once the text is in the document, and with it everything that
+	 * was written before: whoever reads the document back afterwards finds
+	 * what the form shows.
 	 */
-	public async write(newText: string): Promise<void> {
+	public write(newText: string): Promise<void> {
 		const text = withLf(newText);
 		if (text === this.webviewText) {
-			return;
+			return this.queue;
 		}
 		this.webviewText = text;
 		this.pending.add(text);
-		const applied = await replaceDocumentText(this.document, newText);
-		if (!applied) {
-			// Nothing was written - go back to what is really in the file.
-			this.pending.delete(text);
-			this.webviewText = withLf(this.document.getText());
-		}
+		const shown = this.shown;
+		const apply = async () => {
+			if (shown !== this.shown) {
+				// A change from outside came in between, and the form shows the
+				// document again: what it held before must not overwrite that.
+				this.pending.delete(text);
+				return;
+			}
+			// Built only now: the edit replaces the document as the edit before it left it.
+			const applied = await replaceDocumentText(this.document, newText);
+			if (!applied) {
+				// Nothing was written - go back to what is really in the file,
+				// unless a later text is already on its way.
+				this.pending.delete(text);
+				if (this.webviewText === text) {
+					this.webviewText = withLf(this.document.getText());
+				}
+			}
+		};
+		// An edit that failed does not hold up the ones after it.
+		this.queue = this.queue.then(apply, apply);
+		return this.queue;
 	}
 
 	/**
@@ -99,7 +131,14 @@ export class SelfEdits {
 	 * is the editor's own doing. If not, it came from outside, and whatever was
 	 * still queued is void.
 	 */
-	public isOwnChange(): boolean {
+	public isOwnChange(event: vscode.TextDocumentChangeEvent): boolean {
+		if (event.contentChanges.length === 0) {
+			// The document became dirty, or was saved: its text is what it was.
+			// Taken for a change, the event that follows the first own edit of
+			// a saved document would be compared with a text the form has
+			// already left behind — and reset the form to it.
+			return true;
+		}
 		const text = withLf(this.document.getText());
 		if (text === this.webviewText) {
 			// The final state landed - anything queued before it is done.

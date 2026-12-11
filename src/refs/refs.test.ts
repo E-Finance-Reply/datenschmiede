@@ -63,7 +63,6 @@ function everyKindOfReference(): Table {
 			fk: true,
 			fkTable: 'shop.customers',
 			fkColumn: 'customer_id',
-			fkConditions: [{ column: 'status', operator: '=', value: 'status' }, { column: '', operator: '=', value: '' }],
 			generator: { id: 'foreign-key', params: {} },
 		}),
 		column('customer_name', { generator: { id: 'related', params: { fk: 'customer', column: 'name' } } }),
@@ -72,6 +71,11 @@ function everyKindOfReference(): Table {
 		column('line', { type: 'integer', generator: { id: 'sequence', params: { restart_by: 'customer' } } }),
 		column('check', { generator: { id: 'custom:ean13', params: {} } }),
 		column('plain', { generator: { id: 'default', params: {} } }),
+	];
+	table.relations = [
+		{ name: 'active', records: '', keys: [{ column: 'customer', conditions: [{ column: 'status', operator: '=', value: 'status' }, { column: '', operator: '=', value: '' }] }] },
+		// An entry for a column that is no foreign key names the column, and nothing its conditions could be about.
+		{ name: '', records: '', keys: [{ column: 'plain', conditions: [{ column: 'status', operator: '=', value: 'x' }] }, { column: ' ', conditions: [] }] },
 	];
 	table.output.format = 'custom:envelope';
 	table.output.fileName = 'orders_{date}_{column:country}';
@@ -97,8 +101,6 @@ test('every kind of place a table definition names something', () => {
 		[
 			'customer.fk_table -> table shop.customers',
 			'customer.fk_column -> column shop.customers.customer_id',
-			// A condition names a column of the table the foreign key leads to; one without a column names nothing.
-			'customer.fk_condition -> column shop.customers.status',
 			'customer_name.param(fk) -> column shop.orders.customer',
 			// The column of the table the foreign key leads to.
 			'customer_name.param(column) -> column shop.customers.name',
@@ -110,6 +112,12 @@ test('every kind of place a table definition names something', () => {
 			'line.param(restart_by) -> column shop.orders.customer',
 			'check.generator -> generator ean13',
 			'table.driving_lookup -> lookup regions',
+			// An entry of a relationship names the foreign key column it is about…
+			'customer.relation_key(active) -> column shop.orders.customer',
+			// …and its conditions name columns of the table that one leads to; one without a column names nothing.
+			'customer.fk_condition(active) -> column shop.customers.status',
+			// A relationship without a name is told by its position.
+			'plain.relation_key(2) -> column shop.orders.plain',
 			'table.format -> fileGenerator envelope',
 			'table.file_name -> column shop.orders.country',
 			'table.sheet_name -> column shop.orders.id',
@@ -137,6 +145,19 @@ test('renaming a site changes exactly its place', () => {
 	assert.equal(table.output.fileName, 'orders_{date}_{column:country}');
 	// The column itself is no reference to itself: renaming it is the caller's business.
 	assert.equal(table.columns[0].name, 'id');
+});
+
+test('renaming a foreign key column follows it into the relationships that say something about it', () => {
+	const table = everyKindOfReference();
+	for (const site of referenceSites(table, 'shop.orders', BUILTINS)) {
+		if (site.symbol.kind === 'column' && site.symbol.table === 'shop.orders' && site.symbol.column === 'customer') {
+			site.rename('buyer');
+		}
+	}
+	assert.equal(table.relations?.[0].keys[0].column, 'buyer');
+	// The column of the customers its condition looks at is another one, whatever it is called.
+	assert.equal(table.relations?.[0].keys[0].conditions[0].column, 'status');
+	assert.equal(table.columns[2].generator?.params.fk, 'buyer');
 });
 
 const tableOf = (workspace: RefWorkspace, path: string) => parseTableText(workspace.tables.find((file) => file.path === path)?.text ?? '');
@@ -219,35 +240,66 @@ test('renaming a column follows it into the conditions of the foreign keys that 
 	const child = {
 		...createEmptyTable('children'),
 		columns: [
-			column('parent', {
-				fk: true,
-				fkTable: 'parents',
-				fkColumn: 'id',
-				fkConditions: [{ column: 'status', operator: '=', value: 'status' }, { column: 'region', operator: 'in', value: 'north, south' }],
-				generator: { id: 'foreign-key', params: {} },
-			}),
+			column('parent', { fk: true, fkTable: 'parents', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } }),
 			// A column of the same name in the table that points there is another column.
 			column('status'),
+		],
+		relations: [
+			{ name: 'first', records: '', keys: [] },
+			{
+				name: 'open',
+				records: '',
+				keys: [{ column: 'parent', conditions: [{ column: 'status', operator: '=', value: 'status' }, { column: 'region', operator: 'in', value: 'north, south', connector: 'or' }] }],
+			},
 		],
 	};
 	workspace.tables = [
 		{ path: 'parents.td', text: serializeTable(parent) },
 		{ path: 'children.td', text: serializeTable(child) },
 	];
+	const usages = findUsages(workspace, { kind: 'column', table: 'parents', column: 'status' });
 	assert.deepEqual(
-		findUsages(workspace, { kind: 'column', table: 'parents', column: 'status' }).map((usage) => [usage.path, usage.column, usage.field]),
-		[['children.td', 'parent', 'fk_condition']],
+		usages.map((usage) => [usage.path, usage.column, usage.field, usage.detail]),
+		[['children.td', 'parent', 'fk_condition', 'open']],
+	);
+	// The line is the one of the entry in its relationship, so jumping there shows the conditions.
+	const childLines = workspace.tables[1].text.split('\n');
+	assert.equal(childLines[usages[0].line], '[[relations.keys]]');
+	assert.equal(childLines[usages[0].line + 1], 'column = "parent"');
+	// …and the foreign key column is used where the relationship names it.
+	assert.deepEqual(
+		findUsages(workspace, { kind: 'column', table: 'children', column: 'parent' }).map((usage) => [usage.field, usage.detail, childLines[usage.line]]),
+		[['relation_key', 'open', '[[relations.keys]]']],
 	);
 	const { plan, after, paths } = apply(workspace, { kind: 'column', table: 'parents', from: 'status', to: 'state' });
 	assert.deepEqual(plan.skipped, []);
 	assert.deepEqual(paths, ['parents.td:1', 'children.td:1']);
 	const children = after.get('children.td');
 	// The name changes, the value it is compared with — the same word here — does not.
-	assert.deepEqual(children?.columns[0].fkConditions, [
+	assert.deepEqual(children?.relations?.[1].keys[0].conditions, [
 		{ column: 'state', operator: '=', value: 'status' },
-		{ column: 'region', operator: 'in', value: 'north, south' },
+		{ column: 'region', operator: 'in', value: 'north, south', connector: 'or' },
 	]);
 	assert.deepEqual(children?.columns.map((item) => item.name), ['parent', 'status']);
+});
+
+test('a file that still holds its conditions with the foreign key column shows them there, and is not rewritten by a rename', () => {
+	const workspace = tiny();
+	const parent = { ...createEmptyTable('parents'), columns: [column('id', { pk: true }), column('status')] };
+	const child = { ...createEmptyTable('children'), columns: [column('parent', { fk: true, fkTable: 'parents', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } })] };
+	// As a table file from before the relationships was written.
+	const legacy = serializeTable(child).replace('fk_column = "id"\n', 'fk_column = "id"\nfk_conditions = [\n\t{ column = "status", operator = "=", value = "open" },\n]\n');
+	assert.ok(legacy.includes('fk_conditions'));
+	workspace.tables = [
+		{ path: 'parents.td', text: serializeTable(parent) },
+		{ path: 'children.td', text: legacy },
+	];
+	const usages = findUsages(workspace, { kind: 'column', table: 'parents', column: 'status' });
+	assert.deepEqual(usages.map((usage) => [usage.column, usage.field, usage.detail]), [['parent', 'fk_condition', '1']]);
+	assert.equal(legacy.split('\n')[usages[0].line], 'name = "parent"');
+	// Written back it would look different, so it counts as hand-written until it is saved once.
+	const { plan } = apply(workspace, { kind: 'column', table: 'parents', from: 'status', to: 'state' });
+	assert.deepEqual(plan.skipped.map((entry) => entry.path), ['children.td']);
 });
 
 test('a column of the same name in another table is left alone', () => {

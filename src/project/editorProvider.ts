@@ -202,7 +202,7 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			if (e.document.uri.toString() !== document.uri.toString()) {
 				return;
 			}
-			if (selfEdits.isOwnChange()) {
+			if (selfEdits.isOwnChange(e)) {
 				// A save arrives here as well: the dirty state changed, the text
 				// did not, and nothing derived from it can differ.
 				if (e.contentChanges.length > 0) {
@@ -573,7 +573,12 @@ export class ProjectEditorProvider implements vscode.CustomTextEditorProvider, v
 			toFileGeneratorOptions(this.cachedFileGenerators),
 			this.cachedSets,
 		);
-		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun);
+		// The diagram names the conditions of a foreign key as its tooltip reads them: "and"/"or" in the reader's language.
+		const strings = getProjectWebviewStrings(vscode.env.language);
+		const diagram = buildProjectDiagram(project, this.cachedEntries, outputFiles, lastRun, {
+			and: strings.diagramEdgeConditionAnd,
+			or: strings.diagramEdgeConditionOr,
+		});
 		return {
 			pickerTree,
 			outputFiles,

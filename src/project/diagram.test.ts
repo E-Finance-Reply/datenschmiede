@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildProjectDiagram } from './diagram';
 import { createEmptyProject } from './model';
-import { Column, Table, createEmptyTable } from '../table/model';
+import { Column, Relation, Table, createEmptyTable } from '../table/model';
 
 function column(name: string, marks: Partial<Column> = {}): Column {
 	return {
@@ -56,33 +56,70 @@ test('a box carries every named column, key or not', () => {
 	);
 });
 
-test('an edge names the conditions of its foreign key, and none where there are none', () => {
-	const narrowed = table('shop', 'orders', [
-		column('order_id', { pk: true }),
-		column('customer', {
-			fk: true,
-			fkTable: 'shop.customers',
-			fkColumn: 'email',
-			fkConditions: [{ column: 'name', operator: '!=', value: '' }, { column: 'email', operator: 'in', value: 'a@x.de, b@x.de' }],
-		}),
+/** The orders with the given relationships. */
+function related(relations: Relation[]): Table {
+	return { ...orders, relations };
+}
+
+test('an edge names the conditions a relationship has for its foreign key, and none where there are none', () => {
+	const narrowed = related([
+		{
+			name: '',
+			records: '',
+			keys: [
+				{
+					column: 'customer',
+					conditions: [
+						{ column: 'name', operator: '!=', value: '' },
+						{ column: 'email', operator: 'in', value: 'a@x.de, b@x.de' },
+						{ column: 'name', operator: '=', value: 'Ada', connector: 'or' },
+					],
+				},
+			],
+		},
 	]);
 	const [edge] = diagramOf(['customers.td', customers], ['orders.td', narrowed]).edges;
-	assert.deepEqual(edge.conditions, ['name != ∅', 'email in a@x.de, b@x.de']);
+	assert.deepEqual(edge.conditions, ['name != ∅ and email in a@x.de, b@x.de or name = Ada']);
+	// The words between the conditions are the reader's, where the caller knows them.
+	const project = createEmptyProject('demo');
+	project.tables = [{ path: 'customers.td' }, { path: 'orders.td' }];
+	const entries = [
+		{ relativePath: 'customers.td', table: customers },
+		{ relativePath: 'orders.td', table: narrowed },
+	];
+	const translated = buildProjectDiagram(project, entries, [], null, { and: 'und', or: 'oder' });
+	assert.deepEqual(translated.edges[0].conditions, ['name != ∅ und email in a@x.de, b@x.de oder name = Ada']);
 	const [plain] = diagramOf(['customers.td', customers], ['orders.td', orders]).edges;
 	assert.equal(plain.conditions, undefined);
+	// A relationship that says nothing about the foreign key leaves the edge as it is.
+	const [silent] = diagramOf(['customers.td', customers], ['orders.td', related([{ name: 'x', records: '2', keys: [] }])]).edges;
+	assert.equal(silent.conditions, undefined);
 });
 
-test('an edge says how many records its foreign key adds to the table it points at', () => {
-	const asking = (fkAdditionalRecords: string) =>
-		table('shop', 'orders', [
-			column('order_id', { pk: true }),
-			column('customer', { fk: true, fkTable: 'shop.customers', fkColumn: 'email', fkConditions: [{ column: 'name', operator: '!=', value: '' }], fkAdditionalRecords }),
-		]);
+test('an edge tells several relationships apart by their names, and says which has a number of records of its own', () => {
+	const several = related([
+		{ name: 'named', records: '0..2', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] },
+		{ name: '', records: '', keys: [] },
+		{ name: '', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Grace' }] }] },
+	]);
+	const [edge] = diagramOf(['customers.td', customers], ['orders.td', several]).edges;
+	// The one without a name is told by its position.
+	assert.deepEqual(edge.conditions, ['named (0..2): name = Ada', '3: name = Grace']);
+	// A single relationship is only named where it has a name.
+	const single = related([{ name: 'named', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '=', value: 'Ada' }] }] }]);
+	assert.deepEqual(diagramOf(['customers.td', customers], ['orders.td', single]).edges[0].conditions, ['named: name = Ada']);
+});
+
+test('an edge says how many records the relationships add to the table it points at', () => {
+	const asking = (...additional: string[]) =>
+		related(additional.map((additionalRecords) => ({ name: '', records: '', keys: [{ column: 'customer', conditions: [{ column: 'name', operator: '!=', value: '' }], additionalRecords }] })));
 	const additional = (orderTable: Table) => diagramOf(['customers.td', customers], ['orders.td', orderTable]).edges[0].additional;
 	assert.equal(additional(asking('25')), 25);
 	assert.equal(additional(asking('')), undefined);
 	assert.equal(additional(asking('viele')), undefined);
 	assert.equal(additional(orders), undefined);
+	// All of them together; one that is no number adds nothing.
+	assert.equal(additional(asking('25', '5', 'viele')), 30);
 });
 
 test('PK and FK columns are key columns', () => {

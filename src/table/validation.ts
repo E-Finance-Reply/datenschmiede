@@ -1,19 +1,25 @@
 import {
 	Column,
+	FK_CONDITION_CONNECTORS,
 	FK_CONDITION_OPERATORS,
+	FkCondition,
 	OUTPUT_FORMATS,
+	RelationKey,
 	StructureNode,
 	Table,
-	fkAdditionalRecordsOf,
 	fkConditionNeedsValue,
-	fkConditionsOf,
 	logicalTableName,
 	fkDeferredOf,
 	outgoingFkColumn,
 	parseAdditionalRecords,
 	parseNullPercent,
+	relationAdditionalRecordsOf,
+	relationLabel,
+	relationsOf,
+	uniqueColumns,
 	writtenColumnNames,
 } from './model';
+import { parseCardinality } from './cardinality';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import {
@@ -49,18 +55,7 @@ export type IssueKind =
 	| 'fk-max-depth-invalid'
 	| 'fk-missing-column'
 	| 'fk-column-not-found'
-	/** A condition of a foreign key without a column, or with one the referenced table does not have. */
-	| 'fk-condition-column-missing'
-	| 'fk-condition-column-not-found'
-	/** A condition of a foreign key to the table itself that looks at the foreign key column. */
-	| 'fk-condition-self-column'
-	/** A condition with a comparison no run knows (only possible in a hand-edited file). */
-	| 'fk-condition-operator-invalid'
-	/** An ordering or a list without anything to compare with. */
-	| 'fk-condition-value-missing'
-	| 'fk-additional-invalid'
-	| 'fk-additional-self'
-	| 'fk-additional-lookup-led'
+	| RelationIssueKind
 	/** A reference to the table itself that is marked as filled in afterwards: there is nothing to wait for (a warning). */
 	| 'fk-deferred-self'
 	| 'gen-missing'
@@ -72,6 +67,42 @@ export type IssueKind =
 	| 'null-on-driving-fk'
 	| OutputIssueKind
 	| GeneratorIssueKind;
+
+/**
+ * Problems of the relationships of a table (see Relation in table/model.ts) —
+ * they belong to a `[[relations]]` block rather than to a single column, and
+ * are marked with `columnIndex === RELATION_ISSUE_INDEX`. `columnName` then
+ * holds the foreign key column the relationship's entry is about.
+ */
+export type RelationIssueKind =
+	/** The number of records per referenced record a relationship sets is no number or range. */
+	| 'relation-records-invalid'
+	/** …or it allows several, although the foreign key that decides the records must be unique. */
+	| 'relation-records-unique'
+	/** …or no foreign key decides the records of this table, so nothing reads it (a warning). */
+	| 'relation-records-unused'
+	/** An entry of a relationship without a foreign key column, or with one this table does not have. */
+	| 'relation-key-column-missing'
+	| 'relation-key-column-not-found'
+	/** A second entry of a relationship for the same foreign key column: only the first counts. */
+	| 'relation-key-duplicate'
+	/** A condition of a foreign key without a column, or with one the referenced table does not have. */
+	| 'fk-condition-column-missing'
+	| 'fk-condition-column-not-found'
+	/** A condition of a foreign key to the table itself that looks at the foreign key column. */
+	| 'fk-condition-self-column'
+	/** A condition with a comparison no run knows (only possible in a hand-edited file). */
+	| 'fk-condition-operator-invalid'
+	/** A condition joined with the one before it by something other than `and` or `or` (a hand-edited file as well). */
+	| 'fk-condition-connector-invalid'
+	/** An ordering or a list without anything to compare with. */
+	| 'fk-condition-value-missing'
+	| 'fk-additional-invalid'
+	| 'fk-additional-self'
+	| 'fk-additional-lookup-led';
+
+/** `Issue.columnIndex` of a problem that concerns a relationship of the table, not a column. */
+export const RELATION_ISSUE_INDEX = -2;
 
 /**
  * Problems of the JSON/XML target structure — they belong to the `[output]`
@@ -99,9 +130,15 @@ export const OUTPUT_ISSUE_INDEX = -1;
 
 /** A single problem found on one column of a table definition (or on its output configuration). */
 export interface Issue {
-	/** Index of the affected column, or {@link OUTPUT_ISSUE_INDEX} for output problems. */
+	/** Index of the affected column, {@link OUTPUT_ISSUE_INDEX} for output problems or {@link RELATION_ISSUE_INDEX} for those of a relationship. */
 	columnIndex: number;
 	columnName: string;
+	/** Position of the affected relationship among `Table.relations` (relation checks only). */
+	relationIndex?: number;
+	/** How a message names that relationship: its name, or its position from 1 (see relationLabel). */
+	relationName?: string;
+	/** Position of the affected entry among the relationship's `keys`; absent for a problem of the relationship itself. */
+	keyIndex?: number;
 	kind: IssueKind;
 	/** Extra detail for the message, e.g. the (unresolved) `fk_table`/`fk_column` value. */
 	detail?: string;
@@ -256,8 +293,6 @@ export function validateTable(
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-column-not-found', detail: fkColumn });
 			}
 
-			issues.push(...validateFkConditions(column, columnIndex, referencedTable ? referencedTable.columns : null, toItself));
-			issues.push(...validateFkAdditionalRecords(column, columnIndex, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup));
 			if (toItself && fkDeferredOf(column)) {
 				// A hierarchy reads the keys of its own table, which are there when it is generated.
 				issues.push({ columnIndex, columnName: column.name, kind: 'fk-deferred-self', warning: true });
@@ -310,8 +345,6 @@ export function validateTable(
 			ownColumns,
 			fkTable: column.fkTable,
 			fkColumn: column.fkColumn,
-			fkConditions: fkConditionsOf(column),
-			fkAdditionalRecords: fkAdditionalRecordsOf(column),
 			fkDeferred: fkDeferredOf(column),
 			ownForeignKeys,
 			tables: knownTables,
@@ -328,6 +361,8 @@ export function validateTable(
 			});
 		}
 	});
+
+	issues.push(...validateRelations(table, knownTables, ownLabel, ownColumns, drivingFk));
 
 	const drivingLookup = table.drivingLookup.trim();
 	if (drivingLookup && lookups.length > 0 && !lookups.some((l) => l.name === drivingLookup)) {
@@ -347,23 +382,95 @@ export function validateTable(
 }
 
 /**
- * Checks the conditions of a foreign key: each needs a column the referenced
- * table has, a comparison a run knows and — for an ordering or a list —
- * something to compare with. Whether a value fits the data the column holds
- * (a number, a date) only the run can tell, which then stops with a message.
+ * Checks the relationships of a table (see Relation in table/model.ts): the
+ * number of records each sets, and for every entry that it names a foreign key
+ * column of this table — once —, its conditions and the additional records it
+ * asks for.
  *
+ * @param drivingFk The foreign key that decides the table's rows, if there is one (see validateTable).
+ */
+function validateRelations(table: Table, knownTables: KnownTableRef[], ownLabel: string, ownColumns: string[], drivingFk: Column | undefined): Issue[] {
+	const issues: Issue[] = [];
+	relationsOf(table).forEach((relation, relationIndex) => {
+		const own = { columnIndex: RELATION_ISSUE_INDEX, columnName: '', relationIndex, relationName: relationLabel(relation, relationIndex) } as const;
+
+		const records = (relation.records ?? '').trim();
+		if (records !== '') {
+			const cardinality = parseCardinality(records);
+			if (!cardinality) {
+				issues.push({ ...own, kind: 'relation-records-invalid', detail: records });
+			} else if (!drivingFk) {
+				// Nothing reads it: the table's records come from the project, or from its lookup list.
+				issues.push({ ...own, kind: 'relation-records-unused', detail: records, warning: true });
+			} else if (cardinality.max > 1 && uniqueColumns(table).single.includes(drivingFk)) {
+				// Two records of one parent would carry the same key value (see unique-fk-cardinality in project/validation.ts).
+				issues.push({ ...own, kind: 'relation-records-unique', detail: records });
+			}
+		}
+
+		const seen = new Set<string>();
+		(relation.keys ?? []).forEach((key, keyIndex) => {
+			const name = (key.column ?? '').trim();
+			const base = { ...own, columnName: name, keyIndex } as const;
+			if (!name) {
+				issues.push({ ...base, kind: 'relation-key-column-missing' });
+				return;
+			}
+			if (seen.has(name)) {
+				issues.push({ ...base, kind: 'relation-key-duplicate' });
+				return;
+			}
+			seen.add(name);
+			const column = table.columns.find((candidate) => candidate.fk && candidate.name.trim() === name);
+			if (!column) {
+				// A column that is gone, or one that is no foreign key (any more):
+				// the conditions name columns of a table nobody can tell.
+				issues.push({ ...base, kind: 'relation-key-column-not-found' });
+				return;
+			}
+			const fkTable = column.fkTable.trim();
+			// A reference to the table itself (a hierarchy) is checked against the
+			// columns as they are here, not as some list of the workspace last saw them.
+			const toItself = ownLabel !== '' && fkTable === ownLabel;
+			const referencedTable = toItself ? { label: ownLabel, columns: ownColumns } : fkTable ? knownTables.find((t) => t.label === fkTable) : undefined;
+			issues.push(...validateFkConditions(key, name, base, referencedTable ? referencedTable.columns : null, toItself));
+			issues.push(
+				...validateFkAdditionalRecords(key, base, toItself, toItself ? table.drivingLookup : (referencedTable as KnownTableRef | undefined)?.drivingLookup),
+			);
+		});
+	});
+	return issues;
+}
+
+/** What every issue of one entry of a relationship has in common (see validateRelations). */
+type RelationKeyIssueBase = Pick<Issue, 'columnIndex' | 'columnName' | 'relationIndex' | 'relationName' | 'keyIndex'>;
+
+/**
+ * Checks the conditions a relationship has for one foreign key: each needs a
+ * column the referenced table has, a comparison a run knows and — for an
+ * ordering or a list — something to compare with. Whether a value fits the
+ * data the column holds (a number, a date) only the run can tell, which then
+ * stops with a message.
+ *
+ * @param fkColumnName Name of the foreign key column the conditions belong to.
  * @param referencedColumns Columns of the referenced table, or `null` where it
  * was not found — that is reported already, and nothing can be said about its columns.
  * @param toItself The foreign key points at the table it belongs to (a hierarchy).
  */
-function validateFkConditions(column: Column, columnIndex: number, referencedColumns: string[] | null, toItself: boolean): Issue[] {
+function validateFkConditions(
+	key: RelationKey,
+	fkColumnName: string,
+	base: RelationKeyIssueBase,
+	referencedColumns: string[] | null,
+	toItself: boolean,
+): Issue[] {
 	const issues: Issue[] = [];
-	const base = { columnIndex, columnName: column.name } as const;
-	for (const condition of fkConditionsOf(column)) {
+	const conditions: FkCondition[] = Array.isArray(key.conditions) ? key.conditions : [];
+	conditions.forEach((condition, index) => {
 		const name = condition.column.trim();
 		if (!name) {
 			issues.push({ ...base, kind: 'fk-condition-column-missing' });
-		} else if (toItself && name === column.name.trim()) {
+		} else if (toItself && name === fkColumnName) {
 			// Whether a record can be pointed at would depend on what it points at itself.
 			issues.push({ ...base, kind: 'fk-condition-self-column' });
 		} else if (referencedColumns && !referencedColumns.includes(name)) {
@@ -376,23 +483,27 @@ function validateFkConditions(column: Column, columnIndex: number, referencedCol
 		} else if (fkConditionNeedsValue(operator) && (operator === 'in' ? splitList(condition.value).length === 0 : condition.value.trim() === '')) {
 			issues.push({ ...base, kind: 'fk-condition-value-missing', detail: name || '?' });
 		}
-	}
+
+		const connector = (condition.connector ?? '').trim().toLowerCase();
+		if (index > 0 && connector !== '' && !(FK_CONDITION_CONNECTORS as readonly string[]).includes(connector)) {
+			issues.push({ ...base, kind: 'fk-condition-connector-invalid', detail: (condition.connector ?? '').trim() });
+		}
+	});
 	return issues;
 }
 
 /**
- * Checks the number of additional matching records a foreign key asks for (see
- * Column.fkAdditionalRecords): a whole number from 1 on, and a referenced table
- * that can take more records — not the table itself, whose records are the
- * very ones that point, and not one led by a lookup list, which gets exactly
- * one record per list row.
+ * Checks the number of additional matching records an entry of a relationship
+ * asks for (see RelationKey.additionalRecords): a whole number from 1 on, and
+ * a referenced table that can take more records — not the table itself, whose
+ * records are the very ones that point, and not one led by a lookup list,
+ * which gets exactly one record per list row.
  */
-function validateFkAdditionalRecords(column: Column, columnIndex: number, toItself: boolean, referencedDrivingLookup: string | undefined): Issue[] {
-	const raw = fkAdditionalRecordsOf(column);
+function validateFkAdditionalRecords(key: RelationKey, base: RelationKeyIssueBase, toItself: boolean, referencedDrivingLookup: string | undefined): Issue[] {
+	const raw = relationAdditionalRecordsOf(key);
 	if (raw === '') {
 		return [];
 	}
-	const base = { columnIndex, columnName: column.name } as const;
 	if (parseAdditionalRecords(raw) === null) {
 		return [{ ...base, kind: 'fk-additional-invalid', detail: raw }];
 	}

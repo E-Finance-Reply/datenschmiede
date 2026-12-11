@@ -18,7 +18,7 @@ Schwesterprojekt [Exportformate](exporte.tdproject).
   jede Bestellung ihre Positionen und ihre Lieferung enthält
 - `shop.sales.positionen` → bestellungen *(1..4 je Bestellung)*, → produkte
 - `shop.sales.lieferungen` → bestellungen *(genau 1, aber nur für versandte
-  und gelieferte Bestellungen — eine **Bedingung** am Fremdschlüssel)*
+  und gelieferte Bestellungen — eine **Beziehung** mit Bedingung)*
 
 Über die Kette ergeben 2.000 Kunden `2.000..10.000` Bestellungen und daraus
 `2.000..40.000` Positionen — die Übersicht **Generierte Dateien** rechnet

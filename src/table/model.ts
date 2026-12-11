@@ -30,11 +30,15 @@ export const COLUMN_TYPES = [
  */
 export const FK_CONDITION_OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in'] as const;
 
+/** How a condition can be joined with the one before it (see FkCondition.connector). */
+export const FK_CONDITION_CONNECTORS = ['and', 'or'] as const;
+
 /**
  * One condition of a foreign key: only the records of the referenced table
  * whose `column` compares to `value` this way can be pointed at — "customers
- * whose status is active". A foreign key may carry several; a record has to
- * meet all of them (see Runner.fk_condition_mask in python/generate.py).
+ * whose status is active". A foreign key may carry several within one
+ * relationship (see RelationKey), joined by `and` and `or` (see
+ * Runner.fk_condition_mask in python/generate.py).
  */
 export interface FkCondition {
 	/** Column of the referenced table the condition looks at. */
@@ -49,9 +53,16 @@ export interface FkCondition {
 	 * and `!=` for those with one.
 	 */
 	value: string;
+	/**
+	 * How the condition is joined with the one before it: `and` (absent) or
+	 * `or` — anything else is kept as written, so that validation can report
+	 * it. `and` binds tighter, as in SQL: `a and b or c` reads `(a and b) or c`
+	 * (see fkConditionAlternatives). Means nothing on the first condition.
+	 */
+	connector?: string;
 }
 
-/** A blank condition (used by the foreign key dialog's "add condition"). */
+/** A blank condition (used by the relationships tab's "add condition"). */
 export function createFkCondition(column = ''): FkCondition {
 	return { column, operator: '=', value: '' };
 }
@@ -64,10 +75,100 @@ export function fkConditionNeedsValue(operator: string): boolean {
 	return operator !== '=' && operator !== '!=';
 }
 
+/**
+ * How a condition is joined with the one before it: `or` where it says so,
+ * otherwise `and` — also for a connector nobody knows, which validation reports.
+ */
+export function fkConditionConnector(condition: { connector?: string }): 'and' | 'or' {
+	return (condition.connector ?? '').trim().toLowerCase() === 'or' ? 'or' : 'and';
+}
+
+/**
+ * The conditions of a foreign key as the alternatives they spell out: every
+ * `or` starts a new one, and a record has to meet ALL conditions of at least
+ * ONE alternative. `a and b or c` gives `[[a, b], [c]]`; no conditions give none.
+ */
+export function fkConditionAlternatives<T extends { connector?: string }>(conditions: readonly T[]): T[][] {
+	const alternatives: T[][] = [];
+	conditions.forEach((condition, index) => {
+		if (index === 0 || fkConditionConnector(condition) === 'or') {
+			alternatives.push([]);
+		}
+		alternatives[alternatives.length - 1].push(condition);
+	});
+	return alternatives;
+}
+
 /** A condition as one short text for display: `status = aktiv`, `land in DE, AT`, `email != ∅`. */
 export function fkConditionText(condition: FkCondition): string {
 	const value = condition.value.trim();
 	return `${condition.column.trim() || '?'} ${condition.operator.trim() || '='} ${value === '' ? '∅' : value}`;
+}
+
+/** The words `and` and `or` as a reader sees them between two conditions — the keywords themselves, or a translation. */
+export interface FkConnectorWords {
+	and: string;
+	or: string;
+}
+
+/** Several conditions as one text, joined the way they are: `status = aktiv and land = DE or vip = true`. */
+export function fkConditionsText(conditions: readonly FkCondition[], words: FkConnectorWords = { and: 'and', or: 'or' }): string {
+	return conditions.map((condition, index) => (index === 0 ? '' : `${words[fkConditionConnector(condition)]} `) + fkConditionText(condition)).join(' ');
+}
+
+/**
+ * What a relationship says about ONE foreign key of the table (see Relation):
+ * which records of the table it references can be pointed at.
+ */
+export interface RelationKey {
+	/** Name of the foreign key column of this table the entry is about. */
+	column: string;
+	/**
+	 * Conditions the referenced record has to meet, joined by `and`/`or` (see
+	 * FkCondition.connector). Empty: every record of the referenced table can
+	 * be pointed at.
+	 */
+	conditions: FkCondition[];
+	/**
+	 * How many records that meet the conditions a run creates in the
+	 * referenced table IN ADDITION to the ones it has anyway — so that there
+	 * always is something to point at ("25 more customers that are active and
+	 * from Germany"). Kept as typed, so that validation can report what is no
+	 * number; empty or absent: none. Only relevant with conditions and for a
+	 * reference to another table (see relationAdditionalRecordsOf).
+	 */
+	additionalRecords?: string;
+}
+
+/**
+ * One relationship of a table: for ALL its foreign keys at once, which records
+ * each of them can point at — "customers from Germany get products sold in
+ * Germany". A table may have any number of them, also none. Every record of
+ * the table belongs to exactly one relationship, and its foreign keys only
+ * point at records that meet the conditions this relationship has for them:
+ * that is what a link table needs, whose two sides have to fit each other.
+ *
+ * Where a foreign key decides the number of records (see outgoingFkColumn),
+ * every relationship creates records of its own for the records that foreign
+ * key can point at in it; otherwise the table's records are shared out among
+ * its relationships evenly (see Runner.run_table in python/generate.py).
+ */
+export interface Relation {
+	/** What the relationship is called in the editor and in messages; may be empty. */
+	name: string;
+	/**
+	 * How many records every record the deciding foreign key points at gets
+	 * in this relationship, as typed: `2`, `0..3` (see parseCardinality in
+	 * table/cardinality.ts). Empty: what the project says for the table.
+	 */
+	records: string;
+	/** What the relationship says per foreign key; one without an entry here is not restricted. */
+	keys: RelationKey[];
+}
+
+/** A blank relationship (used by the relationships tab's "add relationship"). */
+export function createRelation(name = ''): Relation {
+	return { name, records: '', keys: [] };
 }
 
 /** A single column of a table definition. */
@@ -80,21 +181,6 @@ export interface Column {
 	fkTable: string;
 	/** Name of the referenced column in that table (only relevant while `fk` is true). */
 	fkColumn: string;
-	/**
-	 * Conditions the referenced record has to meet (only relevant while `fk` is
-	 * true). Absent or empty: every record of the referenced table can be
-	 * pointed at. See fkConditionsOf.
-	 */
-	fkConditions?: FkCondition[];
-	/**
-	 * How many records that meet the conditions a run creates in the
-	 * referenced table IN ADDITION to the ones it has anyway — so that there
-	 * always is something to point at ("25 more customers that are active and
-	 * from Germany"). Kept as typed, so that validation can report what is no
-	 * number; empty or absent: none. Only relevant with conditions and for a
-	 * reference to another table (see fkAdditionalRecordsOf).
-	 */
-	fkAdditionalRecords?: string;
 	/**
 	 * Filled in afterwards: the foreign key gets its values only once the
 	 * referenced table exists, instead of that table having to be generated
@@ -689,6 +775,12 @@ export interface Table {
 	 */
 	drivingLookup: string;
 	columns: Column[];
+	/**
+	 * The relationships of the table (see Relation): which records its foreign
+	 * keys point at, for all of them at once. Absent or empty: every foreign
+	 * key points at any record of the table it references.
+	 */
+	relations?: Relation[];
 	output: OutputConfig;
 }
 
@@ -725,21 +817,68 @@ export function uniqueColumns(table: Table): { single: Column[]; compositeKey: C
 	return { single, compositeKey: keys.length > 1 ? keys : [] };
 }
 
-/**
- * The conditions of a column's foreign key — none while the column is no
- * foreign key (what is left of one that was unticked does not count).
- */
-export function fkConditionsOf(column: { fk: boolean; fkConditions?: FkCondition[] }): FkCondition[] {
-	return column.fk && Array.isArray(column.fkConditions) ? column.fkConditions : [];
+/** The relationships of a table (see Table.relations) — none for a table that has not got any. */
+export function relationsOf(table: { relations?: Relation[] }): Relation[] {
+	return Array.isArray(table.relations) ? table.relations : [];
+}
+
+/** How a relationship is named where it has to be told from the others: by its name, or by its position (from 1). */
+export function relationLabel(relation: { name?: string }, index: number): string {
+	return (relation.name ?? '').trim() || String(index + 1);
 }
 
 /**
- * The number of additional matching records a column's foreign key asks for,
- * as typed — empty where it asks for none: without conditions there is nothing
- * for such records to match, and a column that is no foreign key has no say.
+ * The columns of a table that are foreign keys with a name — the ones a
+ * relationship can say something about, in column order.
  */
-export function fkAdditionalRecordsOf(column: { fk: boolean; fkConditions?: FkCondition[]; fkAdditionalRecords?: string }): string {
-	return fkConditionsOf(column).length > 0 ? (column.fkAdditionalRecords ?? '').trim() : '';
+export function foreignKeyColumns<T extends { name: string; fk: boolean }>(table: { columns: T[] }): T[] {
+	return table.columns.filter((column) => column.fk && column.name.trim() !== '');
+}
+
+/**
+ * What a relationship says about the foreign key column called `columnName`:
+ * its first entry for it — a second one for the same column is ignored, and
+ * reported (see validateRelations in table/validation.ts).
+ */
+export function relationKeyOf(relation: Relation, columnName: string): RelationKey | undefined {
+	const name = columnName.trim();
+	return name === '' ? undefined : (relation.keys ?? []).find((key) => key.column.trim() === name);
+}
+
+/** The conditions a relationship has for one foreign key column — none where it does not restrict it. */
+export function relationConditionsOf(relation: Relation, columnName: string): FkCondition[] {
+	const conditions = relationKeyOf(relation, columnName)?.conditions;
+	return Array.isArray(conditions) ? conditions : [];
+}
+
+/**
+ * The number of additional matching records an entry of a relationship asks
+ * for, as typed — empty where it asks for none: without conditions there is
+ * nothing for such records to match.
+ */
+export function relationAdditionalRecordsOf(key: RelationKey | undefined): string {
+	return key && Array.isArray(key.conditions) && key.conditions.length > 0 ? (key.additionalRecords ?? '').trim() : '';
+}
+
+/**
+ * What the relationships of a table say about one of its foreign key columns,
+ * relationship by relationship: the conditions, and the number of additional
+ * records as typed. Only the relationships that restrict the column are
+ * listed, each with its position in the table — none for a column that is no
+ * foreign key (what is left of one that was unticked does not count).
+ */
+export function relationEntriesOf(
+	table: { relations?: Relation[] },
+	column: { name: string; fk: boolean },
+): { relationIndex: number; relation: Relation; conditions: FkCondition[]; additionalRecords: string }[] {
+	if (!column.fk) {
+		return [];
+	}
+	return relationsOf(table).flatMap((relation, relationIndex) => {
+		const key = relationKeyOf(relation, column.name);
+		const conditions = key && Array.isArray(key.conditions) ? key.conditions : [];
+		return conditions.length > 0 ? [{ relationIndex, relation, conditions, additionalRecords: relationAdditionalRecordsOf(key) }] : [];
+	});
 }
 
 /**

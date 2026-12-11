@@ -12,10 +12,10 @@ import { buildTableRows, validateProjectRecords, validateProjectSets, validatePr
 import { SetSourceTable, logicalSetName, setAsTable } from '../setop/model';
 import { findOperandLineInfo } from '../setop/toml';
 import { validateSet } from '../setop/validation';
-import { logicalTableName } from '../table/model';
+import { logicalTableName, relationsOf } from '../table/model';
 import { buildTableRefEdges } from '../table/references';
-import { findColumnLineInfo, findOutputLine, findOutputParamLine, findTableNameLine } from '../table/toml';
-import { OUTPUT_ISSUE_INDEX, findColumnCycle, findTableCycle, validateOutputStructure, validateTable } from '../table/validation';
+import { findColumnLineInfo, findOutputLine, findOutputParamLine, findRelationLineInfo, findTableNameLine } from '../table/toml';
+import { OUTPUT_ISSUE_INDEX, RELATION_ISSUE_INDEX, findColumnCycle, findTableCycle, validateOutputStructure, validateTable } from '../table/validation';
 import { Finding, WorkspaceFindings, lineFinding, parseErrorFindings } from './findings';
 import {
 	FileGeneratorItem,
@@ -154,12 +154,31 @@ function checkTable(entry: TableItem, ctx: TableContext): Finding[] {
 	// Only computed when an output problem actually turns up — scanning for
 	// the `[output]` line is pointless for the common column-only case.
 	let outputLine: number | null = null;
+	// The same goes for the `[[relations]]` blocks. A file from before them
+	// holds its one relationship as `fk_conditions` of its columns (see
+	// toLegacyRelation in table/toml.ts): that one has no block of its own, and
+	// its problems sit on the foreign key column they are about.
+	let relationLines: ReturnType<typeof findRelationLineInfo> | null = null;
 	for (const issue of issues) {
 		let line: number;
 		if (issue.columnIndex === OUTPUT_ISSUE_INDEX) {
 			outputLine ??= findOutputLine(entry.text);
 			// A problem with one value of the file generator sits on that value, where the file holds it.
 			line = (issue.paramName ? findOutputParamLine(entry.text, issue.paramName) : null) ?? outputLine;
+		} else if (issue.columnIndex === RELATION_ISSUE_INDEX) {
+			relationLines ??= findRelationLineInfo(entry.text);
+			const legacy = relationsOf(table).length - relationLines.length;
+			const block = relationLines[(issue.relationIndex ?? 0) - legacy];
+			if (block) {
+				// A problem of one entry sits on that entry, one of the number of
+				// records on that number, anything else on the relationship.
+				line =
+					(issue.keyIndex !== undefined ? block.keyLines[issue.keyIndex] : issue.kind.startsWith('relation-records') ? block.recordsLine : null) ??
+					block.relationLine;
+			} else {
+				const info = columnLines[table.columns.findIndex((column) => column.name.trim() === issue.columnName.trim())];
+				line = info ? info.nameLine ?? info.columnsLine : 0;
+			}
 		} else {
 			const info = columnLines[issue.columnIndex];
 			line = info ? info.nameLine ?? info.columnsLine : 0;

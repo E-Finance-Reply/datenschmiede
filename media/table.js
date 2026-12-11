@@ -71,8 +71,10 @@
 	 * merely not written to the output file. Stored as `hidden` in the .td file
 	 * (counterpart: Column in the extension host).
 	 * @typedef {{id:string,params:Record<string,string>}} GeneratorConfig
-	 * @typedef {{column:string,operator:string,value:string}} FkCondition One condition of a foreign key (counterpart to FkCondition in src/table/model.ts).
-	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkConditions?:FkCondition[],fkAdditionalRecords?:string,fkDeferred?:boolean,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
+	 * @typedef {{column:string,operator:string,value:string,connector?:string}} FkCondition One condition of a relationship on a foreign key (counterpart to FkCondition in src/table/model.ts).
+	 * @typedef {{column:string,conditions:FkCondition[],additionalRecords?:string}} RelationKey What a relationship says about one foreign key column (counterpart to RelationKey in src/table/model.ts).
+	 * @typedef {{name:string,records:string,keys:RelationKey[]}} Relation One relationship of the table: for all its foreign keys at once, which records each can point at (counterpart to Relation in src/table/model.ts).
+	 * @typedef {{name:string,type:string,pk:boolean,fk:boolean,fkTable:string,fkColumn:string,fkDeferred?:boolean,description:string,hidden:boolean,unique:boolean,nullPercent:string,generator?:GeneratorConfig}} Column
 	 */
 	/** @typedef {{delimiter:string,quoteAll:boolean,decimal:string,dateFormat:string,datetimeFormat:string,includeHeader:boolean,encoding:string,lineEnding:string,nullToken:string,boolTrue:string,boolFalse:string}} CsvOptions */
 	/** @typedef {{sheetName:string,startCell:string,includeHeader:boolean,freezeHeader:boolean,autoFilter:boolean,autoFitColumns:boolean,dateFormat:string,datetimeFormat:string}} XlsxOptions */
@@ -101,7 +103,7 @@
 	 * @typedef {{operation:string,table:string,columns:string[]}} SetOperand
 	 */
 	/** @typedef {{label:string,columns:{name:string,type:string}[]}} SetTable A table of the workspace as a set operation sees it. */
-	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],output:OutputConfig,operands?:SetOperand[]}} Table */
+	/** @typedef {{schema:string,name:string,description:string,drivingLookup:string,columns:Column[],relations?:Relation[],output:OutputConfig,operands?:SetOperand[]}} Table */
 	/** @typedef {{label:string,columns:string[],drivingLookup?:string}} TableOption */
 	/** @typedef {{name:string,type:string,description:string,choices?:string[],required?:boolean,placeholder?:string,atMost?:string}} GeneratorParameter */
 	/** @typedef {{id:string,label:string,description:string,parameters:GeneratorParameter[],displayTemplate?:string,orderedPairs?:[string,string][],custom:boolean,fkOnly:boolean}} GeneratorOption */
@@ -114,7 +116,7 @@
 	let state = { schema: '', name: '', description: '', drivingLookup: '', columns: [], output: defaultOutput() };
 	/** @type {string | null} */
 	let parseError = null;
-	/** @type {'overview' | 'columns' | 'structure' | 'fixed'} the last two only exist for their file type */
+	/** @type {'overview' | 'columns' | 'relations' | 'structure' | 'fixed'} the last two only exist for their file type, the relationships only for a table */
 	let activeTab = 'columns';
 	/** @type {TableOption[]} Tables in the workspace (label + column names), for FK and generator references */
 	let tableOptions = [];
@@ -347,6 +349,17 @@
 		}
 		if (setMode) {
 			syncSetColumns();
+		} else {
+			// The relationships as the tab edits them: a list of complete entries.
+			state.relations = (Array.isArray(state.relations) ? state.relations : []).map((relation) => ({
+				name: typeof relation.name === 'string' ? relation.name : '',
+				records: typeof relation.records === 'string' ? relation.records : '',
+				keys: (Array.isArray(relation.keys) ? relation.keys : []).map((key) => ({
+					...key,
+					column: typeof key.column === 'string' ? key.column : '',
+					conditions: Array.isArray(key.conditions) ? key.conditions : [],
+				})),
+			}));
 		}
 	}
 
@@ -407,23 +420,134 @@
 	const FK_CONDITION_OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in'];
 
 	/**
-	 * The conditions of a column's foreign key — none while the column is no
-	 * foreign key (counterpart to fkConditionsOf in src/table/model.ts).
-	 * @param {Column} column
-	 * @returns {FkCondition[]}
+	 * The relationships of the table being edited (counterpart to relationsOf
+	 * in src/table/model.ts).
+	 * @returns {Relation[]}
 	 */
-	function fkConditionsOf(column) {
-		return column.fk && Array.isArray(column.fkConditions) ? column.fkConditions : [];
+	function relationsOf() {
+		return Array.isArray(state.relations) ? state.relations : [];
 	}
 
 	/**
-	 * The number of additional matching records a column's foreign key asks
-	 * for, as typed — empty where it asks for none (counterpart to
-	 * fkAdditionalRecordsOf in src/table/model.ts).
-	 * @param {Column} column
+	 * How a relationship is named where it has to be told from the others: by
+	 * its name, or by its position from 1 (counterpart to relationLabel in
+	 * src/table/model.ts).
+	 * @param {Relation} relation
+	 * @param {number} index
 	 */
-	function fkAdditionalRecordsOf(column) {
-		return fkConditionsOf(column).length > 0 ? (column.fkAdditionalRecords || '').trim() : '';
+	function relationLabel(relation, index) {
+		return (relation.name || '').trim() || String(index + 1);
+	}
+
+	/**
+	 * What a relationship says about the foreign key column called
+	 * `columnName`: its first entry for it (counterpart to relationKeyOf in
+	 * src/table/model.ts).
+	 * @param {Relation} relation
+	 * @param {string} columnName
+	 * @returns {RelationKey | undefined}
+	 */
+	function relationKeyOf(relation, columnName) {
+		const name = (columnName || '').trim();
+		return name === '' ? undefined : relation.keys.find((key) => (key.column || '').trim() === name);
+	}
+
+	/**
+	 * The number of additional matching records an entry of a relationship
+	 * asks for, as typed — empty where it asks for none (counterpart to
+	 * relationAdditionalRecordsOf in src/table/model.ts).
+	 * @param {RelationKey | undefined} key
+	 */
+	function relationAdditionalRecordsOf(key) {
+		return key && key.conditions.length > 0 ? (key.additionalRecords || '').trim() : '';
+	}
+
+	/**
+	 * What the relationships say about one foreign key column, relationship by
+	 * relationship — only those that have conditions for it (counterpart to
+	 * relationEntriesOf in src/table/model.ts).
+	 * @param {Column} column
+	 * @returns {{relationIndex:number,relation:Relation,key:RelationKey}[]}
+	 */
+	function relationEntriesOf(column) {
+		if (!column.fk) {
+			return [];
+		}
+		/** @type {{relationIndex:number,relation:Relation,key:RelationKey}[]} */
+		const entries = [];
+		relationsOf().forEach((relation, relationIndex) => {
+			const key = relationKeyOf(relation, column.name);
+			if (key && key.conditions.length > 0) {
+				entries.push({ relationIndex, relation, key });
+			}
+		});
+		return entries;
+	}
+
+	/**
+	 * Takes what the relationships say about a column out of all of them: the
+	 * column is no foreign key any more, or points at another table now — the
+	 * conditions named columns of the table referenced so far.
+	 * @param {string} columnName
+	 */
+	function dropRelationKeys(columnName) {
+		const name = (columnName || '').trim();
+		if (name === '') {
+			return;
+		}
+		for (const relation of relationsOf()) {
+			relation.keys = relation.keys.filter((key) => (key.column || '').trim() !== name);
+		}
+	}
+
+	/**
+	 * How a condition is joined with the one before it: `or` where it says so,
+	 * otherwise `and` (counterpart to fkConditionConnector in src/table/model.ts).
+	 * @param {FkCondition} condition
+	 * @returns {'and' | 'or'}
+	 */
+	function fkConditionConnector(condition) {
+		return (condition.connector || '').trim().toLowerCase() === 'or' ? 'or' : 'and';
+	}
+
+	/**
+	 * Parses a number of records per referenced record: `2`, or `0..3` — the
+	 * counterpart to parseCardinality in src/table/cardinality.ts.
+	 * @param {string} raw
+	 * @returns {{min:number,max:number} | null}
+	 */
+	function parseCardinality(raw) {
+		const match = /^\s*(\d+)\s*(?:\.\.\s*(\d+)\s*)?$/.exec(raw || '');
+		if (!match) {
+			return null;
+		}
+		const min = Number(match[1]);
+		const max = match[2] !== undefined ? Number(match[2]) : min;
+		return min > max || !Number.isSafeInteger(max) ? null : { min, max };
+	}
+
+	/**
+	 * What is wrong with the number of records a relationship sets for itself,
+	 * or '' — the counterpart to the `relation-records-*` checks of
+	 * validateRelations in src/table/validation.ts.
+	 * @param {Relation} relation
+	 */
+	function relationRecordsProblem(relation) {
+		const raw = (relation.records || '').trim();
+		if (raw === '') {
+			return '';
+		}
+		const cardinality = parseCardinality(raw);
+		if (!cardinality) {
+			return strings.relationRecordsInvalidError;
+		}
+		const driving = drivingFkColumn();
+		if (!driving) {
+			return strings.relationRecordsUnusedError;
+		}
+		const keys = primaryKeyColumns();
+		const unique = !!driving.unique || (keys.length === 1 && keys[0] === driving);
+		return cardinality.max > 1 && unique ? strings.relationRecordsUniqueError.replace('{0}', raw) : '';
 	}
 
 	/**
@@ -437,12 +561,14 @@
 	}
 
 	/**
-	 * What is wrong with that number, or '' — the counterpart to
+	 * What is wrong with the number of additional records an entry of a
+	 * relationship asks for, or '' — the counterpart to
 	 * validateFkAdditionalRecords in src/table/validation.ts.
-	 * @param {Column} column
+	 * @param {Column} column The foreign key column the entry is about.
+	 * @param {RelationKey | undefined} key
 	 */
-	function fkAdditionalProblem(column) {
-		const raw = fkAdditionalRecordsOf(column);
+	function fkAdditionalProblem(column, key) {
+		const raw = relationAdditionalRecordsOf(key);
 		if (raw === '') {
 			return '';
 		}
@@ -466,6 +592,21 @@
 	function fkConditionText(condition) {
 		const value = (condition.value || '').trim();
 		return `${(condition.column || '').trim() || '?'} ${(condition.operator || '').trim() || '='} ${value === '' ? '∅' : value}`;
+	}
+
+	/**
+	 * Several conditions as one text, joined the way they are: `status = aktiv
+	 * and land = DE or vip = true` (counterpart to fkConditionsText in
+	 * src/table/model.ts) — with the words of the editor's language.
+	 * @param {FkCondition[]} conditions
+	 */
+	function fkConditionsText(conditions) {
+		return conditions
+			.map((condition, index) => {
+				const word = fkConditionConnector(condition) === 'or' ? strings.fkConditionConnectorOr : strings.fkConditionConnectorAnd;
+				return (index === 0 ? '' : `${word} `) + fkConditionText(condition);
+			})
+			.join(' ');
 	}
 
 	/**
@@ -498,11 +639,16 @@
 	 * src/table/validation.ts.
 	 * @param {Column} column
 	 * @param {FkCondition} condition
-	 * @returns {{field:'column'|'operator'|'value',message:string}[]}
+	 * @param {number} index Position of the condition among those of its entry: the first one is joined with nothing.
+	 * @returns {{field:'connector'|'column'|'operator'|'value',message:string}[]}
 	 */
-	function fkConditionProblems(column, condition) {
-		/** @type {{field:'column'|'operator'|'value',message:string}[]} */
+	function fkConditionProblems(column, condition, index) {
+		/** @type {{field:'connector'|'column'|'operator'|'value',message:string}[]} */
 		const problems = [];
+		const connector = (condition.connector || '').trim().toLowerCase();
+		if (index > 0 && connector !== '' && connector !== 'and' && connector !== 'or') {
+			problems.push({ field: 'connector', message: strings.fkConditionConnectorError.replace('{0}', (condition.connector || '').trim()) });
+		}
 		const referenced = fkReferencedColumns(column);
 		const name = (condition.column || '').trim();
 		if (!name) {
@@ -587,6 +733,10 @@
 		bar.appendChild(
 			renderTabButton('columns', setMode ? `${strings.tabSet} (${setOperands().length})` : `${strings.tabColumns} (${state.columns.length})`),
 		);
+		if (!setMode) {
+			// Which records the foreign keys of the table can point at — for all of them together.
+			bar.appendChild(renderTabButton('relations', `${strings.tabRelations} (${relationsOf().length})`));
+		}
 		if (isStructuredFormat()) {
 			// The target structure only exists for the record-shaped file types
 			// (JSON/XML) — CSV and Excel write the columns as they are. The tab
@@ -609,9 +759,14 @@
 		if (activeTab === 'fixed' && currentFormat() !== 'fixed') {
 			activeTab = 'columns';
 		}
+		if (activeTab === 'relations' && setMode) {
+			activeTab = 'columns';
+		}
 		switch (activeTab) {
 			case 'overview':
 				return renderOverviewTab();
+			case 'relations':
+				return renderRelationsTab();
 			case 'structure':
 				return renderStructureTab();
 			case 'fixed':
@@ -621,7 +776,7 @@
 		}
 	}
 
-	/** @param {'overview'|'columns'|'structure'|'fixed'} tab @param {string} label */
+	/** @param {'overview'|'columns'|'relations'|'structure'|'fixed'} tab @param {string} label */
 	function renderTabButton(tab, label) {
 		return renderTabButtonCommon(
 			label,
@@ -2417,11 +2572,19 @@
 			const text = (fkDeferredOf(column) ? strings.fkGeneratorDisplayDeferred : strings.fkGeneratorDisplay)
 				.replace('{0}', table)
 				.replace('{1}', target);
-			// ...and which of its records: the conditions, if there are any.
-			const conditions = fkConditionsOf(column).map(fkConditionText);
+			// ...and which of its records: what the relationships say about it
+			// (see the relationships tab). The conditions themselves where one
+			// relationship has some, their number where several do.
+			const entries = relationEntriesOf(column);
+			if (entries.length === 0) {
+				return text;
+			}
+			if (entries.length > 1) {
+				return `${text} (${strings.fkGeneratorRelations.replace('{0}', String(entries.length))})`;
+			}
 			// "+25": the records that meet them and are created on top.
-			const additional = fkAdditionalRecordsOf(column);
-			return conditions.length > 0 ? `${text} (${conditions.join(', ')}${additional ? `; +${additional}` : ''})` : text;
+			const additional = relationAdditionalRecordsOf(entries[0].key);
+			return `${text} (${fkConditionsText(entries[0].key.conditions)}${additional ? `; +${additional}` : ''})`;
 		}
 		if (!config || !config.id) {
 			return '';
@@ -2651,15 +2814,17 @@
 			if (known.columns.length > 0 && !known.columns.includes(target)) {
 				return strings.fkColumnNotFoundError;
 			}
-			for (const condition of fkConditionsOf(column)) {
-				const problems = fkConditionProblems(column, condition);
-				if (problems.length > 0) {
-					return problems[0].message;
+			for (const { key } of relationEntriesOf(column)) {
+				for (let index = 0; index < key.conditions.length; index++) {
+					const problems = fkConditionProblems(column, key.conditions[index], index);
+					if (problems.length > 0) {
+						return problems[0].message;
+					}
 				}
-			}
-			const additionalProblem = fkAdditionalProblem(column);
-			if (additionalProblem) {
-				return additionalProblem;
+				const additionalProblem = fkAdditionalProblem(column, key);
+				if (additionalProblem) {
+					return additionalProblem;
+				}
 			}
 			if (toItself && fkDeferredOf(column)) {
 				// Not reachable through the dialog, which does not offer the box
@@ -3168,13 +3333,13 @@
 				}
 				column.fkTable = '';
 				column.fkColumn = '';
-				delete column.fkConditions;
-				delete column.fkAdditionalRecords;
+				// What the relationships said about it named columns of the table it pointed at.
+				dropRelationKeys(column.name);
 				delete column.fkDeferred;
 				postEdit();
 				genCell.rebuild();
 				refreshKeyMarks();
-			}),
+			}, true),
 		);
 		row.appendChild(fkTd);
 		row.appendChild(renderUniqueCell(column));
@@ -3766,8 +3931,10 @@
 	 * @param {'pk'|'fk'} key
 	 * @param {string} label
 	 * @param {() => void} [onToggle] Additionally invoked when FK is toggled (to enable/disable the reference columns).
+	 * @param {boolean} [posts] `true` if `onToggle` posts the edit itself, together with what follows from the
+	 * toggle (the target and the relationship entries of an unticked FK): one edit, and one step to undo, per click.
 	 */
-	function renderFlagCheckbox(column, key, label, onToggle) {
+	function renderFlagCheckbox(column, key, label, onToggle, posts) {
 		const checkbox = /** @type {HTMLInputElement} */ (el('input'));
 		checkbox.type = 'checkbox';
 		checkbox.checked = !!column[key];
@@ -3775,7 +3942,9 @@
 		checkbox.setAttribute('aria-label', label);
 		checkbox.addEventListener('change', () => {
 			column[key] = checkbox.checked;
-			postEdit();
+			if (!posts) {
+				postEdit();
+			}
 			if (onToggle) {
 				onToggle();
 			}
@@ -3876,8 +4045,7 @@
 				column.fkTable = '';
 				column.fkColumn = '';
 				// The conditions named columns of the table that is no longer referenced.
-				delete column.fkConditions;
-				delete column.fkAdditionalRecords;
+				dropRelationKeys(column.name);
 				delete column.fkDeferred;
 				postEdit();
 				if (closeFkPicker) {
@@ -3927,8 +4095,21 @@
 				dialog.appendChild(renderFkDeferred(column, onChanged));
 			}
 
-			// Which records of the referenced table can be pointed at.
-			dialog.appendChild(renderFkConditions(column, onChanged));
+			// Which records of the referenced table can be pointed at is said
+			// for all foreign keys of the table together, on a tab of its own.
+			const relationsNote = el('p', { className: 'hint fk-relations-note' });
+			relationsNote.appendChild(document.createTextNode(`${strings.fkPickerRelationsHint} `));
+			const relationsLink = el('button', { className: 'link-button', text: strings.fkPickerRelationsLink });
+			relationsLink.type = 'button';
+			relationsLink.addEventListener('click', () => {
+				if (closeFkPicker) {
+					closeFkPicker(true);
+				}
+				activeTab = 'relations';
+				render();
+			});
+			relationsNote.appendChild(relationsLink);
+			dialog.appendChild(relationsNote);
 		}
 
 		const search = renderSearchField({
@@ -3956,8 +4137,7 @@
 		const pick = (label, columnName) => {
 			if (label !== column.fkTable.trim()) {
 				// The conditions name columns of the table referenced so far.
-				delete column.fkConditions;
-				delete column.fkAdditionalRecords;
+				dropRelationKeys(column.name);
 			}
 			if (label === ownTableLabel()) {
 				// A hierarchy is generated within its own table: nothing to wait for.
@@ -4225,27 +4405,246 @@
 	}
 
 	/**
-	 * The conditions of a foreign key inside its picker: one row per condition —
-	 * a column of the referenced table, a comparison and the value to compare
-	 * with — and the button that adds one. Like everything else in the picker,
-	 * a change is written as it is made.
-	 * @param {Column} column
-	 * @param {() => void} onChanged Refreshes the row of the grid (display text + warning).
+	 * The relationships tab: for all foreign keys of the table at once, which
+	 * records each of them can point at (see Relation in src/table/model.ts).
+	 * One card per relationship — its name, its own number of records where a
+	 * foreign key decides them, and per foreign key column the conditions the
+	 * referenced record has to meet. Like everywhere in the editor, a change is
+	 * written as it is made.
 	 */
-	function renderFkConditions(column, onChanged) {
-		const toItself = isSelfReference(column);
-		const section = el('div', { className: 'fk-conditions' });
-		section.setAttribute('role', 'group');
-		section.setAttribute('aria-label', strings.fkConditionsLabel);
-		section.appendChild(el('span', { className: 'fk-conditions-title', text: strings.fkConditionsLabel }));
-		section.appendChild(
-			el('p', {
-				className: 'hint',
-				text: toItself ? strings.fkConditionsSelfHint : strings.fkConditionsHint.replace('{0}', column.fkTable.trim()),
-			}),
+	function renderRelationsTab() {
+		const section = el('section', { className: 'tab-panel relations-section' });
+		const relations = relationsOf();
+		const foreignKeys = state.columns.filter((column) => column.fk && (column.name || '').trim() !== '');
+
+		const addRelation = () => {
+			state.relations = [...relations, { name: '', records: '', keys: [] }];
+			postEdit();
+			render();
+			const names = app.querySelectorAll('input[data-role="relation-name"]');
+			const last = names[names.length - 1];
+			if (last instanceof HTMLInputElement) {
+				last.focus();
+			}
+		};
+
+		const toolbar = el('div', { className: 'toolbar' });
+		const addBtn = renderToolbarButton('add', strings.relationAddButton, addRelation);
+		// Without a foreign key there is nothing a relationship could say.
+		addBtn.disabled = foreignKeys.length === 0;
+		toolbar.appendChild(addBtn);
+		section.appendChild(toolbar);
+		section.appendChild(el('p', { className: 'hint', text: strings.relationsHint }));
+
+		if (relations.length === 0) {
+			section.appendChild(
+				foreignKeys.length === 0
+					? renderStructureEmptyState('references', strings.relationsNoForeignKeysText, strings.tabColumns, () => {
+							activeTab = 'columns';
+							render();
+						})
+					: renderStructureEmptyState('references', strings.relationsEmptyText, strings.relationAddButton, addRelation),
+			);
+			return section;
+		}
+
+		section.appendChild(el('p', { className: 'hint', text: strings.relationsValueHint }));
+		const driving = drivingFkColumn();
+		if (driving) {
+			// What the "records" field of every relationship is about.
+			section.appendChild(
+				el('p', {
+					className: 'hint',
+					text: strings.relationRecordsHint.replace('{0}', driving.name.trim()).replace('{1}', driving.fkTable.trim()),
+				}),
+			);
+		}
+		relations.forEach((relation, index) => {
+			section.appendChild(renderRelationCard(relation, index, foreignKeys, driving));
+		});
+		return section;
+	}
+
+	/**
+	 * One relationship of the relationships tab.
+	 * @param {Relation} relation
+	 * @param {number} index
+	 * @param {Column[]} foreignKeys The foreign key columns of the table, in grid order.
+	 * @param {Column | undefined} driving The foreign key that decides the records of the table, if one does.
+	 */
+	function renderRelationCard(relation, index, foreignKeys, driving) {
+		const card = el('section', { className: 'card relation-card' });
+		const title = strings.relationTitle.replace('{0}', String(index + 1));
+		card.setAttribute('role', 'group');
+		card.setAttribute('aria-label', title);
+
+		const head = el('div', { className: 'relation-head' });
+		head.appendChild(el('h3', { className: 'relation-title', text: title }));
+
+		const nameField = el('div', { className: 'field relation-name' });
+		const nameLabel = el('label', { text: strings.relationNameLabel });
+		const nameInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+		nameInput.type = 'text';
+		nameInput.id = `relation-name-${index}`;
+		nameInput.dataset.role = 'relation-name';
+		nameLabel.htmlFor = nameInput.id;
+		nameInput.placeholder = strings.relationNamePlaceholder;
+		nameInput.value = relation.name || '';
+		bindText(
+			nameInput,
+			(v) => {
+				relation.name = v;
+			},
+			postEditDebounced,
+			postEdit,
 		);
+		nameField.appendChild(nameLabel);
+		nameField.appendChild(nameInput);
+		head.appendChild(nameField);
+
+		// Its own number of records per referenced record: only a foreign key
+		// that decides the records reads it. Without one the field is shown
+		// only while it holds something — so that it can be emptied.
+		if (driving || (relation.records || '').trim() !== '') {
+			const recordsField = el('div', { className: 'field relation-records' });
+			const recordsLabel = el('label', { text: strings.relationRecordsLabel });
+			const recordsInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
+			recordsInput.type = 'text';
+			recordsInput.id = `relation-records-${index}`;
+			recordsLabel.htmlFor = recordsInput.id;
+			recordsInput.placeholder = strings.relationRecordsPlaceholder;
+			recordsInput.value = relation.records || '';
+			const markRecords = () => {
+				const problem = relationRecordsProblem(relation);
+				updateFieldError(recordsInput, problem, problem !== '');
+			};
+			bindText(
+				recordsInput,
+				(v) => {
+					relation.records = v.trim();
+					markRecords();
+				},
+				postEditDebounced,
+				postEdit,
+			);
+			recordsField.appendChild(recordsLabel);
+			recordsField.appendChild(recordsInput);
+			head.appendChild(recordsField);
+			markRecords();
+		}
+
+		const removeBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'icon-button icon-button-danger relation-remove' }));
+		removeBtn.type = 'button';
+		removeBtn.title = strings.relationRemoveLabel;
+		removeBtn.setAttribute('aria-label', strings.relationRemoveLabel);
+		removeBtn.appendChild(el('i', { className: 'codicon codicon-trash' }));
+		removeBtn.addEventListener('click', () => {
+			state.relations = relationsOf().filter((entry) => entry !== relation);
+			postEdit();
+			render();
+		});
+		head.appendChild(removeBtn);
+		card.appendChild(head);
+
+		for (const column of foreignKeys) {
+			card.appendChild(renderRelationKey(relation, index, column, column === driving));
+		}
+
+		// What is left of a column that is no foreign key (any more), or said
+		// twice: shown so that it can be seen — and removed.
+		const known = new Set();
+		for (const key of relation.keys) {
+			const name = (key.column || '').trim();
+			const stale = known.has(name) || !foreignKeys.some((column) => column.name.trim() === name);
+			known.add(name);
+			if (!stale || key.conditions.length === 0) {
+				continue;
+			}
+			const row = el('div', { className: 'relation-key relation-key-stale' });
+			const message = el('p', { className: 'has-warning-text' });
+			message.appendChild(el('i', { className: 'codicon codicon-warning' }));
+			message.appendChild(
+				document.createTextNode(` ${strings.relationKeyStaleError.replace('{0}', name || '?')} (${fkConditionsText(key.conditions)}) `),
+			);
+			const drop = el('button', { className: 'link-button', text: strings.relationKeyStaleRemoveButton });
+			drop.type = 'button';
+			drop.addEventListener('click', () => {
+				relation.keys = relation.keys.filter((entry) => entry !== key);
+				postEdit();
+				render();
+			});
+			message.appendChild(drop);
+			row.appendChild(message);
+			card.appendChild(row);
+		}
+		return card;
+	}
+
+	/**
+	 * What one relationship says about one foreign key column: one row per
+	 * condition — how it is joined with the one before it, a column of the
+	 * referenced table, a comparison and the value to compare with — the button
+	 * that adds one, and the number of additional matching records.
+	 * @param {Relation} relation
+	 * @param {number} relationIndex
+	 * @param {Column} column The foreign key column.
+	 * @param {boolean} isDriving It is the foreign key that decides the records of the table.
+	 */
+	function renderRelationKey(relation, relationIndex, column, isDriving) {
+		const toItself = isSelfReference(column);
+		const target = column.fkTable.trim();
+		const block = el('div', { className: 'relation-key fk-conditions' });
+		block.setAttribute('role', 'group');
+		block.setAttribute('aria-label', column.name.trim());
+
+		const title = el('div', { className: 'relation-key-title' });
+		title.appendChild(el('i', { className: 'codicon codicon-references' }));
+		title.appendChild(el('code', { text: column.name.trim() }));
+		if (target) {
+			title.appendChild(el('span', { className: 'relation-key-arrow', text: fkDeferredOf(column) ? '⇢' : '→' }));
+			title.appendChild(el('code', { text: column.fkColumn.trim() ? `${target}.${column.fkColumn.trim()}` : target }));
+		}
+		if (isDriving) {
+			const badge = el('span', { className: 'relation-key-badge', text: strings.relationKeyDrivingBadge });
+			badge.title = strings.relationKeyDrivingTitle;
+			title.appendChild(badge);
+		}
+		block.appendChild(title);
+
+		if (!target) {
+			// Nothing to name columns of yet.
+			block.appendChild(el('p', { className: 'hint', text: strings.relationKeyNoTarget }));
+			return block;
+		}
+
+		const note = el('p', { className: 'hint' });
+		block.appendChild(note);
 		const list = el('div', { className: 'fk-conditions-list' });
-		section.appendChild(list);
+		block.appendChild(list);
+
+		/** The entry of the relationship for this column, if it has one. */
+		const entry = () => relationKeyOf(relation, column.name);
+		const conditionsOf = () => {
+			const key = entry();
+			return key ? key.conditions : [];
+		};
+		/** Sets the conditions; an entry without any is not kept (it says nothing). */
+		const setConditions = (conditions) => {
+			const key = entry();
+			if (conditions.length === 0) {
+				if (key) {
+					relation.keys = relation.keys.filter((candidate) => candidate !== key);
+				}
+				return;
+			}
+			// The first condition is joined with nothing.
+			delete conditions[0].connector;
+			if (key) {
+				key.conditions = conditions;
+			} else {
+				relation.keys = [...relation.keys, { column: column.name.trim(), conditions }];
+			}
+		};
 
 		/** @param {number} [focusIndex] Row whose column select gets the focus (the one just added). */
 		const renderRows = (focusIndex) => {
@@ -4253,8 +4652,34 @@
 			// Of the own table every column but this one: whether a record can be
 			// pointed at cannot depend on what it points at itself.
 			const offered = fkReferencedColumns(column).filter((name) => !toItself || name !== (column.name || '').trim());
-			fkConditionsOf(column).forEach((condition, index) => {
+			conditionsOf().forEach((condition, index) => {
 				const row = el('div', { className: 'fk-condition' });
+
+				/** @type {HTMLSelectElement | null} */
+				let connectorSelect = null;
+				if (index === 0) {
+					row.appendChild(el('span', { className: 'fk-condition-first', text: strings.fkConditionFirstLabel }));
+				} else {
+					connectorSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
+					// A connector nobody knows (a hand-edited file) stays on display, marked.
+					const written = (condition.connector || '').trim().toLowerCase();
+					const options = [
+						['and', strings.fkConditionConnectorAnd],
+						['or', strings.fkConditionConnectorOr],
+					];
+					if (written !== '' && written !== 'and' && written !== 'or') {
+						options.unshift([written, (condition.connector || '').trim()]);
+					}
+					for (const [value, text] of options) {
+						const opt = /** @type {HTMLOptionElement} */ (el('option', { text }));
+						opt.value = value;
+						connectorSelect.appendChild(opt);
+					}
+					connectorSelect.value = written || 'and';
+					connectorSelect.setAttribute('aria-label', strings.fkConditionConnectorLabel);
+					connectorSelect.title = strings.fkConditionConnectorLabel;
+					row.appendChild(wrapSelectWithChevron(connectorSelect));
+				}
 
 				const columnSelect = /** @type {HTMLSelectElement} */ (el('select', { className: 'text-input' }));
 				populateSelectOptions(
@@ -4284,10 +4709,13 @@
 
 				/** Marks the fields that have a problem, and says what the value field takes. */
 				const refreshMarks = () => {
-					const problems = fkConditionProblems(column, condition);
-					const fields = { column: columnSelect, operator: operatorSelect, value: valueInput };
+					const problems = fkConditionProblems(column, condition, index);
+					const fields = { connector: connectorSelect, column: columnSelect, operator: operatorSelect, value: valueInput };
 					for (const [field, control] of Object.entries(fields)) {
-						const problem = problems.find((entry) => entry.field === field);
+						if (!control) {
+							continue;
+						}
+						const problem = problems.find((candidate) => candidate.field === field);
 						updateFieldError(control, problem ? problem.message : '', !!problem);
 					}
 					const operator = (condition.operator || '').trim();
@@ -4300,24 +4728,34 @@
 				};
 				refreshMarks();
 
+				if (connectorSelect) {
+					const select = connectorSelect;
+					select.addEventListener('change', () => {
+						if (select.value === 'or') {
+							condition.connector = 'or';
+						} else {
+							// `and` is what a condition without a connector says.
+							delete condition.connector;
+						}
+						refreshMarks();
+						postEdit();
+					});
+				}
 				columnSelect.addEventListener('change', () => {
 					condition.column = columnSelect.value;
 					refreshMarks();
 					postEdit();
-					onChanged();
 				});
 				operatorSelect.addEventListener('change', () => {
 					condition.operator = operatorSelect.value;
 					refreshMarks();
 					postEdit();
-					onChanged();
 				});
 				bindText(
 					valueInput,
 					(v) => {
 						condition.value = v;
 						refreshMarks();
-						onChanged();
 					},
 					postEditDebounced,
 					postEdit,
@@ -4329,18 +4767,13 @@
 				removeBtn.setAttribute('aria-label', strings.fkConditionRemoveLabel);
 				removeBtn.appendChild(el('i', { className: 'codicon codicon-trash' }));
 				removeBtn.addEventListener('click', () => {
-					const remaining = fkConditionsOf(column).filter((entry) => entry !== condition);
-					if (remaining.length > 0) {
-						column.fkConditions = remaining;
-					} else {
+					setConditions(conditionsOf().filter((candidate) => candidate !== condition));
+					if (conditionsOf().length === 0) {
 						// Without a condition there is nothing for additional records to meet.
-						delete column.fkConditions;
-						delete column.fkAdditionalRecords;
 						additionalInput.value = '';
 						updateFieldError(additionalInput, '', false);
 					}
 					postEdit();
-					onChanged();
 					renderRows();
 					addBtn.focus();
 				});
@@ -4354,11 +4787,20 @@
 					columnSelect.focus();
 				}
 			});
-			list.hidden = list.childElementCount === 0;
+			const restricted = list.childElementCount > 0;
+			list.hidden = !restricted;
+			note.textContent = restricted
+				? toItself
+					? strings.fkConditionsSelfHint
+					: ''
+				: toItself
+					? strings.relationKeyUnrestrictedSelf
+					: strings.relationKeyUnrestricted.replace('{0}', target);
+			note.hidden = note.textContent === '';
 			// Records that meet the conditions can only be asked for where there
 			// are conditions — and not of the table itself, whose records are
 			// the very ones that point.
-			additionalField.hidden = toItself || list.childElementCount === 0;
+			additionalField.hidden = toItself || !restricted;
 		};
 
 		const addBtn = /** @type {HTMLButtonElement} */ (el('button', { className: 'link-button fk-condition-add' }));
@@ -4366,13 +4808,12 @@
 		addBtn.appendChild(el('i', { className: 'codicon codicon-add' }));
 		addBtn.appendChild(document.createTextNode(strings.fkConditionAddButton));
 		addBtn.addEventListener('click', () => {
-			const conditions = fkConditionsOf(column);
-			column.fkConditions = [...conditions, { column: '', operator: '=', value: '' }];
+			const conditions = conditionsOf();
+			setConditions([...conditions, { column: '', operator: '=', value: '' }]);
 			postEdit();
-			onChanged();
 			renderRows(conditions.length);
 		});
-		section.appendChild(addBtn);
+		block.appendChild(addBtn);
 
 		// How many records that meet the conditions a run creates in the
 		// referenced table on top of the ones it has anyway.
@@ -4381,37 +4822,43 @@
 		const additionalInput = /** @type {HTMLInputElement} */ (el('input', { className: 'text-input' }));
 		additionalInput.type = 'text';
 		additionalInput.inputMode = 'numeric';
-		additionalInput.id = 'fk-additional-records';
+		additionalInput.id = `relation-additional-${relationIndex}-${state.columns.indexOf(column)}`;
 		additionalLabel.htmlFor = additionalInput.id;
 		additionalInput.placeholder = strings.fkAdditionalPlaceholder;
-		additionalInput.value = column.fkAdditionalRecords || '';
+		additionalInput.value = (entry() || {}).additionalRecords || '';
 		const markAdditional = () => {
-			const problem = fkAdditionalProblem(column);
+			const problem = fkAdditionalProblem(column, entry());
 			updateFieldError(additionalInput, problem, problem !== '');
+			if (problem === '') {
+				// What the field is for, where it has nothing to complain about.
+				additionalInput.title = strings.fkAdditionalHint.replace('{0}', target);
+			}
 		};
 		bindText(
 			additionalInput,
 			(v) => {
+				const key = entry();
+				if (!key) {
+					return;
+				}
 				const value = v.trim();
 				if (value === '') {
-					delete column.fkAdditionalRecords;
+					delete key.additionalRecords;
 				} else {
-					column.fkAdditionalRecords = value;
+					key.additionalRecords = value;
 				}
 				markAdditional();
-				onChanged();
 			},
 			postEditDebounced,
 			postEdit,
 		);
 		additionalField.appendChild(additionalLabel);
 		additionalField.appendChild(additionalInput);
-		additionalField.appendChild(el('p', { className: 'hint', text: strings.fkAdditionalHint.replace('{0}', column.fkTable.trim()) }));
-		section.appendChild(additionalField);
+		block.appendChild(additionalField);
 		markAdditional();
 
 		renderRows();
-		return section;
+		return block;
 	}
 
 	// Preview: has the extension host (the Python runner) generate 20 records
@@ -4591,7 +5038,11 @@
 
 	/** @param {number} index */
 	function removeColumn(index) {
-		state.columns.splice(index, 1);
+		const [removed] = state.columns.splice(index, 1);
+		if (removed && removed.fk && !state.columns.some((column) => column.fk && column.name.trim() === removed.name.trim())) {
+			// What the relationships said about it goes with the column.
+			dropRelationKeys(removed.name);
+		}
 		postEdit();
 		render();
 	}

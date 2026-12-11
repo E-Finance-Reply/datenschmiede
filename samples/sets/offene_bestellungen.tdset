@@ -12,8 +12,8 @@ Bestellnummern aus `shop.sales.bestellungen`, die in
   Tabellen — sie hat keine eigene Datensatzanzahl, ihr Ergebnis folgt aus
   den Tabellen
 - [`lieferungen`](../tables/sales/lieferungen.td) entstehen nur für
-  versandte und gelieferte Bestellungen (eine Bedingung am
-  Fremdschlüssel). Was übrig bleibt, sind die neuen, bezahlten und
+  versandte und gelieferte Bestellungen (eine Beziehung mit
+  Bedingung). Was übrig bleibt, sind die neuen, bezahlten und
   stornierten — genau diese Datei
 - das Ergebnis wird als **eigene Datei** geschrieben, mit denselben
   Einstellungen wie eine Tabelle (Tab **Übersicht**, Karte *Dateityp*)

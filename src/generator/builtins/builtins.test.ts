@@ -147,70 +147,23 @@ test('a related value requires its foreign key column first and the column it re
 	assert.deepEqual(refs.columns, [{ table: 'shop.customers', column: 'name' }]);
 });
 
-test('a foreign key requires its table, its column and the columns its conditions look at', () => {
-	const context: GeneratorContext = {
-		...CONTEXT,
-		ownColumnName: 'customer_id',
-		fkTable: 'shop.customers',
-		fkColumn: 'id',
-		fkConditions: [
-			{ column: 'status', operator: '=', value: 'active' },
-			{ column: 'status', operator: '!=', value: '' },
-			{ column: 'id', operator: '>', value: '100' },
-			{ column: 'country', operator: 'in', value: 'DE, AT' },
-			{ column: ' ', operator: '=', value: 'x' },
-		],
-	};
+test('a foreign key requires its table and its column', () => {
+	const context: GeneratorContext = { ...CONTEXT, ownColumnName: 'customer_id', fkTable: 'shop.customers', fkColumn: 'id' };
 	const refs = generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, context);
 	assert.deepEqual(refs.tables, ['shop.customers']);
-	// Each column once, the referenced one first.
-	assert.deepEqual(refs.columns, [
-		{ table: 'shop.customers', column: 'id' },
-		{ table: 'shop.customers', column: 'status' },
-		{ table: 'shop.customers', column: 'country' },
-	]);
+	// Which of its records can be pointed at is what the relationships of the
+	// table say (see Relation in table/model.ts), not the generator.
+	assert.deepEqual(refs.columns, [{ table: 'shop.customers', column: 'id' }]);
 	assert.deepEqual(refs.ownColumns, []);
-	// Without conditions it is the table and the column alone, as before.
-	const plain = generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, { ...context, fkConditions: undefined });
-	assert.deepEqual(plain.columns, [{ table: 'shop.customers', column: 'id' }]);
 });
 
-const FK_DISPLAY: [name: string, conditions: { column: string; operator: string; value: string }[] | undefined, expected: string][] = [
-	['no condition', undefined, 'FK → shop.customers.id'],
-	['an empty list of conditions', [], 'FK → shop.customers.id'],
-	['one condition', [{ column: 'status', operator: '=', value: 'active' }], 'FK → shop.customers.id (status = active)'],
-	[
-		'several conditions',
-		[{ column: 'status', operator: '=', value: 'active' }, { column: 'country', operator: 'in', value: 'DE, AT' }],
-		'FK → shop.customers.id (status = active, country in DE, AT)',
-	],
-	['a comparison with nothing', [{ column: 'left_on', operator: '=', value: ' ' }], 'FK → shop.customers.id (left_on = ∅)'],
-	['a condition that is not filled in yet', [{ column: '', operator: '', value: '' }], 'FK → shop.customers.id (? = ∅)'],
-];
-
-test('a foreign key that adds records to the table it points at says how many, next to its conditions', () => {
-	const fkConditions = [{ column: 'status', operator: '=', value: 'active' }];
-	const shown = (fkAdditionalRecords: string | undefined, conditions = fkConditions) =>
-		generator('foreign-key').displayString({ id: 'foreign-key', params: {} }, { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions: conditions, fkAdditionalRecords });
-	assert.equal(shown('25'), 'FK → shop.customers.id (status = active; +25)');
-	assert.equal(shown(' '), 'FK → shop.customers.id (status = active)');
-	assert.equal(shown(undefined), 'FK → shop.customers.id (status = active)');
-	// Without conditions there is nothing such records would meet.
-	assert.equal(shown('25', []), 'FK → shop.customers.id');
-});
-
-test('a foreign key that is filled in afterwards is shown with a dashed arrow, everything else as usual', () => {
-	const fkConditions = [{ column: 'status', operator: '=', value: 'active' }];
-	const shown = (fkDeferred: boolean | undefined, conditions: typeof fkConditions | undefined = undefined, fkAdditionalRecords?: string) =>
-		generator('foreign-key').displayString(
-			{ id: 'foreign-key', params: {} },
-			{ ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions: conditions, fkAdditionalRecords, fkDeferred },
-		);
+test('a foreign key is shown with what it points at, and with a dashed arrow where it is filled in afterwards', () => {
+	const shown = (fkDeferred?: boolean, fkTable = 'shop.customers', fkColumn = 'id') =>
+		generator('foreign-key').displayString({ id: 'foreign-key', params: {} }, { ...CONTEXT, fkTable, fkColumn, fkDeferred });
+	assert.equal(shown(), 'FK → shop.customers.id');
+	assert.equal(shown(false), 'FK → shop.customers.id');
 	assert.equal(shown(true), 'FK ⇢ shop.customers.id');
-	assert.equal(shown(true, fkConditions), 'FK ⇢ shop.customers.id (status = active)');
-	assert.equal(shown(true, fkConditions, '25'), 'FK ⇢ shop.customers.id (status = active; +25)');
-	assert.equal(shown(false, fkConditions), 'FK → shop.customers.id (status = active)');
-	assert.equal(shown(undefined), 'FK → shop.customers.id');
+	assert.equal(shown(undefined, ' ', ''), 'FK → ?.?');
 	// What it requires is the same either way: the table still has to be part of a run.
 	const refs = (fkDeferred: boolean) =>
 		generator('foreign-key').requiredRefs({ id: 'foreign-key', params: {} }, { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkDeferred });
@@ -225,13 +178,6 @@ test('the context of a column carries the mark only for a foreign key that has i
 	// Left on a column that is no foreign key (any more), it does not count.
 	assert.ok(!('fkDeferred' in referenceContext({ ...base, fk: false, fkDeferred: true }, [])));
 });
-
-for (const [name, fkConditions, expected] of FK_DISPLAY) {
-	test(`a foreign key with ${name} is shown as ${JSON.stringify(expected)}`, () => {
-		const context: GeneratorContext = { ...CONTEXT, fkTable: 'shop.customers', fkColumn: 'id', fkConditions };
-		assert.equal(generator('foreign-key').displayString({ id: 'foreign-key', params: {} }, context), expected);
-	});
-}
 
 test('a sequence and a date offset are generated after the columns they read', () => {
 	const sequence = generator('sequence').requiredRefs({ id: 'sequence', params: { restart_by: 'customer_id', pattern: '{ordered}-##' } }, CONTEXT);

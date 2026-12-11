@@ -171,7 +171,7 @@ export class TableEditorProvider implements vscode.CustomTextEditorProvider, vsc
 			}
 			// The workspace index keeps the picker lists current (it also watches
 			// typing in open editors) — only our own state is handled here.
-			if (selfEdits.isOwnChange()) {
+			if (selfEdits.isOwnChange(e)) {
 				return;
 			}
 			postState();

@@ -8,13 +8,18 @@ import {
 	Table,
 	createDefaultParquetOptions,
 	createDefaultSqlOptions,
-	fkAdditionalRecordsOf,
-	fkConditionsOf,
+	fkConditionAlternatives,
+	fkConditionConnector,
 	fkDeferredOf,
 	outgoingFkColumn,
 	parseAdditionalRecords,
 	parseNullPercent,
+	relationAdditionalRecordsOf,
+	relationLabel,
+	relationsOf,
+	uniqueColumns,
 } from '../table/model';
+import { RELATION_ISSUE_INDEX } from '../table/validation';
 import { GeneratorConfig, ownForeignKeysOf, referenceContext } from '../generator/types';
 import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import { CustomGenerator } from '../generator/custom';
@@ -42,18 +47,6 @@ export interface PlanColumn {
 	fk_table: string;
 	fk_column: string;
 	/**
-	 * Conditions the referenced record has to meet (see Column.fkConditions):
-	 * the foreign key only points at records of `fk_table` that meet all of
-	 * them — and, where it decides the table's rows, only those get records.
-	 */
-	fk_conditions: { column: string; operator: string; value: string }[];
-	/**
-	 * How many records that meet the conditions the foreign key adds to
-	 * `fk_table` (see Column.fkAdditionalRecords), 0 for none. What a run acts
-	 * on is the list the referenced table carries: PlanTable.additional_records.
-	 */
-	fk_additional_records: number;
-	/**
 	 * The foreign key is filled in only once the table it points at exists (see
 	 * Column.fkDeferred) — what lets two tables reference each other. The
 	 * runner generates it, and every column that reads it, after that table
@@ -70,9 +63,51 @@ export interface PlanColumn {
 }
 
 /**
- * Records a table gets on top of its own count because a foreign key of another
- * table asks for them (see Column.fkAdditionalRecords): `count` records that
- * meet `conditions`, appended to the others.
+ * One condition a referenced record has to meet (see FkCondition), joined
+ * with the one before it by `connector` — `and` binds tighter than `or`.
+ */
+export interface PlanCondition {
+	column: string;
+	operator: string;
+	value: string;
+	connector: 'and' | 'or';
+}
+
+/** What a relationship says about one foreign key column of its table (see RelationKey). */
+export interface PlanRelationKey {
+	column: string;
+	conditions: PlanCondition[];
+	/**
+	 * How many records that meet the conditions the entry adds to the table
+	 * the foreign key points at (see RelationKey.additionalRecords), 0 for
+	 * none. What a run acts on is the list the referenced table carries:
+	 * PlanTable.additional_records.
+	 */
+	additional_records: number;
+}
+
+/**
+ * One relationship of a table (see Relation): the records that belong to it
+ * point, with every foreign key it has an entry for, only at records that meet
+ * that entry's conditions (see Runner.run_table in python/generate.py).
+ */
+export interface PlanRelation {
+	name: string;
+	/**
+	 * Records per record the deciding foreign key points at, for this
+	 * relationship — `null` for what the table says (PlanTable.records), and
+	 * always where no foreign key decides the number of records.
+	 */
+	records: { min: number; max: number } | null;
+	/** The entries that have conditions; a foreign key without one is not restricted. */
+	keys: PlanRelationKey[];
+}
+
+/**
+ * Records a table gets on top of its own count because a relationship of
+ * another table asks for them (see RelationKey.additionalRecords): `count`
+ * records that meet ALL of `conditions`, appended to the others. Conditions
+ * joined by `or` come as one group per alternative (see attachAdditionalRecords).
  */
 export interface PlanAdditionalRecords {
 	count: number;
@@ -99,6 +134,8 @@ export interface PlanTable {
 	driving_lookup: string | null;
 	/** What foreign keys of other tables add to this one (see attachAdditionalRecords); empty for most. */
 	additional_records: PlanAdditionalRecords[];
+	/** The relationships of the table (see buildPlanRelations); empty for most. */
+	relations: PlanRelation[];
 	columns: PlanColumn[];
 	output: PlanOutput;
 }
@@ -424,8 +461,6 @@ export function toPlanSet(
 			fk: false,
 			fk_table: '',
 			fk_column: '',
-			fk_conditions: [],
-			fk_additional_records: 0,
 			fk_deferred: false,
 			hidden: false,
 			unique: false,
@@ -496,20 +531,6 @@ export function buildPlanColumns(
 				formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'null-invalid', detail: rawNullPercent }),
 			);
 		}
-		// The same goes for a number of additional records that is none, and for
-		// a hierarchy that asks for some: its records are the ones that point.
-		const rawAdditional = fkAdditionalRecordsOf(column);
-		let additionalRecords = 0;
-		if (rawAdditional !== '') {
-			const parsed = parseAdditionalRecords(rawAdditional);
-			if (parsed === null) {
-				errors.push(formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'fk-additional-invalid', detail: rawAdditional }));
-			} else if (column.fkTable.trim() === label) {
-				errors.push(formatTableIssueMessage({ columnIndex, columnName: column.name, kind: 'fk-additional-self' }));
-			} else {
-				additionalRecords = parsed;
-			}
-		}
 		return {
 			name: column.name,
 			type: column.type,
@@ -517,18 +538,96 @@ export function buildPlanColumns(
 			fk: column.fk,
 			fk_table: column.fkTable.trim(),
 			fk_column: column.fkColumn.trim(),
-			fk_conditions: fkConditionsOf(column).map((condition) => ({
-				column: condition.column.trim(),
-				operator: condition.operator.trim() || '=',
-				value: condition.value.trim(),
-			})),
-			fk_additional_records: additionalRecords,
 			fk_deferred: fkDeferredOf(column),
 			hidden: column.hidden,
 			unique: !!column.unique,
 			null_percent: nullPercent ?? 0,
 			generator,
 		};
+	});
+}
+
+/**
+ * Builds a table's relationships in plan format (see Relation). What a run
+ * could not act on is appended to `errors` in the words of the Problems view:
+ * generating without it would hide the mistake. Shared basis for the full run
+ * (buildPlan) and the table preview (table/preview.ts).
+ *
+ * @param decidesRecords A foreign key decides the number of records in this
+ * plan (see PlanTable.driving_fk) — only then a relationship's own number of
+ * records per referenced record is read; a preview has no such foreign key.
+ */
+export function buildPlanRelations(table: Table, label: string, errors: string[], decidesRecords: boolean): PlanRelation[] {
+	const driving = decidesRecords ? outgoingFkColumn(table, label) : undefined;
+	return relationsOf(table).map((relation, relationIndex): PlanRelation => {
+		const own = { columnIndex: RELATION_ISSUE_INDEX, columnName: '', relationIndex, relationName: relationLabel(relation, relationIndex) } as const;
+		const fail = (issue: Parameters<typeof formatTableIssueMessage>[0]) =>
+			errors.push(l10n.t('Table "{0}": {1}', label, formatTableIssueMessage(issue)));
+
+		let records: PlanRelation['records'] = null;
+		const rawRecords = (relation.records ?? '').trim();
+		if (rawRecords !== '') {
+			const cardinality = parseCardinality(rawRecords);
+			if (!cardinality) {
+				fail({ ...own, kind: 'relation-records-invalid', detail: rawRecords });
+			} else if (driving && cardinality.max > 1 && uniqueColumns(table).single.includes(driving)) {
+				fail({ ...own, kind: 'relation-records-unique', detail: rawRecords });
+			} else if (driving) {
+				records = cardinality;
+			}
+		}
+
+		const keys: PlanRelationKey[] = [];
+		const seen = new Set<string>();
+		(relation.keys ?? []).forEach((key, keyIndex) => {
+			const conditions = Array.isArray(key.conditions) ? key.conditions : [];
+			if (conditions.length === 0) {
+				// Says nothing: the foreign key is not restricted.
+				return;
+			}
+			const name = (key.column ?? '').trim();
+			const base = { ...own, columnName: name, keyIndex } as const;
+			if (!name) {
+				fail({ ...base, kind: 'relation-key-column-missing' });
+				return;
+			}
+			if (seen.has(name)) {
+				fail({ ...base, kind: 'relation-key-duplicate' });
+				return;
+			}
+			seen.add(name);
+			const column = table.columns.find((candidate) => candidate.fk && candidate.name.trim() === name);
+			if (!column) {
+				fail({ ...base, kind: 'relation-key-column-not-found' });
+				return;
+			}
+			// A number of additional records that is none stops the run, and so
+			// does a hierarchy that asks for some: its records are the ones that point.
+			const rawAdditional = relationAdditionalRecordsOf(key);
+			let additionalRecords = 0;
+			if (rawAdditional !== '') {
+				const parsed = parseAdditionalRecords(rawAdditional);
+				if (parsed === null) {
+					fail({ ...base, kind: 'fk-additional-invalid', detail: rawAdditional });
+				} else if (column.fkTable.trim() === label) {
+					fail({ ...base, kind: 'fk-additional-self' });
+				} else {
+					additionalRecords = parsed;
+				}
+			}
+			keys.push({
+				// As the plan column is called (see buildPlanColumns), so that the runner finds it.
+				column: column.name,
+				conditions: conditions.map((condition, index) => ({
+					column: condition.column.trim(),
+					operator: condition.operator.trim() || '=',
+					value: condition.value.trim(),
+					connector: index === 0 ? 'and' : fkConditionConnector(condition),
+				})),
+				additional_records: additionalRecords,
+			});
+		});
+		return { name: (relation.name ?? '').trim(), records, keys };
 	});
 }
 
@@ -590,40 +689,58 @@ export function toPlanFileGenerators(entries: PlanFileGeneratorSource[]): Plan['
 }
 
 /**
- * Hands every table the records that foreign keys of the others add to it (see
- * Column.fkAdditionalRecords): the table a foreign key points at is generated
- * first, so it has to know what will be asked of it. A foreign key whose table
- * is not among `tables` adds nothing — it is not generated.
+ * Hands every table the records that relationships of the others add to it
+ * (see RelationKey.additionalRecords): the table a foreign key points at is
+ * generated first, so it has to know what will be asked of it. A foreign key
+ * whose table is not among `tables` adds nothing — it is not generated.
+ *
+ * Conditions joined by `or` are met by a record that meets ONE of the
+ * alternatives (see fkConditionAlternatives): the records are shared out
+ * among them evenly, the first ones taking what is left over, and every
+ * alternative comes as a group of its own — nothing but `and` within it.
  *
  * @param limit An upper bound for each number (the preview's handful of records).
  */
 export function attachAdditionalRecords(tables: PlanTable[], errors: string[], limit?: number): void {
 	const byLabel = new Map(tables.map((table) => [table.label, table] as const));
 	for (const table of tables) {
-		for (const column of table.columns) {
-			const target = column.fk_additional_records > 0 && column.fk_table !== table.label ? byLabel.get(column.fk_table) : undefined;
-			if (!target) {
-				continue;
+		const columns = new Map(table.columns.map((column) => [column.name, column] as const));
+		for (const relation of table.relations) {
+			for (const key of relation.keys) {
+				const column = columns.get(key.column);
+				const target = column && key.additional_records > 0 && column.fk_table !== table.label ? byLabel.get(column.fk_table) : undefined;
+				if (!column || !target) {
+					continue;
+				}
+				if (target.driving_lookup) {
+					// One record per list row, each row once: there is no row left for another record.
+					errors.push(
+						l10n.t(
+							'Column "{0}.{1}": table "{2}" gets exactly one record per row of lookup list "{3}", so no additional records can be created in it.',
+							table.label,
+							column.name,
+							target.label,
+							target.driving_lookup,
+						),
+					);
+					continue;
+				}
+				const count = limit === undefined ? key.additional_records : Math.min(key.additional_records, limit);
+				const alternatives = fkConditionAlternatives(key.conditions);
+				const share = Math.floor(count / alternatives.length);
+				const left = count % alternatives.length;
+				alternatives.forEach((alternative, index) => {
+					const part = share + (index < left ? 1 : 0);
+					if (part > 0) {
+						target.additional_records.push({
+							count: part,
+							conditions: alternative.map(({ column: name, operator, value }) => ({ column: name, operator, value })),
+							table: table.label,
+							column: column.name,
+						});
+					}
+				});
 			}
-			if (target.driving_lookup) {
-				// One record per list row, each row once: there is no row left for another record.
-				errors.push(
-					l10n.t(
-						'Column "{0}.{1}": table "{2}" gets exactly one record per row of lookup list "{3}", so no additional records can be created in it.',
-						table.label,
-						column.name,
-						target.label,
-						target.driving_lookup,
-					),
-				);
-				continue;
-			}
-			target.additional_records.push({
-				count: limit === undefined ? column.fk_additional_records : Math.min(column.fk_additional_records, limit),
-				conditions: column.fk_conditions,
-				table: table.label,
-				column: column.name,
-			});
 		}
 	}
 }
@@ -702,6 +819,7 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 		}
 
 		const columns = buildPlanColumns(table, label, generators, errors, usedCustomGenerators);
+		const relations = buildPlanRelations(table, label, errors, !!driving && !drivingLookup);
 
 		tables.push({
 			path: entry.relativePath,
@@ -713,6 +831,7 @@ export function buildPlan(projectDir: string, project: Project, sources: PlanSou
 			driving_fk_column: driving && !drivingLookup ? driving.name : null,
 			driving_lookup: drivingLookup || null,
 			additional_records: [],
+			relations,
 			columns,
 			output: toPlanOutput(table, label, generators),
 		});
@@ -779,6 +898,27 @@ export function recordRangeText(records: { min: number; max: number }): string {
 }
 
 /**
+ * The records a table gets per record its deciding foreign key points at, as
+ * the run log names them: `1..3` — or, where relationships say so themselves
+ * (see PlanRelation.records), one number per relationship:
+ * `2 (premium), 0..3 (standard)`. A relationship without a name goes by its
+ * position, a single one by its number alone.
+ */
+export function planRecordsPerParentText(table: PlanTable): string {
+	const own = typeof table.records === 'number' ? String(table.records) : recordRangeText(table.records);
+	const relations = table.relations ?? [];
+	if (relations.every((relation) => relation.records === null)) {
+		return own;
+	}
+	return relations
+		.map((relation, index) => {
+			const records = relation.records ? recordRangeText(relation.records) : own;
+			return relations.length === 1 && !relation.name ? records : `${records} (${relation.name || index + 1})`;
+		})
+		.join(', ');
+}
+
+/**
  * What a plan table will generate, as one line for the run log:
  * `shop.core.kunden: 2000 records`.
  */
@@ -790,7 +930,7 @@ export function planTableSummary(table: PlanTable): string {
 		? `one record per row of lookup list "${table.driving_lookup}"`
 		: typeof table.records === 'number'
 			? `${table.records} records`
-			: `${recordRangeText(table.records)} per ${table.driving_fk?.table ?? '?'}`;
+			: `${planRecordsPerParentText(table)} per ${table.driving_fk?.table ?? '?'}`;
 	// What foreign keys of other tables add on top, each named with who asks for it.
 	const additional = table.additional_records.map((group) => `, plus ${group.count} for ${group.table}.${group.column}`).join('');
 	return `${table.label}: ${records}${additional}`;
@@ -820,9 +960,10 @@ export function scalePlan(plan: Plan, factor: number): Plan {
 			...table,
 			...(typeof table.records === 'number' && !table.driving_lookup && table.records > 0 ? { records: scaled(table.records) } : {}),
 			additional_records: table.additional_records.map((group) => ({ ...group, count: scaled(group.count) })),
-			columns: table.columns.map((column) =>
-				column.fk_additional_records > 0 ? { ...column, fk_additional_records: scaled(column.fk_additional_records) } : column,
-			),
+			relations: table.relations.map((relation) => ({
+				...relation,
+				keys: relation.keys.map((key) => (key.additional_records > 0 ? { ...key, additional_records: scaled(key.additional_records) } : key)),
+			})),
 		})),
 	};
 }

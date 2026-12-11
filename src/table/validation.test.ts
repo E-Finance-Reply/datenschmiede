@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateTable, selfReferenceDepth } from './validation';
+import { RELATION_ISSUE_INDEX, validateTable, selfReferenceDepth } from './validation';
 import { parseTableText, serializeTable } from './toml';
-import { Column, Table, createEmptyTable } from './model';
+import { Column, FkCondition, RelationKey, Table, createEmptyTable } from './model';
+import { formatTableIssueMessage } from '../diagnosticMessages';
 import { BUILTIN_GENERATORS } from '../generator/builtins';
 import type { KnownLookupRef, KnownTableRef } from '../generator/types';
 
@@ -193,11 +194,26 @@ test('the depth of a hierarchy survives being written and read', () => {
 	assert.equal(selfReferenceDepth(read.columns[0]), '');
 });
 
-// The conditions of a foreign key (see Runner.fk_condition_mask in python/generate.py).
-const CONDITION_CASES: [name: string, conditions: { column: string; operator: string; value: string }[], expected: string[]][] = [
+// The relationships of a table: what each says about its foreign keys (see Runner.fk_condition_mask in python/generate.py).
+
+/** The foreign key `customer_id` of the orders, pointing at the customers. */
+function customerKey(overrides: Partial<Column> = {}): Column {
+	return column({ name: 'customer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', generator: { id: 'foreign-key', params: {} }, ...overrides });
+}
+
+/** A table whose one relationship has the given entry for `customer_id`. */
+function restricted(conditions: FkCondition[], key: Partial<RelationKey> = {}, columns: Column[] = [customerKey()]): Table {
+	return { ...tableWith(columns), relations: [{ name: '', records: '', keys: [{ column: 'customer_id', conditions, ...key }] }] };
+}
+
+const CONDITION_CASES: [name: string, conditions: FkCondition[], expected: string[]][] = [
 	['no condition', [], []],
 	['a comparison with a column of the referenced table', [{ column: 'name', operator: '=', value: 'Ada' }], []],
 	['several conditions', [{ column: 'name', operator: '!=', value: 'Ada' }, { column: 'id', operator: '>=', value: '100' }], []],
+	['conditions joined by "or"', [{ column: 'name', operator: '=', value: 'Ada' }, { column: 'id', operator: '<', value: '5', connector: 'or' }], []],
+	['a connector written in capitals', [{ column: 'name', operator: '=', value: 'Ada' }, { column: 'id', operator: '<', value: '5', connector: ' AND ' }], []],
+	['a connector nobody knows', [{ column: 'name', operator: '=', value: 'Ada' }, { column: 'id', operator: '<', value: '5', connector: 'xor' }], ['fk-condition-connector-invalid']],
+	['a connector on the first condition, which means nothing there', [{ column: 'name', operator: '=', value: 'Ada', connector: 'xor' }], []],
 	['an equality with nothing: the records without a value', [{ column: 'name', operator: '=', value: '' }], []],
 	['an inequality with nothing: the records with a value', [{ column: 'name', operator: '!=', value: '  ' }], []],
 	['a list of values', [{ column: 'name', operator: 'in', value: 'Ada, Grace' }], []],
@@ -213,77 +229,127 @@ const CONDITION_CASES: [name: string, conditions: { column: string; operator: st
 	],
 ];
 
-for (const [name, fkConditions, expected] of CONDITION_CASES) {
-	test(`a foreign key with ${name} reports ${JSON.stringify(expected)}`, () => {
-		const fk = column({ name: 'customer_id', fk: true, fkTable: 'shop.customers', fkColumn: 'id', fkConditions, generator: { id: 'foreign-key', params: {} } });
-		assert.deepEqual(kinds(tableWith([fk])), expected);
+for (const [name, conditions, expected] of CONDITION_CASES) {
+	test(`a relationship with ${name} reports ${JSON.stringify(expected)}`, () => {
+		assert.deepEqual(kinds(restricted(conditions)), expected);
 	});
 }
 
-test('the conditions of a foreign key to a table that is gone are not checked against its columns', () => {
-	const fk = column({ name: 'customer_id', fk: true, fkTable: 'shop.gone', fkColumn: 'id', fkConditions: [{ column: 'whatever', operator: '<', value: '' }], generator: { id: 'foreign-key', params: {} } });
-	// The missing table is the one thing to fix first; what the condition lacks itself is still said.
-	assert.deepEqual(kinds(tableWith([fk])), ['fk-table-not-found', 'fk-condition-value-missing']);
+test('what a relationship reports names the relationship and the entry it is about', () => {
+	const table: Table = {
+		...tableWith([customerKey()]),
+		relations: [
+			{ name: '', records: '', keys: [] },
+			{ name: ' Stammkunden ', records: '', keys: [{ column: 'customer_id', conditions: [{ column: 'gone', operator: '=', value: 'x' }] }] },
+		],
+	};
+	const [issue] = validateTable(table, KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS);
+	assert.deepEqual(
+		[issue.kind, issue.columnIndex, issue.relationIndex, issue.relationName, issue.keyIndex, issue.columnName, issue.detail],
+		['fk-condition-column-not-found', RELATION_ISSUE_INDEX, 1, 'Stammkunden', 0, 'customer_id', 'gone'],
+	);
+	assert.equal(
+		formatTableIssueMessage(issue),
+		'Relationship "Stammkunden", foreign key column "customer_id": a condition looks at column "gone", which was not found in the referenced table. It may have been renamed or removed.',
+	);
+	// Without a name a relationship is told by its position.
+	table.relations = [table.relations![0], { ...table.relations![1], name: '' }];
+	assert.equal(validateTable(table, KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS)[0].relationName, '2');
 });
 
-test('conditions are checked on foreign keys only', () => {
-	const former = column({ name: 'customer_id', fkTable: 'shop.customers', fkColumn: 'id', fkConditions: [{ column: 'gone', operator: '~', value: '' }] });
-	assert.deepEqual(kinds(tableWith([former])), []);
+test('the conditions of a foreign key to a table that is gone are not checked against its columns', () => {
+	const table = restricted([{ column: 'whatever', operator: '<', value: '' }], {}, [customerKey({ fkTable: 'shop.gone' })]);
+	// The missing table is the one thing to fix first; what the condition lacks itself is still said.
+	assert.deepEqual(kinds(table), ['fk-table-not-found', 'fk-condition-value-missing']);
 });
+
+const KEY_CASES: [name: string, keys: RelationKey[], expected: string[]][] = [
+	['an entry without a column', [{ column: ' ', conditions: [{ column: 'name', operator: '=', value: 'x' }] }], ['relation-key-column-missing']],
+	['an entry for a column that does not exist', [{ column: 'gone', conditions: [{ column: 'name', operator: '=', value: 'x' }] }], ['relation-key-column-not-found']],
+	// What it says is about a table nobody can tell, so its conditions are not looked at.
+	['an entry for a column that is no foreign key', [{ column: 'note', conditions: [{ column: 'gone', operator: '~', value: '' }] }], ['relation-key-column-not-found']],
+	[
+		'two entries for one foreign key',
+		[
+			{ column: 'customer_id', conditions: [{ column: 'name', operator: '=', value: 'x' }] },
+			{ column: 'customer_id', conditions: [{ column: 'gone', operator: '=', value: 'x' }] },
+		],
+		['relation-key-duplicate'],
+	],
+];
+
+for (const [name, keys, expected] of KEY_CASES) {
+	test(`a relationship with ${name} reports ${JSON.stringify(expected)}`, () => {
+		const table: Table = { ...tableWith([customerKey(), column({ name: 'note' })]), relations: [{ name: '', records: '', keys }] };
+		assert.deepEqual(kinds(table), expected);
+	});
+}
 
 test('a hierarchy may be narrowed by the other columns of its table, not by the reference itself', () => {
 	const key = column({ name: 'id', type: 'integer', pk: true });
 	const kind = column({ name: 'kind' });
-	const parent = (fkConditions: { column: string; operator: string; value: string }[]) =>
-		column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', fkConditions, generator: { id: 'foreign-key', params: {} } });
+	const parent = column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } });
+	const narrowed = (conditions: FkCondition[]): Table => ({
+		...tableWith([key, kind, parent]),
+		relations: [{ name: '', records: '', keys: [{ column: 'parent_id', conditions }] }],
+	});
 	// A column the workspace list does not know yet counts: the table itself is at hand.
-	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'kind', operator: '=', value: 'group' }])])), []);
-	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'parent_id', operator: '=', value: '' }])])), ['fk-condition-self-column']);
-	assert.deepEqual(kinds(tableWith([key, kind, parent([{ column: 'gone', operator: '=', value: 'x' }])])), ['fk-condition-column-not-found']);
+	assert.deepEqual(kinds(narrowed([{ column: 'kind', operator: '=', value: 'group' }])), []);
+	assert.deepEqual(kinds(narrowed([{ column: 'parent_id', operator: '=', value: '' }])), ['fk-condition-self-column']);
+	assert.deepEqual(kinds(narrowed([{ column: 'gone', operator: '=', value: 'x' }])), ['fk-condition-column-not-found']);
 });
 
-// The number of records a foreign key adds to the table it points at (see Runner.plan_additional in python/generate.py).
-const ADDITIONAL_CASES: [name: string, overrides: Partial<Column>, expected: string[]][] = [
-	['a number of additional records', { fkAdditionalRecords: '25' }, []],
-	['no number', { fkAdditionalRecords: ' ' }, []],
-	['a number that is none', { fkAdditionalRecords: 'viele' }, ['fk-additional-invalid']],
-	['none at all', { fkAdditionalRecords: '0' }, ['fk-additional-invalid']],
-	['a fraction', { fkAdditionalRecords: '2.5' }, ['fk-additional-invalid']],
-	['a number too large to be exact', { fkAdditionalRecords: '99999999999999999999' }, ['fk-additional-invalid']],
-	['a number but no conditions: nothing is asked for', { fkAdditionalRecords: 'viele', fkConditions: [] }, []],
-	['a table led by a lookup list', { fkTable: 'shop.groups', fkAdditionalRecords: '5' }, ['fk-additional-lookup-led']],
+// The number of records of its own a relationship can have, per record the deciding foreign key points at.
+const RECORDS_CASES: [name: string, records: string, columns: Column[], expected: [string, boolean | undefined][]][] = [
+	['a number of records', '2', [customerKey()], []],
+	['a range', '0..3', [customerKey()], []],
+	['no number', '  ', [customerKey()], []],
+	['a number that is none', 'viele', [customerKey()], [['relation-records-invalid', undefined]]],
+	['a range the wrong way round', '3..1', [customerKey()], [['relation-records-invalid', undefined]]],
+	['one record at most for a unique foreign key', '0..1', [customerKey({ unique: true })], []],
+	['several records for a unique foreign key', '2', [customerKey({ unique: true })], [['relation-records-unique', undefined]]],
+	['several records for a foreign key that is the only key column', '1..2', [customerKey({ pk: true })], [['relation-records-unique', undefined]]],
+	// Nothing reads the number: a warning, the run is not stopped by it.
+	['a number although no foreign key decides the records', '2', [customerKey({ fkDeferred: true })], [['relation-records-unused', true]]],
 ];
 
-for (const [name, overrides, expected] of ADDITIONAL_CASES) {
-	test(`a foreign key with ${name} reports ${JSON.stringify(expected)}`, () => {
-		const fk = column({
-			name: 'customer_id',
-			fk: true,
-			fkTable: 'shop.customers',
-			fkColumn: 'id',
-			fkConditions: [{ column: 'name', operator: '=', value: 'Ada' }],
-			generator: { id: 'foreign-key', params: {} },
-			...overrides,
-		});
+for (const [name, records, columns, expected] of RECORDS_CASES) {
+	test(`a relationship with ${name} reports ${JSON.stringify(expected)}`, () => {
+		const table: Table = { ...tableWith(columns), relations: [{ name: '', records, keys: [] }] };
+		const issues = validateTable(table, KNOWN_TABLES, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS);
+		assert.deepEqual(issues.map((issue) => [issue.kind, issue.warning]), expected);
+	});
+}
+
+// The number of records an entry adds to the table its foreign key points at (see Runner.plan_additional in python/generate.py).
+const ADDITIONAL_CASES: [name: string, key: Partial<RelationKey>, fkTable: string, expected: string[]][] = [
+	['a number of additional records', { additionalRecords: '25' }, 'shop.customers', []],
+	['no number', { additionalRecords: ' ' }, 'shop.customers', []],
+	['a number that is none', { additionalRecords: 'viele' }, 'shop.customers', ['fk-additional-invalid']],
+	['none at all', { additionalRecords: '0' }, 'shop.customers', ['fk-additional-invalid']],
+	['a fraction', { additionalRecords: '2.5' }, 'shop.customers', ['fk-additional-invalid']],
+	['a number too large to be exact', { additionalRecords: '99999999999999999999' }, 'shop.customers', ['fk-additional-invalid']],
+	['a number but no conditions: nothing is asked for', { additionalRecords: 'viele', conditions: [] }, 'shop.customers', []],
+	['a table led by a lookup list', { additionalRecords: '5' }, 'shop.groups', ['fk-additional-lookup-led']],
+];
+
+for (const [name, key, fkTable, expected] of ADDITIONAL_CASES) {
+	test(`an entry of a relationship with ${name} reports ${JSON.stringify(expected)}`, () => {
+		const table = restricted([{ column: 'name', operator: '=', value: 'Ada' }], key, [customerKey({ fkTable })]);
 		const known: KnownTableRef[] = [...KNOWN_TABLES, { label: 'shop.groups', columns: ['id', 'name'], drivingLookup: 'groups' }];
-		assert.deepEqual(validateTable(tableWith([fk]), known, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS).map((issue) => issue.kind), expected);
+		assert.deepEqual(validateTable(table, known, [...BUILTIN_GENERATORS], KNOWN_LOOKUPS).map((issue) => issue.kind), expected);
 	});
 }
 
 test('a hierarchy cannot ask for additional records: its records are the ones that point', () => {
 	const key = column({ name: 'id', type: 'integer', pk: true });
 	const kind = column({ name: 'kind' });
-	const parent = column({
-		name: 'parent_id',
-		type: 'integer',
-		fk: true,
-		fkTable: 'shop.orders',
-		fkColumn: 'id',
-		fkConditions: [{ column: 'kind', operator: '=', value: 'group' }],
-		fkAdditionalRecords: '3',
-		generator: { id: 'foreign-key', params: {} },
-	});
-	assert.deepEqual(kinds(tableWith([key, kind, parent])), ['fk-additional-self']);
+	const parent = column({ name: 'parent_id', type: 'integer', fk: true, fkTable: 'shop.orders', fkColumn: 'id', generator: { id: 'foreign-key', params: {} } });
+	const table: Table = {
+		...tableWith([key, kind, parent]),
+		relations: [{ name: '', records: '', keys: [{ column: 'parent_id', conditions: [{ column: 'kind', operator: '=', value: 'group' }], additionalRecords: '3' }] }],
+	};
+	assert.deepEqual(kinds(table), ['fk-additional-self']);
 });
 
 // Foreign keys that are filled in afterwards (see Column.fkDeferred).

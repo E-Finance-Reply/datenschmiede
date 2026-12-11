@@ -1,5 +1,5 @@
 import { l10n } from './l10n';
-import { Issue, OUTPUT_ISSUE_INDEX } from './table/validation';
+import { Issue, OUTPUT_ISSUE_INDEX, RELATION_ISSUE_INDEX } from './table/validation';
 import { ProjectIssue } from './project/validation';
 import { FileGeneratorIssue } from './filegen/validation';
 import { SetDefinition } from './setop/model';
@@ -16,6 +16,9 @@ import { SetIssue } from './setop/validation';
 export function formatTableIssueMessage(issue: Issue): string {
 	if (issue.columnIndex === OUTPUT_ISSUE_INDEX) {
 		return formatOutputIssueMessage(issue);
+	}
+	if (issue.columnIndex === RELATION_ISSUE_INDEX) {
+		return formatRelationIssueMessage(issue);
 	}
 	const label = issue.columnName.trim() || l10n.t('column {0}', issue.columnIndex + 1);
 	switch (issue.kind) {
@@ -36,38 +39,6 @@ export function formatTableIssueMessage(issue: Issue): string {
 		case 'fk-column-not-found':
 			return l10n.t(
 				'Foreign key column "{0}" references column "{1}", which was not found in the referenced table. It may have been renamed or removed.',
-				label,
-				issue.detail ?? '',
-			);
-		case 'fk-condition-column-missing':
-			return l10n.t('Foreign key column "{0}": a condition has no column selected.', label);
-		case 'fk-condition-column-not-found':
-			return l10n.t(
-				'Foreign key column "{0}": a condition looks at column "{1}", which was not found in the referenced table. It may have been renamed or removed.',
-				label,
-				issue.detail ?? '',
-			);
-		case 'fk-condition-self-column':
-			return l10n.t('Foreign key column "{0}": a condition cannot look at the foreign key column itself.', label);
-		case 'fk-condition-operator-invalid':
-			return l10n.t(
-				'Foreign key column "{0}": a condition uses the unknown comparison "{1}" — use =, !=, <, <=, >, >= or in.',
-				label,
-				issue.detail ?? '',
-			);
-		case 'fk-condition-value-missing':
-			return l10n.t('Foreign key column "{0}": the condition on column "{1}" has no value to compare with.', label, issue.detail ?? '');
-		case 'fk-additional-invalid':
-			return l10n.t(
-				'Foreign key column "{0}": "{1}" is not a number of additional records — use a whole number from 1 on, or leave the field empty.',
-				label,
-				issue.detail ?? '',
-			);
-		case 'fk-additional-self':
-			return l10n.t('Foreign key column "{0}": a reference to the table itself cannot create additional records — remove their number.', label);
-		case 'fk-additional-lookup-led':
-			return l10n.t(
-				'Foreign key column "{0}": the referenced table gets exactly one record per row of lookup list "{1}", so no additional records can be created in it — remove their number.',
 				label,
 				issue.detail ?? '',
 			);
@@ -144,6 +115,91 @@ export function formatTableIssueMessage(issue: Issue): string {
 			return l10n.t(
 				'Column "{0}" is the foreign key that decides the number of records and cannot have empty values.',
 				label,
+			);
+		default:
+			return issue.kind;
+	}
+}
+
+/**
+ * Message of a problem with a relationship of the table (relationships tab):
+ * it names the relationship and, for a problem of one of its entries, the
+ * foreign key column that entry is about.
+ */
+function formatRelationIssueMessage(issue: Issue): string {
+	const relation = issue.relationName ?? String((issue.relationIndex ?? 0) + 1);
+	const column = issue.columnName.trim();
+	const detail = issue.detail ?? '';
+	switch (issue.kind) {
+		case 'relation-records-invalid':
+			return l10n.t(
+				'Relationship "{0}": invalid number of records "{1}" — use e.g. "2" or "0..3", or leave it empty to use the number set in the project.',
+				relation,
+				detail,
+			);
+		case 'relation-records-unique':
+			return l10n.t(
+				'Relationship "{0}": the foreign key that decides the records must be unique, so every referenced record can have one record here at most — use "1" or "0..1" instead of "{1}".',
+				relation,
+				detail,
+			);
+		case 'relation-records-unused':
+			return l10n.t(
+				'Relationship "{0}": the number of records "{1}" has no effect — no foreign key decides the number of records of this table.',
+				relation,
+				detail,
+			);
+		case 'relation-key-column-missing':
+			return l10n.t('Relationship "{0}": an entry names no foreign key column, so its conditions are not applied.', relation);
+		case 'relation-key-column-not-found':
+			return l10n.t(
+				'Relationship "{0}": "{1}" is no foreign key column of this table, so the conditions set for it are not applied. It may have been renamed or removed, or is no foreign key any more.',
+				relation,
+				column,
+			);
+		case 'relation-key-duplicate':
+			return l10n.t('Relationship "{0}": foreign key column "{1}" has more than one entry — only the first one counts.', relation, column);
+		case 'fk-condition-column-missing':
+			return l10n.t('Relationship "{0}", foreign key column "{1}": a condition has no column selected.', relation, column);
+		case 'fk-condition-column-not-found':
+			return l10n.t(
+				'Relationship "{0}", foreign key column "{1}": a condition looks at column "{2}", which was not found in the referenced table. It may have been renamed or removed.',
+				relation,
+				column,
+				detail,
+			);
+		case 'fk-condition-self-column':
+			return l10n.t('Relationship "{0}", foreign key column "{1}": a condition cannot look at the foreign key column itself.', relation, column);
+		case 'fk-condition-operator-invalid':
+			return l10n.t(
+				'Relationship "{0}", foreign key column "{1}": a condition uses the unknown comparison "{2}" — use =, !=, <, <=, >, >= or in.',
+				relation,
+				column,
+				detail,
+			);
+		case 'fk-condition-connector-invalid':
+			return l10n.t('Relationship "{0}", foreign key column "{1}": a condition is joined by "{2}" — use "and" or "or".', relation, column, detail);
+		case 'fk-condition-value-missing':
+			return l10n.t('Relationship "{0}", foreign key column "{1}": the condition on column "{2}" has no value to compare with.', relation, column, detail);
+		case 'fk-additional-invalid':
+			return l10n.t(
+				'Relationship "{0}", foreign key column "{1}": "{2}" is not a number of additional records — use a whole number from 1 on, or leave the field empty.',
+				relation,
+				column,
+				detail,
+			);
+		case 'fk-additional-self':
+			return l10n.t(
+				'Relationship "{0}", foreign key column "{1}": a reference to the table itself cannot create additional records — remove their number.',
+				relation,
+				column,
+			);
+		case 'fk-additional-lookup-led':
+			return l10n.t(
+				'Relationship "{0}", foreign key column "{1}": the referenced table gets exactly one record per row of lookup list "{2}", so no additional records can be created in it — remove their number.',
+				relation,
+				column,
+				detail,
 			);
 		default:
 			return issue.kind;

@@ -20,9 +20,9 @@ import { fileGeneratorsByName, generatorsById } from '../generator/base';
 import { parseProjectText } from '../project/toml';
 import { logicalSetName } from '../setop/model';
 import { findOperandLineInfo, parseSetText } from '../setop/toml';
-import { logicalTableName } from '../table/model';
+import { logicalTableName, relationsOf } from '../table/model';
 import { tomlString } from '../tomlUtil';
-import { findColumnLineInfo, findOutputLine, findOutputParamLine, parseTableText } from '../table/toml';
+import { findColumnLineInfo, findOutputLine, findOutputParamLine, findRelationLineInfo, parseTableText } from '../table/toml';
 import { RefFile, RefWorkspace } from './rename';
 import { RefSymbol, SiteField, referenceSites, sameSymbol, setReferenceSites } from './sites';
 
@@ -88,19 +88,26 @@ export function findUsages(workspace: RefWorkspace, symbol: RefSymbol): Usage[] 
 		const ownLabel = logicalTableName(table) || file.path;
 		const columnLines = findColumnLineInfo(file.text);
 		const outputLine = findOutputLine(file.text);
+		// A relationship read from the `fk_conditions` of a file from before the
+		// `[[relations]]` blocks has no block of its own (see toLegacyRelation in
+		// table/toml.ts): its places are found on the foreign key column instead.
+		const relationLines = findRelationLineInfo(file.text);
+		const legacyRelations = relationsOf(table).length - relationLines.length;
 		for (const site of referenceSites(table, ownLabel, generators, fileGenerators)) {
 			if (!sameSymbol(site.symbol, symbol)) {
 				continue;
 			}
 			const position = columnLines[site.columnIndex];
+			const block = site.relationIndex !== undefined ? relationLines[site.relationIndex - legacyRelations] : undefined;
 			usages.push({
 				path: file.path,
 				owner: ownLabel,
 				column: site.columnIndex >= 0 ? table.columns[site.columnIndex].name.trim() : '',
 				field: site.field,
 				detail: site.detail,
-				line:
-					site.columnIndex >= 0
+				line: block
+					? ((site.keyIndex !== undefined ? block.keyLines[site.keyIndex] : undefined) ?? block.relationLine)
+					: site.columnIndex >= 0
 						? (position?.nameLine ?? position?.columnsLine ?? 0)
 						: site.field === 'driving_lookup'
 							? 0

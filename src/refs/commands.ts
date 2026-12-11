@@ -254,7 +254,9 @@ function placeText(usage: Usage): string {
 		case 'fk_column':
 			return vscode.l10n.t('column of a foreign key');
 		case 'fk_condition':
-			return vscode.l10n.t('condition of a foreign key');
+			return vscode.l10n.t('condition of relationship "{0}"', usage.detail);
+		case 'relation_key':
+			return vscode.l10n.t('foreign key of relationship "{0}"', usage.detail);
 		case 'generator':
 			return vscode.l10n.t('generator of the column');
 		case 'param':

@@ -150,12 +150,55 @@ export interface WebviewStrings {
 	fkDeferredSelfError: string;
 	fkColumnRequiredError: string;
 	fkColumnNotFoundError: string;
-	/** Conditions of a foreign key, edited in the picker once a reference is set. */
-	fkConditionsLabel: string;
-	/** `{0}` = the referenced table. */
-	fkConditionsHint: string;
-	/** Shown instead of the hint when the foreign key points at the table itself. */
+	/** In the picker of a foreign key with a reference: where the records it can point at are set. */
+	fkPickerRelationsHint: string;
+	fkPickerRelationsLink: string;
+	/** In the generator cell of a foreign key several relationships restrict: `{0}` = how many of them. */
+	fkGeneratorRelations: string;
+
+	/** The tab of the relationships of a table (see Relation in table/model.ts). */
+	tabRelations: string;
+	relationsHint: string;
+	/** What a value left empty and `in` mean, below the first hint. */
+	relationsValueHint: string;
+	relationsEmptyText: string;
+	/** Shown instead while the table has no foreign key column a relationship could say something about. */
+	relationsNoForeignKeysText: string;
+	relationAddButton: string;
+	relationRemoveLabel: string;
+	/** Heading of a relationship: `{0}` = its position, from 1. */
+	relationTitle: string;
+	relationNameLabel: string;
+	relationNamePlaceholder: string;
+	relationRecordsLabel: string;
+	relationRecordsPlaceholder: string;
+	/** `{0}` = the foreign key column that decides the records, `{1}` = the table it points at. */
+	relationRecordsHint: string;
+	relationRecordsInvalidError: string;
+	/** `{0}` = the number as typed. */
+	relationRecordsUniqueError: string;
+	relationRecordsUnusedError: string;
+	/** Mark of the foreign key that decides the records of the table, and what it says on hover. */
+	relationKeyDrivingBadge: string;
+	relationKeyDrivingTitle: string;
+	/** Below a foreign key without conditions: `{0}` = the table it points at. */
+	relationKeyUnrestricted: string;
+	/** The same for a foreign key to the table itself. */
+	relationKeyUnrestrictedSelf: string;
+	/** A foreign key column whose reference is not set yet. */
+	relationKeyNoTarget: string;
+	/** An entry for a column that is no foreign key of the table (any more): `{0}` = the column as the entry names it. */
+	relationKeyStaleError: string;
+	relationKeyStaleRemoveButton: string;
+	/** Shown with the conditions of a foreign key that points at the table itself. */
 	fkConditionsSelfHint: string;
+	/** How a condition is joined with the one before it; "where" stands in front of the first one. */
+	fkConditionConnectorLabel: string;
+	fkConditionConnectorAnd: string;
+	fkConditionConnectorOr: string;
+	fkConditionFirstLabel: string;
+	/** `{0}` = the connector as written in the file. */
+	fkConditionConnectorError: string;
 	fkConditionAddButton: string;
 	fkConditionRemoveLabel: string;
 	fkConditionColumnLabel: string;
@@ -539,11 +582,42 @@ const en: WebviewStrings = {
 	fkDeferredSelfError: 'A reference to the table itself cannot be filled in afterwards — untick "Fill in afterwards".',
 	fkColumnRequiredError: 'Select a referenced column.',
 	fkColumnNotFoundError: 'This column was not found in the referenced table.',
-	fkConditionsLabel: 'Conditions',
-	fkConditionsHint:
-		'Only the records of {0} that meet every condition are referenced — where this foreign key decides the number of records, only they get records here. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
-	fkConditionsSelfHint:
-		'Only the records that meet every condition can be a parent; a record without one before it has none. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
+	fkPickerRelationsHint: 'Which records of the referenced table this foreign key can point at is set for all foreign keys of the table together, on the "Relationships" tab.',
+	fkPickerRelationsLink: 'Open relationships',
+	fkGeneratorRelations: '{0} relationships',
+
+	tabRelations: 'Relationships',
+	relationsHint:
+		'A relationship says for all foreign keys of the table at once which records each of them can point at — "customers from Germany get products sold in Germany". Every record of the table belongs to exactly one relationship. Where a foreign key decides the number of records, every relationship creates records of its own for the records that foreign key can point at in it; otherwise the records are shared out among the relationships evenly. Without a relationship every foreign key can point at any record.',
+	relationsValueHint:
+		'Conditions are joined by "and" and "or" — "and" binds tighter: a and b or c reads (a and b) or c. A value left empty asks for records without a value (=) or with one (!=); "in" takes several values, separated by commas.',
+	relationsEmptyText: 'No relationships yet: every foreign key can point at any record of the table it references.',
+	relationsNoForeignKeysText: 'This table has no foreign key columns. Tick "FK" for a column on the "Columns" tab first — a relationship says which records its foreign keys can point at.',
+	relationAddButton: 'Add relationship',
+	relationRemoveLabel: 'Remove relationship',
+	relationTitle: 'Relationship {0}',
+	relationNameLabel: 'Name',
+	relationNamePlaceholder: 'optional, e.g. Germany',
+	relationRecordsLabel: 'Records',
+	relationRecordsPlaceholder: 'as in the project',
+	relationRecordsHint:
+		'Records: how many records a relationship creates for every record of {1} that "{0}" can point at in it, e.g. "2" or "0..3". Left empty, the number the project sets for the table applies.',
+	relationRecordsInvalidError: 'Use e.g. "2" or "0..3", or leave the field empty.',
+	relationRecordsUniqueError: 'The foreign key that decides the records must be unique — use "1" or "0..1" instead of "{0}".',
+	relationRecordsUnusedError: 'No foreign key decides the number of records of this table — this number has no effect.',
+	relationKeyDrivingBadge: 'decides the records',
+	relationKeyDrivingTitle: 'The first foreign key that points at another table: together with the number of records it decides how many records the table gets.',
+	relationKeyUnrestricted: 'No conditions: any record of {0}.',
+	relationKeyUnrestrictedSelf: 'No conditions: any record before it can be the parent.',
+	relationKeyNoTarget: 'No referenced column selected yet — pick one on the "Columns" tab.',
+	relationKeyStaleError: '"{0}" is no foreign key column of this table (any more) — the conditions set for it are not applied.',
+	relationKeyStaleRemoveButton: 'Remove these conditions',
+	fkConditionsSelfHint: 'Only a record that meets the conditions can be the parent; a record without such a record before it has none.',
+	fkConditionConnectorLabel: 'Joined with the condition before it by',
+	fkConditionConnectorAnd: 'and',
+	fkConditionConnectorOr: 'or',
+	fkConditionFirstLabel: 'where',
+	fkConditionConnectorError: 'Unknown connector "{0}" — use "and" or "or".',
 	fkConditionAddButton: 'Add condition',
 	fkConditionRemoveLabel: 'Remove condition',
 	fkConditionColumnLabel: 'Column of the referenced table',
@@ -551,14 +625,14 @@ const en: WebviewStrings = {
 	fkConditionValueLabel: 'Value',
 	fkConditionEmptyPlaceholder: 'empty: without a value',
 	fkConditionListPlaceholder: 'a, b, c',
-	fkConditionColumnRequiredError: 'A condition of the foreign key has no column selected.',
+	fkConditionColumnRequiredError: 'A condition has no column selected.',
 	fkConditionColumnNotFoundError: 'A condition looks at column "{0}", which was not found in the referenced table.',
 	fkConditionSelfColumnError: 'A condition cannot look at the foreign key column itself.',
 	fkConditionOperatorError: 'Unknown comparison "{0}" — use =, !=, <, <=, >, >= or in.',
 	fkConditionValueRequiredError: 'The condition on column "{0}" has no value to compare with.',
 	fkAdditionalLabel: 'Additional records',
 	fkAdditionalHint:
-		'A run creates this many records in {0} that meet all conditions — in addition to the ones the table gets anyway, so there always is something to reference. Leave empty for none.',
+		'A run creates this many records in {0} that meet the conditions — in addition to the ones the table gets anyway, so there always is something to reference. Leave empty for none.',
 	fkAdditionalPlaceholder: 'none',
 	fkAdditionalInvalidError: 'Use a whole number from 1 on, or leave the field empty.',
 	fkAdditionalSelfError: 'A reference to the table itself cannot create additional records.',
@@ -904,11 +978,42 @@ const de: WebviewStrings = {
 	fkDeferredSelfError: 'Ein Verweis auf die Tabelle selbst lässt sich nicht nachträglich füllen — entferne den Haken bei „Nachträglich füllen“.',
 	fkColumnRequiredError: 'Spalte auswählen.',
 	fkColumnNotFoundError: 'Diese Spalte wurde in der referenzierten Tabelle nicht gefunden.',
-	fkConditionsLabel: 'Bedingungen',
-	fkConditionsHint:
-		'Referenziert werden nur die Datensätze von {0}, die alle Bedingungen erfüllen — bestimmt dieser Fremdschlüssel die Datensatzanzahl, bekommen auch nur sie hier Datensätze. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
-	fkConditionsSelfHint:
-		'Elternsatz kann nur sein, wer alle Bedingungen erfüllt; ein Datensatz, vor dem kein solcher steht, hat keinen. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
+	fkPickerRelationsHint: 'Auf welche Datensätze der referenzierten Tabelle dieser Fremdschlüssel zeigen darf, wird für alle Fremdschlüssel der Tabelle gemeinsam im Tab „Beziehungen“ festgelegt.',
+	fkPickerRelationsLink: 'Beziehungen öffnen',
+	fkGeneratorRelations: '{0} Beziehungen',
+
+	tabRelations: 'Beziehungen',
+	relationsHint:
+		'Eine Beziehung legt für alle Fremdschlüssel der Tabelle zugleich fest, auf welche Datensätze jeder von ihnen zeigen darf — „Kunden aus Deutschland bekommen Produkte, die in Deutschland verkauft werden“. Jeder Datensatz der Tabelle gehört zu genau einer Beziehung. Bestimmt ein Fremdschlüssel die Datensatzanzahl, erzeugt jede Beziehung eigene Datensätze für die Datensätze, auf die dieser Fremdschlüssel in ihr zeigen darf; sonst werden die Datensätze gleichmäßig auf die Beziehungen verteilt. Ohne Beziehung darf jeder Fremdschlüssel auf jeden Datensatz zeigen.',
+	relationsValueHint:
+		'Bedingungen werden mit „und“ und „oder“ verknüpft — „und“ bindet stärker: a und b oder c heißt (a und b) oder c. Ein leerer Wert fragt nach Datensätzen ohne Wert (=) bzw. mit Wert (!=); „in“ nimmt mehrere Werte, durch Kommas getrennt.',
+	relationsEmptyText: 'Noch keine Beziehungen: jeder Fremdschlüssel darf auf jeden Datensatz der Tabelle zeigen, die er referenziert.',
+	relationsNoForeignKeysText: 'Diese Tabelle hat keine Fremdschlüssel-Spalten. Zuerst im Tab „Spalten“ bei einer Spalte „FK“ ankreuzen — eine Beziehung legt fest, auf welche Datensätze ihre Fremdschlüssel zeigen dürfen.',
+	relationAddButton: 'Beziehung hinzufügen',
+	relationRemoveLabel: 'Beziehung entfernen',
+	relationTitle: 'Beziehung {0}',
+	relationNameLabel: 'Name',
+	relationNamePlaceholder: 'optional, z. B. Deutschland',
+	relationRecordsLabel: 'Anzahl',
+	relationRecordsPlaceholder: 'wie im Projekt',
+	relationRecordsHint:
+		'Anzahl: wie viele Datensätze eine Beziehung für jeden Datensatz von {1} erzeugt, auf den „{0}“ in ihr zeigen darf, z. B. „2“ oder „0..3“. Leer gilt die Anzahl, die das Projekt für die Tabelle festlegt.',
+	relationRecordsInvalidError: 'Z. B. „2“ oder „0..3“ angeben oder das Feld leer lassen.',
+	relationRecordsUniqueError: 'Der Fremdschlüssel, der die Datensätze bestimmt, muss eindeutig sein — „1“ oder „0..1“ statt „{0}“ verwenden.',
+	relationRecordsUnusedError: 'Kein Fremdschlüssel bestimmt die Datensatzanzahl dieser Tabelle — diese Anzahl hat keine Wirkung.',
+	relationKeyDrivingBadge: 'bestimmt die Datensätze',
+	relationKeyDrivingTitle: 'Der erste Fremdschlüssel, der auf eine andere Tabelle zeigt: zusammen mit der Anzahl bestimmt er, wie viele Datensätze die Tabelle bekommt.',
+	relationKeyUnrestricted: 'Keine Bedingungen: jeder Datensatz von {0}.',
+	relationKeyUnrestrictedSelf: 'Keine Bedingungen: jeder Datensatz davor kann der Elternsatz sein.',
+	relationKeyNoTarget: 'Noch keine referenzierte Spalte ausgewählt — im Tab „Spalten“ festlegen.',
+	relationKeyStaleError: '„{0}“ ist keine Fremdschlüssel-Spalte dieser Tabelle (mehr) — die dafür festgelegten Bedingungen werden nicht angewendet.',
+	relationKeyStaleRemoveButton: 'Diese Bedingungen entfernen',
+	fkConditionsSelfHint: 'Elternsatz kann nur sein, wer die Bedingungen erfüllt; ein Datensatz, vor dem kein solcher steht, hat keinen.',
+	fkConditionConnectorLabel: 'Verknüpfung mit der Bedingung davor',
+	fkConditionConnectorAnd: 'und',
+	fkConditionConnectorOr: 'oder',
+	fkConditionFirstLabel: 'wo',
+	fkConditionConnectorError: 'Unbekannte Verknüpfung „{0}“ — möglich sind „and“ (und) und „or“ (oder).',
 	fkConditionAddButton: 'Bedingung hinzufügen',
 	fkConditionRemoveLabel: 'Bedingung entfernen',
 	fkConditionColumnLabel: 'Spalte der referenzierten Tabelle',
@@ -916,14 +1021,14 @@ const de: WebviewStrings = {
 	fkConditionValueLabel: 'Wert',
 	fkConditionEmptyPlaceholder: 'leer: ohne Wert',
 	fkConditionListPlaceholder: 'a, b, c',
-	fkConditionColumnRequiredError: 'Bei einer Bedingung des Fremdschlüssels ist keine Spalte ausgewählt.',
+	fkConditionColumnRequiredError: 'Bei einer Bedingung ist keine Spalte ausgewählt.',
 	fkConditionColumnNotFoundError: 'Eine Bedingung prüft die Spalte „{0}“, die in der referenzierten Tabelle nicht gefunden wurde.',
 	fkConditionSelfColumnError: 'Eine Bedingung kann nicht die Fremdschlüssel-Spalte selbst prüfen.',
 	fkConditionOperatorError: 'Unbekannter Vergleich „{0}“ — möglich sind =, !=, <, <=, >, >= und in.',
 	fkConditionValueRequiredError: 'Der Bedingung auf die Spalte „{0}“ fehlt der Wert zum Vergleichen.',
 	fkAdditionalLabel: 'Zusätzliche Datensätze',
 	fkAdditionalHint:
-		'So viele Datensätze, die alle Bedingungen erfüllen, erzeugt ein Lauf zusätzlich in {0} — zu denen, die die Tabelle ohnehin bekommt; so gibt es immer etwas zu referenzieren. Leer: keine.',
+		'So viele Datensätze, die die Bedingungen erfüllen, erzeugt ein Lauf zusätzlich in {0} — zu denen, die die Tabelle ohnehin bekommt; so gibt es immer etwas zu referenzieren. Leer: keine.',
 	fkAdditionalPlaceholder: 'keine',
 	fkAdditionalInvalidError: 'Eine ganze Zahl ab 1 angeben oder das Feld leer lassen.',
 	fkAdditionalSelfError: 'Ein Verweis auf die eigene Tabelle kann keine zusätzlichen Datensätze erzeugen.',

@@ -69,6 +69,10 @@ export interface ProjectWebviewStrings {
 	outputFilesPerRecordSuffix: string;
 	/** Tooltip line of a diagram edge whose foreign key has conditions; `{0}` = the conditions. */
 	diagramEdgeConditions: string;
+	/** How two conditions of that line are joined: "and" … */
+	diagramEdgeConditionAnd: string;
+	/** … and "or". */
+	diagramEdgeConditionOr: string;
 	/** Tooltip line below it: `{0}` records that meet the conditions are added to table `{1}`. */
 	diagramEdgeAdditional: string;
 	/** Tooltip line of a diagram edge whose foreign key is filled in afterwards. */
@@ -218,6 +222,8 @@ const en: ProjectWebviewStrings = {
 	outputFilesColRecords: 'Records',
 	outputFilesPerRecordSuffix: 'per record of {0}',
 	diagramEdgeConditions: 'only where {0}',
+	diagramEdgeConditionAnd: 'and',
+	diagramEdgeConditionOr: 'or',
 	diagramEdgeAdditional: '+{0} such records in {1}',
 	diagramEdgeDeferred: 'filled in afterwards, once the referenced table exists',
 	outputFilesTemporaryText: 'no file — temporary table',
@@ -345,6 +351,8 @@ const de: ProjectWebviewStrings = {
 	outputFilesColRecords: 'Datensätze',
 	outputFilesPerRecordSuffix: 'je Datensatz von {0}',
 	diagramEdgeConditions: 'nur wo {0}',
+	diagramEdgeConditionAnd: 'und',
+	diagramEdgeConditionOr: 'oder',
 	diagramEdgeAdditional: '+{0} solche Datensätze in {1}',
 	diagramEdgeDeferred: 'wird nachträglich gefüllt, sobald die referenzierte Tabelle existiert',
 	outputFilesTemporaryText: 'keine Datei — temporäre Tabelle',

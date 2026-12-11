@@ -863,44 +863,150 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 	max-width: 160px;
 }
 
-/* The conditions of a foreign key, between the current reference and the
-   search: which records of the referenced table can be pointed at. */
-.fk-conditions {
+/* In the picker of a foreign key: where the records it can point at are set. */
+.fk-relations-note {
 	flex: 0 0 auto;
+	margin: 0;
+}
+
+/* ---------- Table editor: relationships tab ---------- */
+/* One card per relationship; in it the foreign keys of the table, each with
+   the conditions the record it points at has to meet. */
+
+.relations-section {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.relations-section > .toolbar,
+.relations-section > .hint {
+	margin: 0;
+}
+
+.relations-section > .hint {
+	max-width: 110ch;
+}
+
+.relation-card {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 16px 20px 18px;
+}
+
+/* Heading, name, number of records and the remove button in one row. */
+.relation-head {
+	display: flex;
+	align-items: flex-end;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.relation-title {
+	margin: 0 4px 6px 0;
+	font-size: 1em;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.relation-head .field {
+	width: auto;
+	min-width: 0;
+}
+
+.relation-name {
+	flex: 1 1 220px;
+	max-width: 340px;
+}
+
+.relation-records {
+	flex: 0 0 150px;
+}
+
+.relation-remove {
+	margin-left: auto;
+	margin-bottom: 2px;
+}
+
+/* Outside a grid row an icon button would only show once it has the focus
+   (see .icon-button): removing a relationship or a condition is always on offer. */
+.relations-section .icon-button {
+	opacity: 1;
+}
+
+/* One foreign key of the table within a relationship. */
+.relation-key {
+	border-top: 1px solid var(--card-border);
+	padding-top: 12px;
+}
+
+.relation-key-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: 0.92em;
+}
+
+.relation-key-title code {
+	font-family: var(--vscode-editor-font-family);
+}
+
+.relation-key-arrow {
+	color: var(--vscode-descriptionForeground);
+}
+
+/* Marks the foreign key that decides the records of the table. */
+.relation-key-badge {
+	margin-left: 4px;
+	padding: 1px 8px;
+	border-radius: 999px;
+	background-color: var(--vscode-badge-background, var(--vscode-button-secondaryBackground));
+	color: var(--vscode-badge-foreground, var(--vscode-button-secondaryForeground));
+	font-size: 0.85em;
+	cursor: help;
+}
+
+.relation-key-stale p {
+	margin: 0;
+}
+
+/* The conditions a relationship has for one foreign key: which records of
+   the referenced table can be pointed at. */
+.fk-conditions {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 6px;
 }
 
-.fk-conditions-title {
-	font-size: 0.85em;
-	font-weight: 600;
-}
-
 .fk-conditions .hint {
 	margin: 0;
 }
 
-/* Scrolls on its own, so that many conditions do not push the tree out of
-   the dialog. */
 .fk-conditions-list {
 	align-self: stretch;
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	max-height: 22vh;
-	overflow-y: auto;
-	/* Room for the focus outline of the fields, which the scroll box would clip. */
-	padding: 2px;
+	max-width: 860px;
 }
 
-/* One condition: column, comparison, value, remove. */
+/* One condition: how it is joined, column, comparison, value, remove. */
 .fk-condition {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1.2fr) auto;
+	grid-template-columns: 84px minmax(0, 1fr) 76px minmax(0, 1.2fr) auto;
 	gap: 6px;
 	align-items: center;
+}
+
+/* "where", in the place the later conditions have their "and"/"or". */
+.fk-condition-first {
+	padding-right: 8px;
+	text-align: right;
+	color: var(--vscode-descriptionForeground);
+	font-size: 0.9em;
 }
 
 /* The fields share the row; none of them may insist on its usual width. */
@@ -916,7 +1022,7 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .fk-table .fk-icon {
 
 /* The number of records a run creates on top: one short field below the conditions. */
 .fk-additional {
-	margin-top: 10px;
+	margin-top: 6px;
 }
 
 .fk-additional .text-input {

@@ -683,7 +683,7 @@
 			}
 			// The conditions of the foreign key: which records it points at at all.
 			if (edge.conditions && edge.conditions.length > 0) {
-				tooltip += `\n${strings.diagramEdgeConditions.replace('{0}', edge.conditions.join(', '))}`;
+				tooltip += `\n${strings.diagramEdgeConditions.replace('{0}', edge.conditions.join('; '))}`;
 				// …and how many such records the foreign key adds to the referenced table.
 				if (edge.additional) {
 					tooltip += `\n${strings.diagramEdgeAdditional.replace('{0}', formatNumber(edge.additional)).replace('{1}', edge.toTable)}`;

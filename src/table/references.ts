@@ -5,7 +5,7 @@
  * in a project and of the preview's table set. Deliberately vscode-free.
  */
 
-import { Column, Table, embeddedTables, fkConditionsOf, fkDeferredOf, logicalTableName, writtenColumnNames } from './model';
+import { Column, Table, embeddedTables, fkDeferredOf, logicalTableName, relationEntriesOf, writtenColumnNames } from './model';
 import { customFormatName, isCustomFormat } from '../filegen/model';
 import { GeneratorBase, fileGeneratorsByName, generatorsById } from '../generator/base';
 import { GeneratorConfig, GeneratorContext, ownForeignKeysOf, referenceContext } from '../generator/types';
@@ -49,8 +49,12 @@ export function lateColumnNames(table: Table, ownLabel: string, byId: Map<string
 			}
 		}
 		if (column.fk && column.fkTable.trim() === ownLabel) {
-			// A reference to the table itself reads its key and the columns of its conditions.
-			names.push(column.fkColumn.trim(), ...fkConditionsOf(column).map((condition) => condition.column.trim()));
+			// A reference to the table itself reads its key and the columns the
+			// conditions of the relationships look at.
+			names.push(
+				column.fkColumn.trim(),
+				...relationEntriesOf(table, column).flatMap((entry) => entry.conditions.map((condition) => condition.column.trim())),
+			);
 		}
 		return names;
 	};

@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { decodeUtf8 } from '../encoding';
 import { Project } from '../project/model';
-import { Plan, buildPlan, planSetSummary, recordRangeText, scalePlan } from '../project/plan';
+import { Plan, buildPlan, planRecordsPerParentText, planSetSummary, scalePlan } from '../project/plan';
 import { checkRequirementsFile } from '../project/requirementsCheck';
 import { runRunnerProcess } from '../project/runnerProcess';
 import { parseProjectText } from '../project/toml';
@@ -145,7 +145,7 @@ export async function runCommand(args: ParsedArgs, context: CommandContext): Pro
 			} else if (typeof table.records === 'number') {
 				out(text(strings.planFixed, table.label, table.records));
 			} else {
-				out(text(strings.planPerParent, table.label, recordRangeText(table.records), table.driving_fk?.table ?? '?'));
+				out(text(strings.planPerParent, table.label, planRecordsPerParentText(table), table.driving_fk?.table ?? '?'));
 			}
 			for (const group of table.additional_records) {
 				out(text(strings.planAdditional, group.count, `${group.table}.${group.column}`));

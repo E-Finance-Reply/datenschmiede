@@ -1111,9 +1111,14 @@ class Runner:
         self.unique_columns = set()
         # Columns of the table being generated whose empty values are already set.
         self.nulled = set()
-        # Foreign key column of the table being generated -> the keys it can
-        # take, for the ones with conditions (see fk_parents).
+        # (foreign key column of the table being generated, relationship) ->
+        # what it can point at there, for the ones with conditions (see
+        # fk_candidates).
         self.fk_parent_cache = {}
+        # The relationship every record of the table being generated belongs
+        # to, by position (see relation_groups) — None for a table that has
+        # fewer than two: there is nothing to tell apart.
+        self.row_relation = None
         # The records foreign keys of other tables add to the table being
         # generated (see plan_additional), each group with the positions of its
         # records, and the lookup lists whose rows are settled for them.
@@ -1171,10 +1176,11 @@ class Runner:
         if self.is_self_reference(table, column):
             if column.get("fk_column") != column["name"]:
                 deps.add(column["fk_column"])
-            # ...and so do the columns its conditions look at.
+            # ...and so do the columns the conditions of the relationships look at.
             deps.update(
                 condition.get("column")
-                for condition in column.get("fk_conditions") or []
+                for relation in range(len(self.relations(table)))
+                for condition in self.relation_conditions(table, column, relation)
                 if condition.get("column") and condition.get("column") != column["name"]
             )
         return deps
@@ -1535,22 +1541,40 @@ class Runner:
         if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
             if self.is_self_reference(table, column):
                 return self.self_reference(table, column, n, params)
-            # Only records that have a key — and meet the conditions of the
-            # foreign key, if it has any — can be pointed at.
-            parents = self.fk_parents(table, column)
-            if len(parents) == 0:
-                # Nothing to point at — the parent has no records (or none with
-                # a key, or none that meets the conditions), so every reference
-                # stays empty.
-                return pd.Series([None] * n, dtype=object)
-            # Picked by position, which keeps the parent's type (a nullable
-            # integer key stays one instead of turning into floats).
-            picked = parents.iloc[self.rng.integers(0, len(parents), size=n)].reset_index(drop=True)
-            # A foreign key is left empty right here rather than at the end of
-            # the table (see run_table): a record without a parent must not get
-            # that parent's values through ctx.related or an inherited list row.
+            groups = self.relation_groups(table, column, n, rows)
+            if len(groups) == 1 and groups[0][1] is None:
+                # Only records that have a key — and meet the conditions the
+                # relationship has for the foreign key, if any — can be pointed at.
+                parents = self.fk_parents(table, column, groups[0][0])
+                if len(parents) == 0:
+                    # Nothing to point at — the parent has no records (or none with
+                    # a key, or none that meets the conditions), so every reference
+                    # stays empty.
+                    return pd.Series([None] * n, dtype=object)
+                # Picked by position, which keeps the parent's type (a nullable
+                # integer key stays one instead of turning into floats).
+                picked = parents.iloc[self.rng.integers(0, len(parents), size=n)].reset_index(drop=True)
+                # A foreign key is left empty right here rather than at the end of
+                # the table (see run_table): a record without a parent must not get
+                # that parent's values through ctx.related or an inherited list row.
+                self.nulled.add(column["name"])
+                return null_out(picked, self.null_mask(table["label"], column["name"], n, self.null_share(table, column)))
+            # Several relationships: every record draws among the records its
+            # own one lets the foreign key point at. Kept as positions in the
+            # referenced column until the end, which keeps that column's type.
+            keys, _everything = self.fk_candidates(table, column, None)
+            chosen = np.full(n, -1, dtype=np.int64)
+            for relation, positions in groups:
+                _keys, candidates = self.fk_candidates(table, column, relation)
+                if len(candidates) > 0:
+                    chosen[positions] = candidates[self.rng.integers(0, len(candidates), size=len(positions))]
             self.nulled.add(column["name"])
-            return null_out(picked, self.null_mask(table["label"], column["name"], n, self.null_share(table, column)))
+            if len(keys) == 0:
+                return pd.Series([None] * n, dtype=object)
+            picked = keys.iloc[np.where(chosen >= 0, chosen, 0)].reset_index(drop=True)
+            empty = self.null_mask(table["label"], column["name"], n, self.null_share(table, column))
+            # A record whose relationship finds nothing to point at stays without a parent.
+            return null_out(picked, empty | (chosen < 0))
 
         if gen_id == "random-int":
             low = int(params.get("min", "0"))
@@ -1934,6 +1958,71 @@ class Runner:
         """`True` for a foreign key column that points at the table it belongs to."""
         return bool(column.get("fk")) and bool(column.get("fk_table")) and column.get("fk_table") == table["label"]
 
+    @staticmethod
+    def relations(table):
+        """The relationships of a table (see Relation in src/table/model.ts) — none for most."""
+        return table.get("relations") or []
+
+    def relation_conditions(self, table, column, relation):
+        """
+        The conditions relationship number `relation` of a table has for one
+        of its foreign key columns: the records that column can point at in
+        the records of that relationship. None where the relationship does not
+        restrict the column — and for `None`, the table without relationships.
+        """
+        relations = self.relations(table)
+        if relation is None or relation >= len(relations):
+            return []
+        for key in relations[relation].get("keys") or []:
+            if key.get("column") == column["name"]:
+                return key.get("conditions") or []
+        return []
+
+    def relation_name(self, table, relation):
+        """How a message names a relationship: by its name, or by its position (from 1)."""
+        return str(self.relations(table)[relation].get("name") or "").strip() or str(relation + 1)
+
+    def in_relation(self, table, relation):
+        """What a message adds to tell the relationships of a table apart — nothing while there is one at most."""
+        if relation is None or len(self.relations(table)) < 2:
+            return ""
+        return f' (relationship "{self.relation_name(table, relation)}")'
+
+    def relation_groups(self, table, column, n, rows=None):
+        """
+        The `n` values asked of a foreign key column, by the relationship their
+        records belong to: pairs of a relationship and the positions of its
+        values among the `n` — in the order of the relationships, and only
+        those that have any. `rows` holds the positions of the records in the
+        table where not all of them are asked for.
+
+        One pair with the positions `None` says "all of them alike": a table
+        without relationships (relationship `None`), a column none of them
+        restricts (the same), or a single relationship.
+        """
+        count = len(self.relations(table))
+        if count == 0 or n == 0 or not any(self.relation_conditions(table, column, r) for r in range(count)):
+            return [(None, None)]
+        if count == 1 or self.row_relation is None:
+            return [(0, None)]
+        relation_of = self.row_relation
+        if rows is not None:
+            relation_of = relation_of[np.asarray(rows, dtype=np.int64)]
+        elif len(relation_of) != n:
+            # Asked for some records without saying which: read as the first ones.
+            relation_of = np.resize(relation_of, n)
+        groups = [(relation, np.flatnonzero(relation_of == relation)) for relation in range(count)]
+        groups = [(relation, positions) for relation, positions in groups if len(positions) > 0]
+        if len(groups) == 1:
+            return [(groups[0][0], None)]
+        return groups
+
+    @staticmethod
+    def relation_shares(count, n):
+        """`n` records shared out evenly among `count` relationships, the first ones taking what is left over."""
+        share, left = divmod(n, count)
+        return [share + (1 if relation < left else 0) for relation in range(count)]
+
     def condition_operand(self, table, column, condition, kind, text):
         """
         The value a condition compares with, as the kind of value its column
@@ -2014,20 +2103,31 @@ class Runner:
         operand = self.condition_operand(table, column, condition, kind, text)
         return met(lambda present_values: ordering(present_values, operand))
 
-    def fk_condition_mask(self, table, column):
+    @staticmethod
+    def joined_by_or(condition):
+        """`True` for a condition joined with the one before it by `or` — anything else reads `and`."""
+        return str(condition.get("connector") or "").strip().lower() == "or"
+
+    def fk_condition_mask(self, table, column, relation=None):
         """
-        Which records of the referenced table a foreign key may point at: the
-        ones that meet EVERY condition of the column — `None` for a foreign
-        key without conditions, where any record will do.
+        Which records of the referenced table a foreign key may point at in
+        one relationship of its table: the ones that meet the conditions the
+        relationship has for the column — `None` without conditions, where
+        any record will do.
+
+        `and` binds tighter than `or`, as in SQL: every `or` starts a new
+        alternative, and a record has to meet ALL conditions of at least ONE
+        of them (see fkConditionAlternatives in src/table/model.ts).
         """
-        conditions = column.get("fk_conditions") or []
+        conditions = self.relation_conditions(table, column, relation)
         if not conditions:
             return None
         ref_table = column.get("fk_table")
         definition = self.tables.get(ref_table) or {}
         types = {c["name"]: c.get("type") for c in definition.get("columns", [])}
-        mask = None
-        for condition in conditions:
+        mask = None  # the alternatives read so far
+        alternative = None  # the one being read
+        for index, condition in enumerate(conditions):
             name = condition.get("column") or ""
             values = self.values(ref_table, name) if name else None
             if values is None:
@@ -2036,36 +2136,47 @@ class Runner:
                     f"{ref_table} has no such column (or it is not generated yet)"
                 )
             met = self.condition_mask(table, column, condition, values, types.get(name))
-            mask = met if mask is None else mask & met
-        return mask
+            if index > 0 and self.joined_by_or(condition):
+                mask = alternative if mask is None else mask | alternative
+                alternative = met
+            else:
+                alternative = met if alternative is None else alternative & met
+        return alternative if mask is None else mask | alternative
 
-    @staticmethod
-    def describe_conditions(column):
-        """The conditions of a foreign key as one line for a message."""
-        return " and ".join(
-            f'{c.get("column")} {c.get("operator") or "="} "{c.get("value") if c.get("value") is not None else ""}"'
-            for c in column.get("fk_conditions") or []
-        )
+    @classmethod
+    def describe_conditions(cls, conditions):
+        """Conditions as one line for a message, joined the way they are."""
+        parts = []
+        for index, c in enumerate(conditions or []):
+            text = f'{c.get("column")} {c.get("operator") or "="} "{c.get("value") if c.get("value") is not None else ""}"'
+            parts.append(text if index == 0 else f'{"or" if cls.joined_by_or(c) else "and"} {text}')
+        return " ".join(parts)
 
-    def fk_parents(self, table, column):
+    def fk_candidates(self, table, column, relation=None):
         """
-        The keys a foreign key column can take: the values of the referenced
-        column in the records that have one and — if the foreign key has
-        conditions — meet them. Kept for the table being generated when there
-        are conditions: drawing duplicates again asks for them repeatedly, and
+        What a foreign key column can point at in one relationship of its
+        table (`None`: whatever the relationships say): the values of the
+        referenced column — all of them, in the order of the records — and
+        the positions of the ones a record of that relationship can take:
+        those that have a key and meet the conditions the relationship has for
+        the column. Kept for the table being generated when there are
+        conditions: drawing duplicates again asks for them repeatedly, and
         each time would read the columns of the conditions from the store.
         """
         name = column["name"]
-        if name in self.fk_parent_cache:
-            return self.fk_parent_cache[name]
+        conditions = self.relation_conditions(table, column, relation)
+        cached = self.fk_parent_cache.get((name, relation)) if conditions else None
+        if cached is not None:
+            return cached
         ref_table, ref_column = column.get("fk_table"), column.get("fk_column")
         ref_values = self.values(ref_table, ref_column)
         if ref_values is None:
             raise RuntimeError(f"{self.where(table, column)}: referenced values {ref_table}.{ref_column} are not available")
-        parents = pd.Series(ref_values).reset_index(drop=True)
-        mask = self.fk_condition_mask(table, column)
+        keys = pd.Series(ref_values).reset_index(drop=True)
+        eligible = keys.notna().to_numpy()
+        mask = self.fk_condition_mask(table, column, relation)
         if mask is None:
-            return parents.dropna().reset_index(drop=True)
+            return keys, np.flatnonzero(eligible)
         if len(mask) > 0 and not mask.any():
             # Most likely a value that is spelled differently in the data — said
             # here, since all the run shows otherwise is empty references.
@@ -2073,13 +2184,23 @@ class Runner:
                 "log",
                 table=table["label"],
                 message=(
-                    f"Column {name}: none of the {len(mask)} records of {ref_table} meets "
-                    f"{self.describe_conditions(column)} — there is nothing to point at."
+                    f"Column {name}{self.in_relation(table, relation)}: none of the {len(mask)} records of {ref_table} "
+                    f"meets {self.describe_conditions(conditions)} — there is nothing to point at."
                 ),
             )
-        parents = parents[mask].dropna().reset_index(drop=True)
-        self.fk_parent_cache[name] = parents
-        return parents
+        found = (keys, np.flatnonzero(eligible & mask))
+        self.fk_parent_cache[(name, relation)] = found
+        return found
+
+    def fk_parents(self, table, column, relation=None):
+        """
+        The keys a foreign key column can take in one relationship of its
+        table: the values of the referenced column in the records that have
+        one and meet the conditions the relationship has for the column (see
+        fk_candidates).
+        """
+        keys, positions = self.fk_candidates(table, column, relation)
+        return keys.iloc[positions].reset_index(drop=True)
 
     def self_reference(self, table, column, n, params):
         """
@@ -2098,7 +2219,9 @@ class Runner:
 
         With conditions only the records that meet them can be a parent ("the
         superior is a manager"); a record without such a record before it
-        becomes a root as well.
+        becomes a root as well. Where the table has several relationships,
+        every record looks for its parent among the records the conditions of
+        its own one allow.
         """
         label, name, key_column = table["label"], column["name"], column.get("fk_column")
         if key_column == name:
@@ -2120,14 +2243,19 @@ class Runner:
         positions = np.arange(n, dtype=np.int64)
         roots = self.null_mask(label, name, n, self.null_share(table, column))
         roots[0] = True
-        # Which records can be a parent at all (None: every one of them).
-        eligible = self.fk_condition_mask(table, column)
+        # The records by their relationship, each group with the records that
+        # can be a parent for it at all (None: every one of them).
+        groups = [
+            (np.arange(n) if own is None else own, self.fk_condition_mask(table, column, relation))
+            for relation, own in self.relation_groups(table, column, n)
+        ]
         if name in self.unique_columns:
             # Each record the child of the one before it; a root starts a new
             # chain, and so does the record that would exceed the depth.
-            if eligible is not None:
-                # ...or whose predecessor cannot be pointed at.
-                roots = roots | ~np.concatenate(([False], eligible[:-1]))
+            for own, eligible in groups:
+                if eligible is not None:
+                    # ...or whose predecessor cannot be pointed at.
+                    roots[own] = roots[own] | ~np.concatenate(([False], eligible[:-1]))[own]
             if max_depth is not None:
                 last_root = np.maximum.accumulate(np.where(roots, positions, 0))
                 roots = roots | ((positions - last_root) % max_depth == 0)
@@ -2135,18 +2263,21 @@ class Runner:
         else:
             # Evenly among the records before it: floor(u * i) is one of 0..i-1.
             draw = self.rng.random(n)
-            if eligible is None:
-                parent = np.where(roots, -1, (draw * positions).astype(np.int64))
-            else:
+            parent = np.full(n, -1, dtype=np.int64)
+            for own, eligible in groups:
+                if eligible is None:
+                    parent[own] = np.where(roots[own], -1, (draw[own] * positions[own]).astype(np.int64))
+                    continue
                 # The same among the records before it that meet the
                 # conditions; one that has none before it is a root.
                 candidates = np.flatnonzero(eligible)
-                before = np.searchsorted(candidates, positions)
-                roots = roots | (before == 0)
-                picked = np.minimum((draw * before).astype(np.int64), max(len(candidates) - 1, 0))
-                parent = np.where(roots, -1, candidates[picked]) if len(candidates) > 0 else np.full(n, -1, dtype=np.int64)
+                before = np.searchsorted(candidates, positions[own])
+                roots[own] = roots[own] | (before == 0)
+                if len(candidates) > 0:
+                    picked = np.minimum((draw[own] * before).astype(np.int64), len(candidates) - 1)
+                    parent[own] = np.where(roots[own], -1, candidates[picked])
             if max_depth is not None:
-                parent = self.limit_depth(parent, max_depth, eligible)
+                parent = self.limit_depth(parent, max_depth, groups)
 
         # A record without a key cannot be pointed at; its children become roots.
         has_parent = parent >= 0
@@ -2154,13 +2285,17 @@ class Runner:
         parent[keyless] = -1
         return null_out(keys.iloc[np.where(parent >= 0, parent, 0)].reset_index(drop=True), parent < 0)
 
-    def limit_depth(self, parent, max_depth, eligible=None):
+    def limit_depth(self, parent, max_depth, groups=None):
         """
         Re-attaches the records of a forest (`parent` holds the position of
         each record's parent, -1 for a root) that lie deeper than `max_depth`
         levels to an earlier record that is not on the last level — and, where
-        the foreign key has conditions, is one of the `eligible` records. A
+        the foreign key has conditions, is one of the eligible records. A
         record that finds none becomes a root.
+
+        `groups` tells the records apart by what they can point at: pairs of
+        the positions of some records and a mask of the records eligible for
+        them (`None`: every one). Without it all records are alike.
 
         One pass is enough: a record that moves up takes everything below it
         along, so nothing gets deeper by it — and what it is attached to was
@@ -2183,28 +2318,37 @@ class Runner:
             return parent
         parent = parent.copy()
         draw = self.rng.random(len(too_deep))
-        if eligible is None:
-            # The first record is a root, so every other one has a candidate before it.
-            candidates = np.flatnonzero(depth < max_depth)
-            before = np.searchsorted(candidates, too_deep)
-            parent[too_deep] = candidates[(draw * before).astype(np.int64)]
-            return parent
-        candidates = np.flatnonzero((depth < max_depth) & eligible)
-        if len(candidates) == 0:
-            parent[too_deep] = -1
-            return parent
-        before = np.searchsorted(candidates, too_deep)
-        picked = np.minimum((draw * before).astype(np.int64), len(candidates) - 1)
-        parent[too_deep] = np.where(before == 0, -1, candidates[picked])
+        if groups is None:
+            groups = [(np.arange(len(parent)), None)]
+        for own, eligible in groups:
+            # The records of this group among the ones that have to move.
+            mine = np.isin(too_deep, own)
+            moving = too_deep[mine]
+            if len(moving) == 0:
+                continue
+            if eligible is None:
+                # The first record is a root, so every other one has a candidate before it.
+                candidates = np.flatnonzero(depth < max_depth)
+                before = np.searchsorted(candidates, moving)
+                parent[moving] = candidates[(draw[mine] * before).astype(np.int64)]
+                continue
+            candidates = np.flatnonzero((depth < max_depth) & eligible)
+            if len(candidates) == 0:
+                parent[moving] = -1
+                continue
+            before = np.searchsorted(candidates, moving)
+            picked = np.minimum((draw[mine] * before).astype(np.int64), len(candidates) - 1)
+            parent[moving] = np.where(before == 0, -1, candidates[picked])
         return parent
 
     def plan_additional(self, table, n):
         """
-        The records foreign keys of other tables add to this one (see
-        Column.fkAdditionalRecords in src/table/model.ts): "25 more customers
-        that are active", so that the foreign key asking for them always finds
-        something to point at. They follow the table's own `n` records, one
-        group per foreign key; the new number of records is returned.
+        The records relationships of other tables add to this one (see
+        RelationKey.additionalRecords in src/table/model.ts): "25 more
+        customers that are active", so that the foreign key asking for them
+        always finds something to point at. They follow the table's own `n`
+        records, group by group (see attachAdditionalRecords in
+        src/project/plan.ts); the new number of records is returned.
 
         They are records like the others — numbered on, unique where the table
         is, pointed at by whoever references the table — except that the
@@ -2223,7 +2367,7 @@ class Runner:
                 "log",
                 table=label,
                 message=(
-                    f'{count} additional records that meet {self.describe_conditions({"fk_conditions": group.get("conditions")})} '
+                    f'{count} additional records that meet {self.describe_conditions(group.get("conditions"))} '
                     f'(for {group.get("table")}.{group.get("column")}).'
                 ),
             )
@@ -2281,7 +2425,7 @@ class Runner:
             if weights.sum() <= 0:
                 raise RuntimeError(
                     f'{self.where(*self.asking(group))}: no row of lookup list "{list_name}" meets '
-                    f'{self.describe_conditions({"fk_conditions": conditions})}, so no additional record of '
+                    f'{self.describe_conditions(conditions)}, so no additional record of '
                     f'{table["label"]} can either'
                 )
             if indices is None:
@@ -2309,7 +2453,7 @@ class Runner:
             if not conditions:
                 continue
             rows = group["rows"]
-            subject = f'{self.where(*self.asking(group))}: {self.describe_conditions({"fk_conditions": conditions})}'
+            subject = f'{self.where(*self.asking(group))}: {self.describe_conditions(conditions)}'
 
             def missing():
                 values = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[rows]
@@ -2399,7 +2543,7 @@ class Runner:
                 name = condition.get("column") or ""
                 if (name in names) != late:
                     continue
-                subject = f'{self.where(*self.asking(group))}: {self.describe_conditions({"fk_conditions": [condition]})}'
+                subject = f'{self.where(*self.asking(group))}: {self.describe_conditions([condition])}'
                 if name not in self.data[label]:
                     raise RuntimeError(f'{subject} cannot be met by additional records — {label} has no column "{name}"')
                 values = pd.Series(self.data[label][name]).reset_index(drop=True).iloc[group["rows"]]
@@ -2469,7 +2613,11 @@ class Runner:
             # whole column is generated once more and only the wanted records
             # are taken from it.
             return self.generate_column(table, column, n).reset_index(drop=True).iloc[positions].reset_index(drop=True)
-        return pd.Series(self.generate_column_values(table, column, len(positions), params)).reset_index(drop=True)
+        # A foreign key has to know WHICH records it is drawn for where the
+        # table has several relationships: each of them points somewhere else.
+        foreign_key = gen_id == "foreign-key" or (column.get("fk") and not gen_id)
+        rows = positions if foreign_key and self.row_relation is not None and not self.is_self_reference(table, column) else None
+        return pd.Series(self.generate_column_values(table, column, len(positions), params, rows=rows)).reset_index(drop=True)
 
     def redraw_until_unique(self, table, column, n, duplicates_of, describe):
         """
@@ -2523,10 +2671,15 @@ class Runner:
         if gen_id == "foreign-key" or (column.get("fk") and not gen_id):
             # Every parent at most once: a one-to-one relation. Drawn without
             # replacement from the parents that exist (and meet the conditions).
-            parents = self.fk_parents(table, column).drop_duplicates().reset_index(drop=True)
             wanted = values.notna().to_numpy()
+            groups = self.relation_groups(table, column, n)
+            if len(groups) > 1:
+                self.data[label][name] = self.unique_parents(table, column, n, groups, wanted, stream)
+                return
+            conditions = self.relation_conditions(table, column, groups[0][0])
+            parents = self.fk_parents(table, column, groups[0][0]).drop_duplicates().reset_index(drop=True)
             if int(wanted.sum()) > len(parents):
-                limited = f" that meet {self.describe_conditions(column)}" if column.get("fk_conditions") else ""
+                limited = f" that meet {self.describe_conditions(conditions)}" if conditions else ""
                 raise RuntimeError(
                     f"Column {label}.{name} must be unique, but {int(wanted.sum())} records need a parent of their own "
                     f'and {column.get("fk_table")}.{column.get("fk_column")} has only {len(parents)}{limited}'
@@ -2567,6 +2720,58 @@ class Runner:
                 f"after {attempts} attempts — its generator does not yield enough distinct values"
             ),
         )
+
+    def distinct_candidates(self, table, column, relation, codes):
+        """
+        The records a foreign key column can point at in one relationship (see
+        fk_candidates), each key value once: their positions in the referenced
+        column. `codes` numbers the distinct values of that column.
+        """
+        _keys, positions = self.fk_candidates(table, column, relation)
+        _values, first = np.unique(codes[positions], return_index=True)
+        return positions[np.sort(first)]
+
+    def unique_order(self, table, column, groups, codes):
+        """
+        The order in which the relationships of a table take their parents
+        where every parent can be taken once only: the one with the fewest
+        records to point at first. A relationship that may point anywhere then
+        leaves alone what a narrower one depends on.
+        """
+        sized = [(len(self.distinct_candidates(table, column, relation, codes)), relation, rows) for relation, rows in groups]
+        return [(relation, rows) for _size, relation, rows in sorted(sized, key=lambda entry: entry[:2])]
+
+    def unique_parents(self, table, column, n, groups, wanted, stream):
+        """
+        The values of a unique foreign key column of a table with several
+        relationships: every parent at most once across ALL of them, and every
+        record with a parent its own relationship lets it point at. `groups`
+        holds the records by relationship (see relation_groups), `wanted`
+        which of the `n` records get a parent at all.
+        """
+        label, name = table["label"], column["name"]
+        keys, _everything = self.fk_candidates(table, column, None)
+        codes = pd.factorize(keys)[0]
+        used = np.zeros(int(codes.max()) + 1 if len(codes) > 0 else 0, dtype=bool)
+        chosen = np.full(n, -1, dtype=np.int64)
+        for relation, rows in self.unique_order(table, column, groups, codes):
+            rows = rows[wanted[rows]]
+            candidates = self.distinct_candidates(table, column, relation, codes)
+            free = candidates[~used[codes[candidates]]]
+            if len(rows) > len(free):
+                conditions = self.relation_conditions(table, column, relation)
+                limited = f" that meet {self.describe_conditions(conditions)}" if conditions else ""
+                raise RuntimeError(
+                    f"Column {label}.{name}{self.in_relation(table, relation)} must be unique, but {len(rows)} records "
+                    f'need a parent of their own and {column.get("fk_table")}.{column.get("fk_column")} has only '
+                    f"{len(free)}{limited} that no other relationship has taken"
+                )
+            taken = free[stream.permutation(len(free))[: len(rows)]]
+            chosen[rows] = taken
+            used[codes[taken]] = True
+        if len(keys) == 0:
+            return pd.Series([None] * n, dtype=object)
+        return null_out(keys.iloc[np.where(chosen >= 0, chosen, 0)].reset_index(drop=True), chosen < 0)
 
     def make_key_unique(self, table, key, n, only=None):
         """
@@ -2610,7 +2815,7 @@ class Runner:
             ),
         )
 
-    def preview_records(self, table, n, unique):
+    def preview_records(self, table, n, unique, shares=None):
         """
         The number of records a table gets in a preview. A preview generates
         every table with the same handful of records, whatever a project would
@@ -2619,6 +2824,11 @@ class Runner:
         the shipped ones among a handful of orders. A project lets such a
         foreign key decide the number of records; a preview does the same and
         generates as many records as every unique foreign key can serve.
+
+        `shares` holds the records per relationship where the table has
+        several (see relation_shares): each of them is then cut down to what
+        the foreign key can serve in it. Returned are the number of records
+        and the shares, as they are now.
         """
         label = table["label"]
         late = self.late_columns(table)
@@ -2630,20 +2840,68 @@ class Runner:
             foreign_key = gen_id == "foreign-key" or (column.get("fk") and not gen_id)
             if not foreign_key or name not in unique or name in late or self.is_self_reference(table, column):
                 continue
-            parents = len(self.fk_parents(table, column).drop_duplicates())
+            target = f"{column.get('fk_table')}.{column.get('fk_column')}"
+            if shares is not None and any(self.relation_conditions(table, column, r) for r in range(len(shares))):
+                shares = self.preview_shares(table, column, shares, asked, target)
+                n = sum(shares)
+                continue
+            relation = 0 if self.relations(table) and shares is None else None
+            conditions = self.relation_conditions(table, column, relation)
+            parents = len(self.fk_parents(table, column, relation).drop_duplicates())
             possible = max(parents - asked, 0)
             if possible < n:
-                limited = f" that meet {self.describe_conditions(column)}" if column.get("fk_conditions") else ""
+                limited = f" that meet {self.describe_conditions(conditions)}" if conditions else ""
                 emit(
                     "log",
                     table=label,
                     message=(
-                        f"Column {name} must be unique, and {column.get('fk_table')}.{column.get('fk_column')} has only "
+                        f"Column {name} must be unique, and {target} has only "
                         f"{parents} records{limited} in a preview: {possible} instead of {n} records."
                     ),
                 )
                 n = possible
-        return n
+                if shares is not None:
+                    # Taken from the relationships that have the most, one at a time.
+                    shares = list(shares)
+                    while sum(shares) > n:
+                        shares[max(range(len(shares)), key=lambda r: (shares[r], r))] -= 1
+        return n, shares
+
+    def preview_shares(self, table, column, shares, asked, target):
+        """
+        The records per relationship a preview can generate for a unique
+        foreign key column that the relationships restrict: no more than the
+        records each of them can point at — less what the relationships that
+        take their parents before it (see unique_order) may take away from
+        those, and less the parents the records other tables add need.
+        """
+        count = len(shares)
+        keys, _everything = self.fk_candidates(table, column, None)
+        codes = pd.factorize(keys)[0]
+        # The additional records follow the others, one relationship after the other (see run_table).
+        extra = [len(range(relation, asked, count)) for relation in range(count)]
+        shares = list(shares)
+        earlier = []
+        groups = [(relation, None) for relation in range(count)]
+        for relation, _rows in self.unique_order(table, column, groups, codes):
+            mine = codes[self.distinct_candidates(table, column, relation, codes)]
+            # At worst every parent an earlier relationship takes is one of these.
+            lost = sum(min(taken, int(np.isin(theirs, mine).sum())) for theirs, taken in earlier)
+            possible = max(len(mine) - lost - extra[relation], 0)
+            if possible < shares[relation]:
+                conditions = self.relation_conditions(table, column, relation)
+                limited = f" that meet {self.describe_conditions(conditions)}" if conditions else ""
+                emit(
+                    "log",
+                    table=table["label"],
+                    message=(
+                        f'Column {column["name"]}{self.in_relation(table, relation)} must be unique, and {target} has only '
+                        f"{len(mine)} records{limited} in a preview: {possible} instead of {shares[relation]} records."
+                    ),
+                )
+                shares[relation] = possible
+            earlier.append((mine, shares[relation] + extra[relation]))
+        return shares
 
     def run_table(self, table):
         """
@@ -2658,8 +2916,15 @@ class Runner:
         self.fk_parent_cache = {}
         self.additional = []
         self.pinned_lookups = set()
+        self.row_relation = None
         unique, composite_key = self.unique_plan(table)
         self.unique_columns = unique
+        # The relationships of the table (see Relation in src/table/model.ts):
+        # every record belongs to one of them, and its foreign keys point only
+        # at records that relationship lets them point at. Which record belongs
+        # to which is settled here, with the rows (see relation_groups).
+        relations = self.relations(table)
+        several = len(relations) > 1
         # A lookup list read by a column that has to be unique hands out each of
         # its rows at most once (see lookup_indices).
         self.unique_lookups = {
@@ -2684,6 +2949,9 @@ class Runner:
                 )
             n = len(lookup["rows"])
             self.lookup_row_indices[(label, driving_lookup)] = np.arange(n, dtype=np.int64)
+            if several:
+                # The list rows shared out evenly, one relationship after the other.
+                self.row_relation = np.repeat(np.arange(len(relations)), self.relation_shares(len(relations), n))
             asked = next((g for g in table.get("additional_records") or [] if int(g.get("count") or 0) > 0), None)
             if asked is not None:
                 # One record per list row, each row once: there is none left for another record.
@@ -2696,63 +2964,118 @@ class Runner:
             parent_label, parent_column = driving["table"], driving["column"]
             driving_name = table["driving_fk_column"]
             driving_column = next((c for c in table["columns"] if c["name"] == driving_name), None)
-            if driving_column is not None and driving_column.get("fk_conditions"):
-                # Only the records that meet the conditions of the foreign key
-                # get children: "one delivery per order that was shipped".
-                parent_values = self.fk_parents(table, driving_column)
-            else:
-                parent_values = self.values(parent_label, parent_column)
-                if parent_values is None:
-                    raise RuntimeError(
-                        f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
-                    )
-                # Only records that have a key get children.
-                parent_values = pd.Series(parent_values).dropna().reset_index(drop=True)
+            everyone = []
+
+            def parents_in(relation):
+                """The records of the referenced table that get children in one relationship (`None`: the table has none)."""
+                if driving_column is not None and self.relation_conditions(table, driving_column, relation):
+                    # Only the records that meet the conditions of the foreign key
+                    # get children: "one delivery per order that was shipped".
+                    return self.fk_parents(table, driving_column, relation)
+                if not everyone:
+                    found = self.values(parent_label, parent_column)
+                    if found is None:
+                        raise RuntimeError(
+                            f'Table {label}: referenced values {parent_label}.{parent_column} are not available'
+                        )
+                    # Only records that have a key get children.
+                    everyone.append(pd.Series(found).dropna().reset_index(drop=True))
+                return everyone[0]
+
             lo, hi = int(table["records"]["min"]), int(table["records"]["max"])
-            counts = self.rng.integers(lo, hi + 1, size=len(parent_values))
-            n = int(counts.sum())
-            # The driving FK column is produced right during row construction:
-            # every record of the referenced table gets `counts` related
-            # records. Repeated by position, which keeps the parent's type.
-            self.data[label][driving_name] = parent_values.iloc[
-                np.repeat(np.arange(len(parent_values)), counts)
-            ].reset_index(drop=True)
-            if driving_name in unique and self.data[label][driving_name].duplicated().any():
+            # Every relationship creates records of its own for the records the
+            # foreign key can point at in it — as many per record as it says
+            # itself, or as the project says for the table. One after the
+            # other; a table without relationships is the one case of all records.
+            parts = []
+            for relation in range(len(relations)) if relations else [None]:
+                own = relations[relation].get("records") if relation is not None else None
+                low, high = (int(own["min"]), int(own["max"])) if own else (lo, hi)
+                parent_values = parents_in(relation)
+                counts = self.rng.integers(low, high + 1, size=len(parent_values))
+                # The driving FK column is produced right during row construction:
+                # every record of the referenced table gets `counts` related
+                # records. Repeated by position, which keeps the parent's type.
+                children = parent_values.iloc[np.repeat(np.arange(len(parent_values)), counts)]
+                parts.append({"relation": relation, "parents": parent_values, "children": children, "low": low, "high": high})
+            taken = (
+                parts[0]["children"].reset_index(drop=True)
+                if len(parts) == 1
+                else pd.concat([part["children"] for part in parts], ignore_index=True)
+            )
+            n = len(taken)
+            self.data[label][driving_name] = taken
+            row_relation = np.repeat(np.arange(len(parts)), [len(part["children"]) for part in parts])
+            if driving_name in unique and taken.duplicated().any():
                 # Its values are the rows themselves — there is nothing to draw
                 # again, the record count per parent is what has to change.
+                for part in parts:
+                    if part["children"].duplicated().any():
+                        raise RuntimeError(
+                            f"Column {label}.{driving_name}{self.in_relation(table, part['relation'])} must be unique, but "
+                            f"the number of records per record of {parent_label} is {part['low']}..{part['high']} — use "
+                            f'"1" or "0..1" in the project, or a value of {parent_label}.{parent_column} that occurs '
+                            "only once"
+                        )
                 raise RuntimeError(
-                    f"Column {label}.{driving_name} must be unique, but the number of records per record of "
-                    f'{parent_label} is {lo}..{hi} — use "1" or "0..1" in the project, or a value of {parent_label}.'
-                    f"{parent_column} that occurs only once"
+                    f"Column {label}.{driving_name} must be unique, but more than one relationship of {label} creates a "
+                    f"record for the same record of {parent_label} — let their conditions on {driving_name} exclude "
+                    "each other"
                 )
             total = self.plan_additional(table, n)
             if total > n:
                 # The additional records need a parent, too: one of the same
                 # records, drawn as a foreign key that does not decide the rows
                 # draws it — or, where every parent has one record at most, one
-                # of those that are still without.
-                taken = self.data[label][driving_name]
-                if driving_name in unique:
-                    free = parent_values[~parent_values.isin(taken)].drop_duplicates().reset_index(drop=True)
-                    if len(free) < total - n:
-                        raise RuntimeError(
-                            f"Column {label}.{driving_name} must be unique, but the {total - n} additional records of "
-                            f"{label} need a record of {parent_label} of their own and only {len(free)} are without one"
-                        )
-                    picked = free.iloc[self.rng.permutation(len(free))[: total - n]]
-                elif len(parent_values) > 0:
-                    picked = parent_values.iloc[self.rng.integers(0, len(parent_values), size=total - n)]
-                else:
-                    picked = pd.Series([None] * (total - n), dtype=object)
-                self.data[label][driving_name] = pd.concat([taken, picked], ignore_index=True)
+                # of those that are still without. With several relationships
+                # they take turns, and each record gets a parent of its own one.
+                extra_relation = np.arange(total - n) % len(parts)
+                row_relation = np.concatenate([row_relation, extra_relation])
+                pieces = []
+                for number, part in enumerate(parts):
+                    rows = np.flatnonzero(extra_relation == number)
+                    if len(rows) == 0:
+                        continue
+                    parent_values = part["parents"]
+                    if driving_name in unique:
+                        free = parent_values[~parent_values.isin(taken)].drop_duplicates().reset_index(drop=True)
+                        if len(free) < len(rows):
+                            raise RuntimeError(
+                                f"Column {label}.{driving_name}{self.in_relation(table, part['relation'])} must be unique, "
+                                f"but the {len(rows)} additional records of {label} need a record of {parent_label} of "
+                                f"their own and only {len(free)} are without one"
+                            )
+                        picked = free.iloc[self.rng.permutation(len(free))[: len(rows)]]
+                        if len(parts) > 1:
+                            taken = pd.concat([taken, picked], ignore_index=True)
+                    elif len(parent_values) > 0:
+                        picked = parent_values.iloc[self.rng.integers(0, len(parent_values), size=len(rows))]
+                    else:
+                        picked = pd.Series([None] * len(rows), dtype=object)
+                    picked = picked.copy()
+                    picked.index = rows
+                    pieces.append(picked)
+                # Put back into the order of the records, which the turns have mixed.
+                added = pieces[0] if len(pieces) == 1 else pd.concat(pieces).sort_index()
+                self.data[label][driving_name] = pd.concat([self.data[label][driving_name], added], ignore_index=True)
                 n = total
-                if driving_column is not None:
-                    self.meet_conditions(table, driving_column, n)
+            if several:
+                self.row_relation = row_relation
+            if self.additional and driving_column is not None:
+                self.meet_conditions(table, driving_column, n)
         else:
             n = int(table["records"])
+            shares = self.relation_shares(len(relations), n) if several else None
             if self.plan.get("preview"):
-                n = self.preview_records(table, n, unique)
+                n, shares = self.preview_records(table, n, unique, shares)
+            own = n
             n = self.plan_additional(table, n)
+            if several:
+                # The table's own records one relationship after the other, the
+                # records other tables add to it taking turns.
+                self.row_relation = np.concatenate(
+                    [np.repeat(np.arange(len(relations)), shares), np.arange(n - own) % len(relations)]
+                )
 
         self.row_counts[label] = n
 
@@ -2783,6 +3106,7 @@ class Runner:
                 "additional": self.additional,
                 "pinned_lookups": self.pinned_lookups,
                 "unique_lookups": self.unique_lookups,
+                "row_relation": self.row_relation,
             }
         return n
 
@@ -2832,6 +3156,7 @@ class Runner:
         self.additional = state["additional"]
         self.pinned_lookups = state["pinned_lookups"]
         self.unique_lookups = state["unique_lookups"]
+        self.row_relation = state["row_relation"]
         self.fk_parent_cache = {}
         unique, composite_key = self.unique_plan(table)
         self.unique_columns = unique

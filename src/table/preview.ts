@@ -13,6 +13,7 @@ import {
 	PlanTable,
 	attachAdditionalRecords,
 	buildPlanColumns,
+	buildPlanRelations,
 	toPlanCustomGenerators,
 	toPlanFileGenerators,
 	toPlanLookups,
@@ -148,6 +149,8 @@ export function previewTables(
 			// then comes from the list, not from PREVIEW_LIMIT.
 			driving_lookup: table.drivingLookup.trim() || null,
 			additional_records: [],
+			// No foreign key decides the records of a preview: a relationship's own number of them is not read.
+			relations: buildPlanRelations(table, label, errors, false),
 			columns: buildPlanColumns(table, label, generators, errors, usedCustomGenerators),
 			output: toPlanOutput(table, label, generators),
 		});
